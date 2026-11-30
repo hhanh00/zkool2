@@ -333,7 +333,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
     final incomingOnly = account.account.incomingOnly;
     final settings = ref.read(appSettingsProvider).requireValue;
     final currency = settings.currency;
-    final hasOrchardBalance = b[2] > BigInt.zero || b[3] > BigInt.zero;
+    final hasOrchardBalance = b[2] > BigInt.zero;
     final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
 
     final fiat = fullData.price?.let((p) {
@@ -457,7 +457,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                 value: "charts",
                 child: Text("Charts"),
               ),
-              // Show migration option when Ironwood is active and there are Orchard/IW notes
+              // Show migration option when Ironwood is active and there are Orchard notes
               if (hasOrchardBalance && ironwoodActive && !incomingOnly)
                 const PopupMenuItem<String>(
                   value: "migration",
@@ -1207,8 +1207,9 @@ class BalanceWidget extends StatelessWidget {
   final PoolBalance balance;
   final void Function(int)? onPoolSelected;
 
-  /// The pools to show, or all of them when null. The Send page shows all:
-  /// tapping a chip fills in the account's address, even for an empty pool.
+  /// The pools to show, or all of them when null. The Send page shows empty
+  /// pools too, since tapping a chip fills in the account's address; see
+  /// `sendChipPools`.
   final Set<PoolType>? pools;
   const BalanceWidget(this.balance, {super.key, this.onPoolSelected, this.pools});
 

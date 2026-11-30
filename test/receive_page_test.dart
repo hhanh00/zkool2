@@ -122,6 +122,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         lifecycleProvider.overrideWith(_Unlocked.new),
+        ironwoodActiveProvider.overrideWith((ref) async => false),
         accountProvider(1).overrideWith((ref) async => AccountData(
               account: _account(),
               pool: 7,
@@ -163,6 +164,93 @@ void main() {
     expect(find.text('u-6'), findsNothing);
     expect(selector(tester).value, 7, reason: 'moved with the address');
     expect(selector(tester).enabled, 7);
+  });
+
+  /// The receive page for an account supporting [pools], with Ironwood
+  /// active or not. Activation is resolved before the page opens, as the
+  /// account page it is reached from has already watched it.
+  Future<void> pumpReceive(WidgetTester tester, {required int pools, required bool ironwoodActive}) async {
+    final container = ProviderContainer(overrides: [
+      lifecycleProvider.overrideWith(_Unlocked.new),
+      ironwoodActiveProvider.overrideWith((ref) async => ironwoodActive),
+      accountProvider(1).overrideWith((ref) async => AccountData(
+            account: _account(),
+            pool: pools,
+            balance: PoolBalance(field0: Uint64List.fromList([0, 0, 0, 0])),
+            transactions: [],
+            memos: [],
+            notes: [],
+            zsas: [],
+          )),
+    ]);
+    addTearDown(container.dispose);
+    await container.read(ironwoodActiveProvider.future);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: ReceivePage(account: 1)),
+    ));
+    await settle(tester);
+  }
+
+  testWidgets('before Ironwood activates, the receive page names Orchard', (tester) async {
+    await pumpReceive(tester, pools: 15, ironwoodActive: false);
+    expect(api.addressFetches.single.$1, 6);
+    api.addressFetches.single.$2.complete(_addresses(6));
+    await settle(tester);
+
+    expect(find.text('Orc'), findsOneWidget);
+    expect(find.text('Orchard / Ironwood Address'), findsOneWidget);
+    expect(selector(tester).value, 6);
+  });
+
+  testWidgets('once Ironwood is active, the receive page names Ironwood only', (tester) async {
+    await pumpReceive(tester, pools: 15, ironwoodActive: true);
+    // getAddresses still selects the shared receiver with the Orchard bit.
+    expect(api.addressFetches.single.$1, 6);
+    api.addressFetches.single.$2.complete(_addresses(6));
+    await settle(tester);
+
+    expect(find.text('Orc'), findsNothing);
+    expect(find.text('Iwd'), findsOneWidget);
+    expect(find.text('Ironwood Address'), findsOneWidget);
+    expect(find.textContaining('Orchard'), findsNothing);
+    expect(selector(tester).value, 2 | 8, reason: 'the shared receiver shows on the Ironwood segment');
+    expect(selector(tester).enabled, 1 | 2 | 8);
+
+    // Dropping Iwd drops the shared receiver from the UA.
+    await tester.tap(find.text('Iwd'));
+    await tester.pump();
+    expect(api.addressFetches.last.$1, 2);
+    api.addressFetches.last.$2.complete(_addresses(2));
+    await settle(tester);
+
+    // Taking it back asks for it with the Orchard bit.
+    await tester.tap(find.text('Iwd'));
+    await tester.pump();
+    expect(api.addressFetches.last.$1, 6);
+    api.addressFetches.last.$2.complete(_addresses(6));
+    await settle(tester);
+  });
+
+  testWidgets('once Ironwood is active, an Ironwood-only account starts with the shared receiver', (tester) async {
+    await pumpReceive(tester, pools: 1 | 8, ironwoodActive: true);
+    expect(api.addressFetches.single.$1, 4);
+    api.addressFetches.single.$2.complete(_addresses(4));
+    await settle(tester);
+
+    expect(selector(tester).value, 8);
+    expect(find.text('Ironwood Address'), findsOneWidget);
+  });
+
+  test('the Ironwood segment maps to the Orchard receiver bit and back', () {
+    expect(defaultUAPools(15, ironwoodActive: false), 6);
+    expect(defaultUAPools(9, ironwoodActive: false), 0);
+    expect(defaultUAPools(9, ironwoodActive: true), 4);
+    expect(ironwoodSegments(7), 1 | 2 | 8);
+    expect(ironwoodSegments(8), 0, reason: 'getAddresses ignores the Ironwood bit');
+    expect(ironwoodSegments(9, either: true), 1 | 8);
+    expect(orchardReceiverBits(1 | 2 | 8), 7);
+    expect(orchardReceiverBits(2), 2);
   });
 
   testWidgets('the address browser refuses a filter change while its rows are loading', (tester) async {
