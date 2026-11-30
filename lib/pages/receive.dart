@@ -40,7 +40,8 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
     Future(() async {
       final a = await ref.read(accountProvider(widget.account).future);
       final pools = a.pool; // All pools including transparent
-      final defaultPools = pools & 6; // Default to shielded pools only
+      final ironwoodActive = ref.read(ironwoodActiveProvider).value ?? false;
+      final defaultPools = defaultUAPools(pools, ironwoodActive: ironwoodActive);
       if (!mounted) return;
       setState(() => loading = true);
       try {
@@ -66,6 +67,9 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
 
     final account = this.account!;
     final addresses = this.addresses!;
+    // Unknown (loading or offline) counts as not active.
+    final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
+    final shieldedName = ironwoodActive ? "Ironwood" : "Orchard / Ironwood";
 
     return Scaffold(
       appBar: AppBar(
@@ -83,7 +87,8 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
             icon: Icon(Icons.search),
           ),
           IconButton(
-            tooltip: "Generate a new set of addresses (transparent/sapling and orchard). Previous addresses can still receive funds",
+            tooltip:
+                "Generate a new set of addresses (transparent/sapling and ${ironwoodActive ? "ironwood" : "orchard"}). Previous addresses can still receive funds",
             onPressed: onGenerateAddress,
             icon: Icon(Icons.skip_next),
           ),
@@ -95,11 +100,18 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
           child: Column(
             children: [
               if (addresses.saddr != null || addresses.oaddr != null)
-                PoolSelect(
-                  enabled: loading ? 0 : availablePools,
-                  value: uaPools,
-                  onChanged: onChangedUAPools,
-                ),
+                ironwoodActive
+                    ? PoolSelect(
+                        enabled: loading ? 0 : ironwoodSegments(availablePools, either: true),
+                        value: ironwoodSegments(uaPools),
+                        visible: 15 & ~Pool.orchard.bit,
+                        onChanged: (v) => onChangedUAPools(orchardReceiverBits(v)),
+                      )
+                    : PoolSelect(
+                        enabled: loading ? 0 : availablePools,
+                        value: uaPools,
+                        onChanged: onChangedUAPools,
+                      ),
               if (addresses.ua != null) ...[
                 Gap(8),
                 ListTile(
@@ -114,11 +126,11 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
               ],
               if (addresses.oaddr != null)
                 ListTile(
-                  title: Text("Orchard / Ironwood Address"),
+                  title: Text("$shieldedName Address"),
                   subtitle: CopyableText(addresses.oaddr!),
                   trailing: IconButton(
                     icon: Icon(Icons.qr_code),
-                    onPressed: () => onShowQR("Orchard/Ironwood", addresses.oaddr!),
+                    onPressed: () => onShowQR(ironwoodActive ? "Ironwood" : "Orchard/Ironwood", addresses.oaddr!),
                   ),
                 ),
               if (addresses.saddr != null)
@@ -229,6 +241,31 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
   void onSweep() async {
     await showTransparentScan(ref, context, widget.account);
   }
+}
+
+/// The UA pools the Receive page starts with: the shielded ones. Orchard
+/// and Ironwood share one receiver, which getAddresses selects with the
+/// Orchard bit; once Ironwood is active an Ironwood-only account has it too.
+int defaultUAPools(int accountPools, {required bool ironwoodActive}) {
+  final shared = ironwoodActive ? Pool.orchard.bit | Pool.ironwood.bit : Pool.orchard.bit;
+  return (accountPools & Pool.sapling.bit) | (accountPools & shared != 0 ? Pool.orchard.bit : 0);
+}
+
+/// [pools] with the shared Orchard/Ironwood receiver on the Ironwood bit,
+/// for the selector once Ironwood is active (Orchard can no longer receive).
+/// With [either], an Ironwood bit already set also counts, as it does for
+/// the pools an account supports.
+int ironwoodSegments(int pools, {bool either = false}) {
+  final shared = either ? Pool.orchard.bit | Pool.ironwood.bit : Pool.orchard.bit;
+  final rest = pools & (Pool.transparent.bit | Pool.sapling.bit);
+  return rest | (pools & shared != 0 ? Pool.ironwood.bit : 0);
+}
+
+/// The inverse of [ironwoodSegments]: the selector's Ironwood segment back on
+/// the Orchard bit that getAddresses reads.
+int orchardReceiverBits(int segments) {
+  final rest = segments & (Pool.transparent.bit | Pool.sapling.bit);
+  return rest | (segments & Pool.ironwood.bit != 0 ? Pool.orchard.bit : 0);
 }
 
 class AddressesPage extends ConsumerStatefulWidget {

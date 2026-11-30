@@ -3,17 +3,27 @@ import 'package:flutter/material.dart';
 /// A pool multi-selector. Controlled: it shows [value] and nothing else,
 /// so a page that sets its state only once an async fetch completes keeps
 /// the selector in step with what it displays. Pass [enabled] as 0 to
-/// refuse input while such a fetch is in flight.
+/// refuse input while such a fetch is in flight. Pools outside [visible]
+/// have no segment at all; pools outside [enabled] show one, greyed out.
 class PoolSelect extends StatelessWidget {
   final int enabled;
   final int value;
+  final int visible;
   final void Function(int v)? onChanged;
   const PoolSelect({
     super.key,
     required this.enabled,
     required this.value,
     required this.onChanged,
+    this.visible = 15,
   });
+
+  static const _labels = {
+    Pool.transparent: 'Trp',
+    Pool.sapling: 'Sap',
+    Pool.orchard: 'Orc',
+    Pool.ironwood: 'Iwd',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -32,28 +42,15 @@ class PoolSelect extends StatelessWidget {
           multiSelectionEnabled: true,
           showSelectedIcon: false,
           segments: <ButtonSegment<Pool>>[
-            ButtonSegment<Pool>(
-              value: Pool.transparent,
-              label: Text('Trp'),
-              enabled: enabled & Pool.transparent.bit != 0,
-            ),
-            ButtonSegment<Pool>(
-              value: Pool.sapling,
-              label: Text('Sap'),
-              enabled: enabled & Pool.sapling.bit != 0,
-            ),
-            ButtonSegment<Pool>(
-              value: Pool.orchard,
-              label: Text('Orc'),
-              enabled: enabled & Pool.orchard.bit != 0,
-            ),
-            ButtonSegment<Pool>(
-              value: Pool.ironwood,
-              label: Text('Iwd'),
-              enabled: enabled & Pool.ironwood.bit != 0,
-            ),
+            for (final pool in Pool.values)
+              if (visible & pool.bit != 0)
+                ButtonSegment<Pool>(
+                  value: pool,
+                  label: Text(_labels[pool]!),
+                  enabled: enabled & pool.bit != 0,
+                ),
           ],
-          selected: poolsOf(value),
+          selected: poolsOf(value & visible),
           onSelectionChanged: onChanged != null
               ? (Set<Pool> newSelection) => onChanged(poolMask(newSelection))
               : null,

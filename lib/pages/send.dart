@@ -35,12 +35,25 @@ import 'package:zkool/src/rust/api/contacts.dart';
 import 'package:zkool/widgets/input_amount.dart';
 import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/widgets/scanner.dart';
+import 'package:zkool/widgets/theme.dart';
 
 /// The native ZEC asset base (32 zero bytes).
 final zecBase = Uint8List(32);
 
 /// ZEC is the all-zero asset base, whichever array holds it.
 bool isZec(Uint8List assetBase) => assetBase.every((b) => b == 0);
+
+/// The pool chips on the Send page. A tap fills in the account's own address
+/// for that pool, so empty pools show too, except Orchard once Ironwood is
+/// active: Orchard can no longer receive, and the Ironwood chip fills in the
+/// same address. Orchard then shows only while it holds funds.
+Set<PoolType> sendChipPools(PoolBalance balance, {required bool ironwoodActive}) => {
+      for (final pool in PoolType.values)
+        if (pool != PoolType.orchard || !ironwoodActive || balance.field0[2] > BigInt.zero) pool,
+    };
+
+/// The pool mask of [notes]: the pools a payment can take funds from.
+int poolsWithNotes(Iterable<TxNote> notes) => notes.fold(0, (mask, n) => mask | (1 << n.pool));
 
 class SendPage extends ConsumerStatefulWidget {
   final int account;
@@ -152,7 +165,12 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
               child: Column(
                 children: [
                   ...recipientTiles,
-                  if (balance != null) BalanceWidget(balance, onPoolSelected: onPoolSelected),
+                  if (balance != null)
+                    BalanceWidget(
+                      balance,
+                      onPoolSelected: onPoolSelected,
+                      pools: sendChipPools(balance, ironwoodActive: ref.watch(ironwoodActiveProvider).value ?? false),
+                    ),
                   Gap(16),
                   OverflowBar(
                     spacing: 16,
@@ -789,6 +807,8 @@ class Send2PageState extends ConsumerState<Send2Page> {
   var puri = "";
   AccountData? account;
   List<Category>? categories;
+  /// The pools holding at least one unspent note, ZEC or asset.
+  int notePools = 0;
   final formKey = GlobalKey<FormBuilderState>();
 
   @override
@@ -799,10 +819,13 @@ class Send2PageState extends ConsumerState<Send2Page> {
       final uri = hasZsa ? "" : await buildPuri(recipients: widget.recipients);
       final categoryList = await ref.read(getCategoriesProvider.future);
       final data = (await ref.read(accountProvider(widget.account).future));
+      final notes = await listNotes(account: widget.account, c: c);
+      if (!mounted) return;
       setState(() {
         account = data;
         puri = uri;
         categories = categoryList;
+        notePools = poolsWithNotes(notes);
       });
     });
   }
@@ -833,7 +856,7 @@ class Send2PageState extends ConsumerState<Send2Page> {
             key: formKey,
             child: Column(
               children: [
-                if (!hasTex)
+                if (!hasTex && account!.pool & notePools != 0)
                   Tooltip(
                     message: "Pools to take funds from. Uncheck any pool you do not want to use",
                     child: InputDecorator(
@@ -842,8 +865,13 @@ class Send2PageState extends ConsumerState<Send2Page> {
                         alignment: Alignment.centerRight,
                         child: FormBuilderField<int>(
                           name: "source pools",
-                          initialValue: account!.pool,
-                          builder: (field) => PoolSelect(enabled: account!.pool, value: field.value!, onChanged: (v) => field.didChange(v)),
+                          initialValue: account!.pool & notePools,
+                          builder: (field) => PoolSelect(
+                            enabled: account!.pool,
+                            visible: account!.pool & notePools,
+                            value: field.value!,
+                            onChanged: (v) => field.didChange(v),
+                          ),
                         ),
                       ),
                     ),

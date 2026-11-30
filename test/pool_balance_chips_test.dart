@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zkool/pages/account.dart';
+import 'package:zkool/pages/send.dart';
 import 'package:zkool/src/rust/api/sync.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/theme.dart';
@@ -189,6 +190,26 @@ void main() {
       }
 
       expect(selected, {'transparent': 0, 'sapling': 1, 'orchard': 2, 'ironwood': 3});
+    });
+
+    // Once Ironwood is active Orchard cannot receive, and the Ironwood chip
+    // fills in the same address: Orchard shows only while it holds funds (#1700).
+    Widget sendChips(PoolBalance balance, {required bool ironwoodActive}) =>
+        BalanceWidget(balance, onPoolSelected: (_) {}, pools: sendChipPools(balance, ironwoodActive: ironwoodActive));
+
+    testWidgets('once Ironwood is active, an empty Orchard pool has no chip', (tester) async {
+      await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: true));
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
+    });
+
+    testWidgets('once Ironwood is active, Orchard dust keeps its chip', (tester) async {
+      await _pump(tester, sendChips(_balance(0, 0, 1, 0), ironwoodActive: true));
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000']);
+    });
+
+    testWidgets('before Ironwood activates, an empty Orchard pool keeps its chip', (tester) async {
+      await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: false));
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000']);
     });
   });
 }
