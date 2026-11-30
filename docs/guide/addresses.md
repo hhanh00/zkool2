@@ -27,7 +27,7 @@ address makes the amount and receiver (ie. you) fully public[^1]. However,
 transparent addresses are supported by every Zcash wallet, including the multi
 currency wallets and the crypto exchanges.
 
-The Sapling address and the "Orchard / Ironwood" address are shielded addresses. Using
+The Sapling address and the "Ironwood" address are shielded addresses. Using
 them will hide the details of the transaction. The address and the amount
 received are fully hidden from others[^2].
 
@@ -61,7 +61,7 @@ has more than Orchard:
 - if the sender cannot use Orchard nor Sapling, it likely cannot use UA either.
 
 ::: tip
-Use the "Orchard / Ironwood" address if possible. Use Transparent otherwise.
+Use the "Ironwood" address if possible. Use Transparent otherwise.
 :::
 
 This is sufficient for most users. However, if you want more privacy, you may
