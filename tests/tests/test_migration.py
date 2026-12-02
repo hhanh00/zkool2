@@ -133,7 +133,8 @@ def _missing(reason: str):
 
 
 def is_iw_sd(value: int) -> bool:
-    """A pure standard denomination, 10^k for k >= 5 — mirrors crate::migrate::is_pure_sd.
+    """A pure standard denomination, m * 10^k for m in 1, 2, 5 and k >= 5 —
+    mirrors crate::migrate::is_pure_sd.
 
     A hop mints its note at the bare denomination; the SD_FEE_PAD a source
     SD note carried is consumed by the hop that mints it.
@@ -143,11 +144,11 @@ def is_iw_sd(value: int) -> bool:
     x = value // 100_000
     while x % 10 == 0:
         x //= 10
-    return x == 1
+    return x in (1, 2, 5)
 
 
 def is_padded_sd(value: int) -> bool:
-    """A source-pool standard denomination, 10^k + SD_FEE_PAD — mirrors
+    """A source-pool standard denomination, m * 10^k + SD_FEE_PAD — mirrors
     crate::migrate::is_sd: what a split mints, ready for a later hop."""
     return value > SD_FEE_PAD and is_iw_sd(value - SD_FEE_PAD)
 
@@ -372,16 +373,16 @@ async def test_migration_between_pools(gql_client_factory, rpc_url, zkool_binary
             sapling_hop_id = await create_account(client, "SaplingHop", key="")
             sapling_split_id = await create_account(client, "SaplingSplit", key="")
 
-            # 0.0125 ZEC = 1_250_000 zats decomposes to 1_004_000 + 2 x 104_000
-            # with 38_000 left over: a split, two denominations, and sub-MIN_SD
-            # dust. Every SD note costs a full ANCHOR_BUCKET_SIZE of mining and
-            # syncing, so keep the count low.
+            # 0.0125 ZEC = 1_250_000 zats decomposes to 1_004_000 + 204_000
+            # with 42_000 left over: a split, two denominations, and sub-MIN_SD
+            # dust once the split's fee is paid. Every SD note costs a full
+            # ANCHOR_BUCKET_SIZE of mining and syncing, so keep the count low.
             # 0.0015 ZEC = 150_000 zats decomposes to 1 x 104_000 with 46_000
             # left over: inside the dead zone [MIN_SD, MIN_SD + SD_MIN_DENOM),
             # the shape of the reported stall at the reduced fee.
             # The Sapling subjects reuse the same shapes: 0.0015 ZEC splits
             # into one denomination and hops once, and 0.0125 ZEC splits
-            # into three.
+            # into two.
             for account_id, pool, amount in (
                 (ordinary_id, "orchard", "0.0125"),
                 (dead_zone_id, "orchard", "0.0015"),
@@ -413,10 +414,10 @@ async def test_migration_between_pools(gql_client_factory, rpc_url, zkool_binary
             step = await step_migration(client, early_split_id, source=2, destination=2)
             print(f"  step -> {step}")
             assert step["event"] == "SplitComplete", f"no split before Ironwood: {step}"
-            # 0.0125 ZEC splits into 1_004_000 + 2 x 104_000 and change: one
-            # spend and four outputs, max(1, 4) = 4 actions. Summed, it
-            # would be five, and the builder would reject the plan.
-            assert step["fee"] == 4 * COST_PER_ACTION, f"pre-Ironwood split fee {step['fee']}"
+            # 0.0125 ZEC splits into 1_004_000 + 204_000 and change: one
+            # spend and three outputs, max(1, 3) = 3 actions. Summed, it
+            # would be four, and the builder would reject the plan.
+            assert step["fee"] == 3 * COST_PER_ACTION, f"pre-Ironwood split fee {step['fee']}"
             height = await get_current_height(client)
             assert height < NU6_3_HEIGHT, f"the split landed at {height}, past activation"
             await mine_blocks(rpc_url, 3)
@@ -427,8 +428,8 @@ async def test_migration_between_pools(gql_client_factory, rpc_url, zkool_binary
             split_notes = await orchard_zec_values(client, early_split_id)
             print(f"Early split: {early_notes} -> {split_notes}")
             denominations = sorted(v for v in split_notes if is_padded_sd(v))
-            assert denominations == [104_000, 104_000, 1_004_000], f"split into {split_notes}"
-            assert sum(split_notes) + 4 * COST_PER_ACTION == sum(early_notes)
+            assert denominations == [204_000, 1_004_000], f"split into {split_notes}"
+            assert sum(split_notes) + 3 * COST_PER_ACTION == sum(early_notes)
 
             print(f"\n=== Mine past NU6.3 activation ({NU6_3_HEIGHT}) ===")
             height = await get_current_height(client)
@@ -479,7 +480,7 @@ async def test_migration_between_pools(gql_client_factory, rpc_url, zkool_binary
             split_notes = await pool_note_values(client, sapling_split_id, pool=1)
             print(f"Sapling split: {sapling_notes} -> {split_notes}")
             denominations = sorted(v for v in split_notes if is_padded_sd(v))
-            assert denominations == [104_000, 104_000, 1_004_000], f"split into {split_notes}"
+            assert denominations == [204_000, 1_004_000], f"split into {split_notes}"
             hopped = await pool_note_values(client, sapling_split_id, pool=3)
             assert not hopped, f"a split-only run hopped: {hopped}"
             assert sum(split_notes) + sum(fee for _, fee in steps) == sum(sapling_notes)

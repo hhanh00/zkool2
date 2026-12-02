@@ -40,7 +40,7 @@ pub struct MigrationState {
     /// tip: it sets the fee pad the denominations below were matched with.
     pub cost_per_action: u64,
     /// Source-pool ZEC notes already at a standard denomination
-    /// (`10^k + pad`), ready for the hop.
+    /// (`m·10^k + pad`, m in 1, 2, 5), ready for the hop.
     pub source_sd: Vec<NoteRef>,
     /// Source-pool ZEC notes that must be split before they can be migrated.
     pub source_non_sd: Vec<NoteRef>,
