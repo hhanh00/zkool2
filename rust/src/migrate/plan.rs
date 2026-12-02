@@ -27,7 +27,7 @@ use super::{decompose_to_sd, min_sd, next_anchor_bucket_height, sd_fee_pad, MAX_
 /// re-deriving one, so that what is displayed and what is executed cannot
 /// disagree.
 ///
-/// The plan is exact rather than an estimate: the [`FeeManager`] mirrors what
+/// The plan is exact rather than an estimate: [`split_fee`] mirrors what
 /// `plan_transaction` builds for a migration self-send — one input per note,
 /// one output per denomination, plus a change output, all in `pool` — so
 /// `fee()` is the fee the transaction will actually pay.
@@ -43,39 +43,28 @@ pub fn plan_split(
         return Vec::new();
     }
 
-    let (mut digits, mut remainder) = decompose_to_sd(total, sd_fee_pad(cost_per_action));
-    let mut num_outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
-
-    let mut fm = FeeManager {
-        migration: ironwood_active,
-        ..FeeManager::new(cost_per_action)
-    };
-    for _ in 0..num_inputs {
-        fm.add_input(pool);
-    }
-    for _ in 0..num_outputs {
-        fm.add_output(pool);
-    }
-    fm.add_output(pool); // change output
-
-    // While the fee exceeds the change it must come out of, drop one unit of
-    // the lowest denomination (last, since they are sorted largest-first).
-    // Each trim moves `denom` into the change *and* removes one action from
-    // the fee, so this converges in a pass or two.
-    while num_outputs > 0 && fm.fee() > remainder {
-        let Some((denom, count)) = digits.last_mut() else {
-            break;
-        };
-        *count -= 1;
-        remainder += *denom;
-        num_outputs -= 1;
-        fm.remove_output(pool);
-        if *count == 0 {
-            digits.pop();
+    // Denominate what is left once the fee is set aside, and check that the
+    // change covers the fee those outputs cost. The reserve only grows, by at
+    // least one action each time, so this ends: with outputs whose change
+    // pays for them, or with none. Setting the fee aside rather than dropping
+    // the smallest output matters with a 1-2-5 series, where the smallest may
+    // be the only one: 550_000 is a single 520_000, and dropping it would
+    // leave nothing to split, where denominating 550_000 less the fee still
+    // splits.
+    let pad = sd_fee_pad(cost_per_action);
+    let mut reserve = 0;
+    loop {
+        let (digits, _) = decompose_to_sd(total.saturating_sub(reserve), pad);
+        let outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
+        if outputs == 0 {
+            return Vec::new();
         }
+        let fee = split_fee(num_inputs, outputs, pool, cost_per_action, ironwood_active);
+        if fee <= total - planned_value(&digits) {
+            return digits;
+        }
+        reserve = fee;
     }
-
-    digits
 }
 
 /// The split `s` would broadcast next: its capped non-SD inputs, planned in
@@ -330,7 +319,7 @@ mod tests {
     use crate::pay::fee::LEGACY_COST_PER_ACTION;
 
     /// The tests price everything at the legacy fee: denominations are
-    /// 10^k + 20_000 and the minimum chunk is 500_000.
+    /// m·10^k + 20_000 and the minimum chunk is 500_000.
     const COST: u64 = LEGACY_COST_PER_ACTION;
 
     /// Value of one output count in a plan, 0 if the denomination is absent.
@@ -637,23 +626,23 @@ mod tests {
 
     #[test]
     fn test_plan_split_reported_case() {
-        // The user's log: `SD split: [(120000, 4)]`, one input note.
-        // fee = (1 input + 4 outputs + 1 change) × 5000 = 30_000, and the
-        // change is 550_000 - 480_000 = 70_000, so nothing is trimmed.
+        // The user's log was `SD split: [(120000, 4)]` for one 550_000 note;
+        // with 2s and 5s it is one 520_000. fee = (1 input + 1 output +
+        // 1 change) × 5000 = 15_000, against 30_000 of change.
         let digits = plan_split(550_000, 1, 2, COST, true);
-        assert_eq!(digits, vec![(120_000, 4)]);
-        assert_eq!(planned_value(&digits), 480_000);
+        assert_eq!(digits, vec![(520_000, 1)]);
+        assert_eq!(planned_value(&digits), 520_000);
     }
 
     #[test]
     fn test_plan_split_trims_when_fee_exceeds_change() {
-        // 50 dust inputs summing to 550_000: the fee starts at
-        // (50 + 4 + 1) × 5000 = 275_000 against 70_000 of change, so outputs
-        // are trimmed until it fits rather than the split being abandoned.
+        // 50 dust inputs summing to 550_000: one 520_000 output would cost
+        // (50 + 1 + 1) × 5000 = 260_000 against 30_000 of change. The fee is
+        // set aside and the rest denominated again, rather than the only
+        // output dropped and the split abandoned.
         let digits = plan_split(550_000, 50, 2, COST, true);
-        assert!(!digits.is_empty(), "should still plan a smaller split");
-        assert!(count_of(&digits, 120_000) < 4, "should have trimmed");
-        assert!(planned_value(&digits) <= 550_000);
+        assert_eq!(digits, vec![(220_000, 1)]);
+        assert_eq!(count_of(&digits, 520_000), 0, "should have trimmed");
     }
 
     #[test]
@@ -768,18 +757,18 @@ mod tests {
         assert!(MigrationTask::Done.spends().is_empty());
     }
 
-    /// One split of 550_000 into four 120_000 notes at the legacy fee, then
-    /// four hops at the 20_000 pad; the 40_000 change stays behind.
+    /// One split of 800_000 into 520_000 + 220_000 at the legacy fee, then
+    /// two hops at the 20_000 pad; the change stays behind.
     #[test]
     fn test_estimate_one_split_and_its_hops() {
-        let e = estimate(&state(&[550_000], &[]));
+        let e = estimate(&state(&[800_000], &[]));
         assert_eq!(e.splits, 1);
-        // Orchard after Ironwood: 1 input + 4 outputs + change, summed.
-        assert_eq!(e.split_fees, 6 * COST);
-        assert_eq!(e.hops, 4);
-        assert_eq!(e.hop_fees, 4 * sd_fee_pad(COST));
-        assert_eq!(e.moved, 400_000);
-        assert_eq!(e.left_behind, 550_000 - 480_000 - 6 * COST);
+        // Orchard after Ironwood: 1 input + 2 outputs + change, summed.
+        assert_eq!(e.split_fees, 4 * COST);
+        assert_eq!(e.hops, 2);
+        assert_eq!(e.hop_fees, 2 * sd_fee_pad(COST));
+        assert_eq!(e.moved, 700_000);
+        assert_eq!(e.left_behind, 800_000 - 740_000 - 4 * COST);
         assert_eq!(e.fees(), e.split_fees + e.hop_fees);
     }
 
@@ -928,13 +917,13 @@ mod tests {
             fm.add_output(2);
             fm.fee()
         };
-        // 4 outputs + change from one input: 5 actions before, 6 after.
-        let before = plan_split(550_000, 1, 2, COST, false);
-        let after = plan_split(550_000, 1, 2, COST, true);
-        assert_eq!(before, vec![(120_000, 4)]);
-        assert_eq!(after, vec![(120_000, 4)]);
-        assert_eq!(fee_of(&before, false), 5 * COST);
-        assert_eq!(fee_of(&after, true), 6 * COST);
+        // 2 outputs + change from one input: 3 actions before, 4 after.
+        let before = plan_split(800_000, 1, 2, COST, false);
+        let after = plan_split(800_000, 1, 2, COST, true);
+        assert_eq!(before, vec![(520_000, 1), (220_000, 1)]);
+        assert_eq!(after, before);
+        assert_eq!(fee_of(&before, false), 3 * COST);
+        assert_eq!(fee_of(&after, true), 4 * COST);
     }
 
     #[test]

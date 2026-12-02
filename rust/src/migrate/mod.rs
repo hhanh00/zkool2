@@ -114,50 +114,60 @@ pub(crate) const fn sd_fee_pad(cost_per_action: u64) -> u64 {
     4 * cost_per_action
 }
 
+/// The leading digits of the standard denominations, largest first: every
+/// denomination is one of these times a power of ten, the 1-2-5 series other
+/// wallets migrate with too, so their hops and ours look alike.
+const SD_DIGITS: [u64; 3] = [5, 2, 1];
+
 /// Decompose a total amount into standard denomination notes with embedded fees.
 ///
-/// Each standard denomination is `10^k + P` where P is the fee pad `p`:
-/// 1_000_020_000, 100_020_000, …, 120_000 at the legacy pad.
+/// Each standard denomination is `m·10^k + P` for `m` in 1, 2, 5, `k ≥ 5`,
+/// and P the fee pad `p`: …, 520_000, 220_000, 120_000 at the legacy pad.
 ///
-/// Greedy from largest to smallest. Returns sparse `(denom, count)` pairs
-/// and any leftover below the smallest denomination.
+/// Greedy from largest to smallest, which for a 1-2-5 series takes the
+/// fewest notes: a digit 9 becomes 5 + 2 + 2. Returns sparse `(denom, count)`
+/// pairs and any leftover below the smallest denomination.
 pub fn decompose_to_sd(total: u64, p: u64) -> (Vec<(u64, u8)>, u64) {
     let d_min = 10u64.pow(5) + p; // 120_000 at the legacy pad
     let k_min = 5u32;
-    let k_max = 16u32; // 10^16 + P covers 100M ZEC
+    let k_max = 16u32; // 5·10^15 + P covers 21M ZEC
     let mut result = Vec::new();
     let mut remainder = total;
 
     for k in (k_min..k_max).rev() {
-        if remainder < d_min {
-            break;
-        }
-        let d = 10u64.pow(k) + p;
-        let count = (remainder / d) as u8;
-        remainder %= d;
-        if count > 0 {
-            result.push((d, count));
+        for m in SD_DIGITS {
+            if remainder < d_min {
+                return (result, remainder);
+            }
+            let d = m * 10u64.pow(k) + p;
+            let count = (remainder / d) as u8;
+            remainder %= d;
+            if count > 0 {
+                result.push((d, count));
+            }
         }
     }
 
     (result, remainder)
 }
 
-/// Check whether `value` is a standard denomination: exactly `10^(i+5)`, i ≥ 0.
-/// A hop mints its destination note at the pure denomination; source SD notes
-/// include an additional fee pad, see [`is_sd`].
+/// Check whether `value` is a standard denomination: exactly `m·10^k` for `m`
+/// in 1, 2, 5 and `k ≥ 5`. A hop mints its destination note at the pure
+/// denomination; source SD notes include an additional fee pad, see
+/// [`is_sd`].
 pub fn is_pure_sd(value: u64) -> bool {
     value >= 100_000 && value % 100_000 == 0 && {
         let mut x = value / 100_000;
         while x % 10 == 0 {
             x /= 10;
         }
-        x == 1
+        SD_DIGITS.contains(&x)
     }
 }
 
 /// Check whether `value` is a fee-inclusive standard denomination,
-/// `10^(i+5) + p` for the fee pad `p` (120_000, 1_020_000, … at the legacy pad).
+/// `m·10^k + p` for the fee pad `p` (120_000, 220_000, 520_000, 1_020_000, …
+/// at the legacy pad).
 pub fn is_sd(value: u64, p: u64) -> bool {
     value > p && is_pure_sd(value - p)
 }
@@ -187,12 +197,12 @@ mod tests {
     use super::*;
     use crate::pay::fee::{LEGACY_COST_PER_ACTION, REDUCED_COST_PER_ACTION};
 
-    /// The legacy fee pad, 20_000: the tests' denominations are 10^k + 20_000.
+    /// The legacy fee pad, 20_000: the tests' denominations are m·10^k + 20_000.
     const PAD: u64 = sd_fee_pad(LEGACY_COST_PER_ACTION);
 
     #[test]
     fn test_is_sd() {
-        // PAD = 20_000, so SD = 10^k + 20_000
+        // PAD = 20_000, so SD = m·10^k + 20_000 for m in 1, 2, 5
         assert!(!is_sd(10_001, PAD)); // not a multiple of 10,000
         assert!(!is_sd(20_001, PAD)); // (20001-20000) % 100000 = 1 ≠ 0
         assert!(is_sd(120_000, PAD)); // 10^5 + 20_000
@@ -203,10 +213,63 @@ mod tests {
                                        // Old P=10_000 values are no longer SD
         assert!(!is_sd(110_000, PAD));
         assert!(!is_sd(1_010_000, PAD));
+        // The 2 and 5 of each decade.
+        assert!(is_sd(220_000, PAD));
+        assert!(is_sd(520_000, PAD));
+        assert!(is_sd(2_020_000, PAD));
+        assert!(is_sd(50_020_000, PAD));
+        assert!(!is_sd(320_000, PAD));
+        assert!(!is_sd(420_000, PAD));
+        assert!(!is_sd(920_000, PAD));
+    }
+
+    #[test]
+    fn test_is_pure_sd() {
+        for v in [
+            100_000,
+            200_000,
+            500_000,
+            1_000_000,
+            2_000_000,
+            5_000_000,
+            20_000_000_000,
+        ] {
+            assert!(is_pure_sd(v), "{v}");
+        }
+        for v in [0, 50_000, 300_000, 400_000, 700_000, 1_100_000, 2_500_000] {
+            assert!(!is_pure_sd(v), "{v}");
+        }
+    }
+
+    /// Each decade takes at most three notes: 9 = 5 + 2 + 2.
+    #[test]
+    fn test_decompose_takes_the_fewest_notes() {
+        let p = 0;
+        let (pairs, leftover) = decompose_to_sd(900_000, p);
+        assert_eq!(pairs, vec![(500_000, 1), (200_000, 2)]);
+        assert_eq!(leftover, 0);
+        let (pairs, _) = decompose_to_sd(8_800_000, p);
+        assert_eq!(
+            pairs,
+            vec![
+                (5_000_000, 1),
+                (2_000_000, 1),
+                (1_000_000, 1),
+                (500_000, 1),
+                (200_000, 1),
+                (100_000, 1)
+            ]
+        );
+        for digit in 1..=9u64 {
+            let (pairs, leftover) = decompose_to_sd(digit * 100_000, p);
+            let notes: u64 = pairs.iter().map(|&(_, c)| c as u64).sum();
+            assert!(notes <= 3, "{digit}: {pairs:?}");
+            assert_eq!(leftover, 0);
+        }
     }
 
     /// After ZIP 2009 the pad is 4_000: the new denominations are
-    /// 10^k + 4_000, and a note padded at the legacy fee is no longer one.
+    /// m·10^k + 4_000, and a note padded at the legacy fee is no longer one.
     #[test]
     fn test_pad_follows_the_marginal_fee() {
         let pad = sd_fee_pad(REDUCED_COST_PER_ACTION);
@@ -216,8 +279,8 @@ mod tests {
         assert!(is_sd(1_004_000, pad));
         assert!(!is_sd(120_000, pad), "a legacy-pad note is re-split");
         let (pairs, leftover) = decompose_to_sd(550_000, pad);
-        assert_eq!(pairs, vec![(104_000, 5)]);
-        assert_eq!(leftover, 30_000);
+        assert_eq!(pairs, vec![(504_000, 1)]);
+        assert_eq!(leftover, 46_000);
     }
 
     #[test]
@@ -291,10 +354,10 @@ mod tests {
 
     #[test]
     fn test_decompose_multiple() {
-        // 4 × 120_000 = 480_000, leftover 20_000.
+        // 2 × 220_000 = 440_000, leftover 60_000: 520_000 does not fit.
         let (pairs, leftover) = decompose_to_sd(500_000, PAD);
-        assert_eq!(pairs, vec![(120_000, 4)]);
-        assert_eq!(leftover, 20_000);
+        assert_eq!(pairs, vec![(220_000, 2)]);
+        assert_eq!(leftover, 60_000);
     }
 
     #[test]
