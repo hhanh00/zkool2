@@ -8,7 +8,7 @@ use crate::pay::fee::FeeManager;
 
 use super::state::{MigrationState, NoteRef};
 use super::task::{MigrationTask, Pacing};
-use super::{decompose_to_sd, min_sd, next_anchor_bucket_height, sd_fee_pad};
+use super::{decompose_to_sd, min_sd, next_anchor_bucket_height, sd_fee_pad, MAX_SPLIT_INPUTS};
 
 /// Plan the standard-denomination outputs of one split transaction, a
 /// self-send within `pool`.
@@ -88,6 +88,103 @@ pub fn split_for(s: &MigrationState) -> Vec<(u64, u8)> {
         s.cost_per_action,
         s.ironwood_active,
     )
+}
+
+/// The fee of a split with `num_inputs` notes and `num_outputs`
+/// denominations, plus its change, priced as [`plan_split`] prices it.
+fn split_fee(
+    num_inputs: u64,
+    num_outputs: u64,
+    pool: u8,
+    cost_per_action: u64,
+    ironwood_active: bool,
+) -> u64 {
+    let mut fm = FeeManager {
+        migration: ironwood_active,
+        ..FeeManager::new(cost_per_action)
+    };
+    for _ in 0..num_inputs {
+        fm.add_input(pool);
+    }
+    for _ in 0..=num_outputs {
+        fm.add_output(pool);
+    }
+    fm.fee()
+}
+
+/// What the rest of a run is expected to do and cost, from one snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Estimate {
+    pub splits: u32,
+    pub split_fees: u64,
+    pub hops: u32,
+    pub hop_fees: u64,
+    /// What the hops mint into the destination pool.
+    pub moved: u64,
+    /// What stays in the source unsplit: too little to be worth a split.
+    pub left_behind: u64,
+}
+
+impl Estimate {
+    pub fn fees(&self) -> u64 {
+        self.split_fees + self.hop_fees
+    }
+}
+
+/// Simulate the rest of the run from `s` without building anything.
+///
+/// Splits are planned the way [`next_task`] plans them — the largest
+/// [`MAX_SPLIT_INPUTS`] unsplit notes at a time, by [`plan_split`] — and each
+/// split's change joins the notes the next one may take. Then every standard
+/// denomination, already in the source or minted by a split, hops at the fee
+/// pad it carries. A split-only run stops after the splits.
+///
+/// Exact at the snapshot's fee for one split and its hops; an estimate past
+/// that, since the per-action fee can change during a run and notes can
+/// arrive or be spent meanwhile. Notes locked by a pending broadcast are not
+/// counted: their outputs are not notes yet.
+pub fn estimate(s: &MigrationState) -> Estimate {
+    let mut e = Estimate::default();
+    if s.pair.unavailable(s.ironwood_active).is_some() {
+        return e;
+    }
+    let pool = s.pair.source;
+    let cost = s.cost_per_action;
+    let pad = sd_fee_pad(cost);
+
+    let mut unsplit: Vec<u64> = s.source_non_sd.iter().map(|n| n.value).collect();
+    let mut denominations: Vec<u64> = s.source_sd.iter().map(|n| n.value).collect();
+    loop {
+        unsplit.sort_unstable_by(|a, b| b.cmp(a));
+        let take = unsplit.len().min(MAX_SPLIT_INPUTS);
+        let total: u64 = unsplit[..take].iter().sum();
+        let digits = plan_split(total, take as u64, pool, cost, s.ironwood_active);
+        if digits.is_empty() {
+            break;
+        }
+        let outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
+        let fee = split_fee(take as u64, outputs, pool, cost, s.ironwood_active);
+        unsplit.drain(..take);
+        let change = total - planned_value(&digits) - fee;
+        if change > 0 {
+            unsplit.push(change);
+        }
+        for &(denom, count) in &digits {
+            denominations.extend(std::iter::repeat_n(denom, count as usize));
+        }
+        e.splits += 1;
+        e.split_fees += fee;
+    }
+    e.left_behind = unsplit.iter().sum();
+
+    if !s.pair.is_split_only() {
+        for value in denominations {
+            e.hops += 1;
+            e.hop_fees += pad;
+            e.moved += value - pad;
+        }
+    }
+    e
 }
 
 /// Total value of a split plan's outputs.
@@ -669,6 +766,79 @@ mod tests {
         };
         assert_eq!(hop.spends(), vec![9]);
         assert!(MigrationTask::Done.spends().is_empty());
+    }
+
+    /// One split of 550_000 into four 120_000 notes at the legacy fee, then
+    /// four hops at the 20_000 pad; the 40_000 change stays behind.
+    #[test]
+    fn test_estimate_one_split_and_its_hops() {
+        let e = estimate(&state(&[550_000], &[]));
+        assert_eq!(e.splits, 1);
+        // Orchard after Ironwood: 1 input + 4 outputs + change, summed.
+        assert_eq!(e.split_fees, 6 * COST);
+        assert_eq!(e.hops, 4);
+        assert_eq!(e.hop_fees, 4 * sd_fee_pad(COST));
+        assert_eq!(e.moved, 400_000);
+        assert_eq!(e.left_behind, 550_000 - 480_000 - 6 * COST);
+        assert_eq!(e.fees(), e.split_fees + e.hop_fees);
+    }
+
+    /// Nothing is lost or invented: what the run moves, leaves and pays adds
+    /// up to what the source holds, however many splits it takes.
+    #[test]
+    fn test_estimate_accounts_for_every_zatoshi() {
+        let many: Vec<u64> = (0..120).map(|i| 30_000 + i * 1_000).collect();
+        for (non_sd, sd) in [
+            (vec![550_000], vec![]),
+            (vec![12_345_678, 600_000], vec![120_000, 1_020_000]),
+            (many, vec![]),
+            (vec![100_000], vec![120_000]),
+        ] {
+            let s = state(&non_sd, &sd);
+            let e = estimate(&s);
+            let held: u64 = non_sd.iter().chain(&sd).sum();
+            assert_eq!(
+                e.moved + e.left_behind + e.fees(),
+                held,
+                "{non_sd:?} {sd:?}"
+            );
+            assert!(e.left_behind < min_sd(COST) || e.splits == 0, "{e:?}");
+        }
+    }
+
+    /// More unsplit notes than one split may take need several splits.
+    #[test]
+    fn test_estimate_splits_in_chunks() {
+        let many: Vec<u64> = vec![60_000; 120];
+        let e = estimate(&state(&many, &[]));
+        assert!(e.splits >= 3, "{e:?}");
+    }
+
+    #[test]
+    fn test_estimate_split_only_never_hops() {
+        let e = estimate(&state_for(PoolPair::new(1, 1), &[550_000], &[120_000]));
+        assert_eq!(e.splits, 1);
+        assert_eq!((e.hops, e.hop_fees, e.moved), (0, 0, 0));
+    }
+
+    #[test]
+    fn test_estimate_of_an_unavailable_pair_is_empty() {
+        let mut s = state_for(PoolPair::new(1, 2), &[550_000], &[120_000]);
+        s.ironwood_active = true;
+        assert_eq!(estimate(&s), Estimate::default());
+    }
+
+    #[test]
+    fn test_estimate_matches_the_plan() {
+        // The first split the estimate counts is the one next_task plans.
+        let s = state(&[550_000, 700_000], &[]);
+        let MigrationTask::Split { outputs, .. } = next_task(&s, &ready()) else {
+            panic!("expected a split");
+        };
+        let e = estimate(&s);
+        let hops: u32 = outputs.iter().map(|&(_, c)| c as u32).sum();
+        assert_eq!(e.splits, 1);
+        assert_eq!(e.hops, hops);
     }
 
     /// A split-only run denominates the pool and stops: its SD notes are left

@@ -24,6 +24,14 @@ String _poolName(int pool) => pool >= 0 && pool < _poolNames.length ? _poolNames
 /// The shielded pools a migration may use, by index.
 const _shieldedPools = [1, 2, 3];
 
+/// What moving (account, source, destination) is expected to cost, made
+/// again whenever the account's notes change.
+final _estimateProvider = FutureProvider.autoDispose.family<MigrationEstimate, (int, int, int)>((ref, key) async {
+  final (account, source, destination) = key;
+  await ref.watch(accountProvider(account).future);
+  return estimateMigration(account: account, source: source, destination: destination, c: coinContext.coin);
+});
+
 class MigratePage extends ConsumerStatefulWidget {
   final int account;
   /// The (source, destination) pools to start with, by index; null leaves
@@ -467,6 +475,16 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
                               ),
                             ],
+                            if (canStart) ...[
+                              const Gap(12),
+                              _estimateView(
+                                context,
+                                ref.watch(_estimateProvider((widget.account, source, destination))),
+                                from: _poolName(source),
+                                to: _poolName(destination),
+                                splitOnly: splitOnly,
+                              ),
+                            ],
                             const Gap(16),
                             // Speed selector
                             Text("Migration Speed", style: Theme.of(context).textTheme.titleMedium),
@@ -727,7 +745,13 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                     _feeRow("Split fees", status.splitFees),
                     _feeRow("Migration fees", status.migrateFees),
                     const Divider(),
-                    _feeRow("Total", status.totalFees, bold: true),
+                    _feeRow("Spent", status.totalFees, bold: true),
+                    // The rest of the run, simulated from the wallet each
+                    // step; nothing is left once it has finished.
+                    if (!isFinished) ...[
+                      _feeRow("Remaining (est.)", status.remaining.splitFees + status.remaining.hopFees),
+                      _feeRow("Total (est.)", status.totalFees + status.remaining.splitFees + status.remaining.hopFees, bold: true),
+                    ],
                   ],
                 ),
               ),
@@ -780,6 +804,41 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
       context,
       title: "Migration in Progress",
       message: "The migration is still running. Are you sure you want to leave?",
+    );
+  }
+
+  /// The setup page's forecast of the chosen run: its fees, what reaches
+  /// the destination and what stays behind too small to split.
+  Widget _estimateView(
+    BuildContext context,
+    AsyncValue<MigrationEstimate> estimate, {
+    required String from,
+    required String to,
+    required bool splitOnly,
+  }) {
+    final tt = Theme.of(context).textTheme;
+    final muted = tt.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final e = estimate.value;
+    if (e == null) {
+      return Text(estimate.hasError ? "The fees could not be estimated." : "Estimating fees...", style: muted);
+    }
+    String plural(int n, String what) => "$n $what${n == 1 ? "" : "s"}";
+    final steps = [
+      plural(e.splits, "split"),
+      if (!splitOnly) plural(e.hops, "hop"),
+    ].join(", ");
+    return Column(
+      key: const Key("migrate_estimate"),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text("Estimated", style: tt.titleMedium),
+        const Gap(4),
+        _feeRow("Fees ($steps)", e.splitFees + e.hopFees, bold: true),
+        if (!splitOnly) _feeRow("To $to", e.moved),
+        if (e.leftBehind > BigInt.zero) _feeRow("Left in $from", e.leftBehind),
+        const Gap(4),
+        Text("At today's fee, from the notes the wallet holds now.", style: muted),
+      ],
     );
   }
 

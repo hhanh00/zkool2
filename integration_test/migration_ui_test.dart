@@ -105,12 +105,23 @@ void main() {
       await _choose(tester, "migrate_source", "Sap");
       await _choose(tester, "migrate_destination", "Iwd");
       expect(find.text("Sapling to Ironwood Migration"), findsOneWidget);
+      // The forecast of the run; the seed carries earlier runs' change, so
+      // only its shape is checked.
+      await pumpUntil(tester, () => find.byKey(const Key("migrate_estimate")).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the fee estimate",);
+      expect(find.textContaining(RegExp(r"^Fees \(1 split, \d+ hops?\)$")), findsOneWidget);
+      expect(find.text("To Ironwood"), findsOneWidget);
       // Ultra Fast: a minute between steps on average.
       await tester.drag(find.byType(Slider), const Offset(-2000, 0));
       await pumpFor(tester, const Duration(seconds: 1));
       expect(find.text("Ultra Fast"), findsWidgets);
+      // ensureVisible scrolls without laying out: pump before tapping, or the
+      // tap lands where the button was before the scroll.
       await tester.ensureVisible(find.text("Start Migration"));
+      await pumpFor(tester, const Duration(milliseconds: 500));
       await tester.tap(find.text("Start Migration"));
+      await pumpUntil(tester, () => find.byKey(const Key("migrate_source")).evaluate().isEmpty,
+          timeout: shortTimeout, what: "the migration to start",);
 
       // ── Run until the page reports it complete ───────────────────────────
       step("running");
@@ -154,6 +165,7 @@ void main() {
 Future<void> _choose(WidgetTester tester, String key, String label) async {
   final segment = find.descendant(of: find.byKey(Key(key)), matching: find.text(label));
   await tester.ensureVisible(segment);
+  await pumpFor(tester, const Duration(milliseconds: 500));
   await tester.tap(segment);
   await pumpFor(tester, const Duration(seconds: 1));
 }
