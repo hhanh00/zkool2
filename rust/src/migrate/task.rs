@@ -34,6 +34,11 @@ pub enum MigrationTask {
     /// waits for that to happen rather than making it happen. `target` is the
     /// boundary being waited for, for display.
     WaitBoundary { target: u32 },
+    /// Hold until the notes the run's last broadcast spent are seen spent:
+    /// until then its outputs are not notes yet, so the run cannot tell
+    /// whether there is more to do. Like `WaitBoundary`, it waits for the
+    /// next block and re-plans.
+    WaitConfirmation,
     /// Self-send within the source pool: consume `inputs` and mint
     /// standard denominations.
     Split {
@@ -52,7 +57,9 @@ pub enum MigrationTask {
 impl MigrationTask {
     pub fn kind(&self) -> TaskKind {
         match self {
-            MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => TaskKind::Time,
+            MigrationTask::WaitDelay { .. }
+            | MigrationTask::WaitBoundary { .. }
+            | MigrationTask::WaitConfirmation => TaskKind::Time,
             MigrationTask::Split { .. } | MigrationTask::Migrate { .. } => TaskKind::Effect,
             MigrationTask::Done | MigrationTask::Unavailable { .. } => TaskKind::Terminal,
         }
@@ -69,7 +76,9 @@ impl MigrationTask {
         // the pair; nothing is spent once it has.
         let pair_runs = s.pair.unavailable(s.ironwood_active).is_none();
         match self {
-            MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => true,
+            MigrationTask::WaitDelay { .. }
+            | MigrationTask::WaitBoundary { .. }
+            | MigrationTask::WaitConfirmation => true,
             MigrationTask::Split { inputs, .. } => {
                 pair_runs
                     && inputs
@@ -88,13 +97,24 @@ impl MigrationTask {
     }
 }
 
+impl MigrationTask {
+    /// The notes this task spends, which its broadcast locks.
+    pub fn spends(&self) -> Vec<u32> {
+        match self {
+            MigrationTask::Split { inputs, .. } => inputs.clone(),
+            MigrationTask::Migrate { note, .. } => vec![*note],
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// Driver-local pacing state, threaded through the decision function so that
 /// it stays pure.
 ///
 /// `sampled_delay_ms` is drawn by the driver rather than computed during
 /// planning: a durable-execution engine replays control flow, so a random
 /// draw has to be a journaled input, never something re-rolled on replay.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Pacing {
     pub sampled_delay_ms: u64,
     /// Tip height at the last broadcast, so the migration does not act twice
@@ -102,6 +122,9 @@ pub struct Pacing {
     pub last_action_height: Option<u32>,
     /// Whether this cycle's delay has already elapsed.
     pub delay_served: bool,
+    /// The notes the last broadcast spent. While any is still locked and
+    /// unspent, the broadcast is not mined, and the run is not finished.
+    pub pending: Vec<u32>,
 }
 
 impl Pacing {
@@ -111,9 +134,18 @@ impl Pacing {
         self.delay_served = false;
     }
 
-    /// Begin a new cycle after an effect has been broadcast at `height`.
-    pub fn after_effect(&mut self, height: u32) {
+    /// Begin a new cycle after an effect spending `spent` has been
+    /// broadcast at `height`.
+    pub fn after_effect(&mut self, height: u32, spent: Vec<u32>) {
         self.last_action_height = Some(height);
+        self.pending = spent;
         self.restart();
+    }
+
+    /// Whether the last broadcast still waits to be mined: a note it spent
+    /// is still locked and unspent in `s`. A transaction that expires
+    /// unlocks its notes, which ends the wait too.
+    pub fn awaiting_confirmation(&self, s: &MigrationState) -> bool {
+        self.pending.iter().any(|id| s.source_locked.contains(id))
     }
 }

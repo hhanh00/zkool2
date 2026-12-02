@@ -24,7 +24,7 @@ pub struct MigrationStatus {
     /// 3 Ironwood); equal for a split-only run.
     pub source_pool: u8,
     pub destination_pool: u8,
-    /// "splitting" | "migrating" | "complete" | "unavailable".
+    /// "splitting" | "migrating" | "confirming" | "complete" | "unavailable".
     pub phase: String,
     pub split_fees: u64,
     pub migrate_fees: u64,
@@ -184,14 +184,17 @@ async fn run_migration(
             }
             result = execute(c, account, pair, &task, &block_height_tx) => {
                 match result? {
-                    Executed::Waited => pacing.delay_served = true,
+                    Executed::Delayed => pacing.delay_served = true,
+                    // A block went by; the cycle's delay is still owed, so a
+                    // confirmed split is not followed by an immediate hop.
+                    Executed::Waited => {}
                     Executed::Split { fee } => {
                         acc_split += fee;
-                        pacing.after_effect(client.latest_height().await?);
+                        pacing.after_effect(client.latest_height().await?, task.spends());
                     }
                     Executed::Migrated { fee } => {
                         acc_migrate += fee;
-                        pacing.after_effect(client.latest_height().await?);
+                        pacing.after_effect(client.latest_height().await?, task.spends());
                     }
                 }
                 false
@@ -208,9 +211,16 @@ async fn run_migration(
 /// What running a task changed, so the driver can advance its pacing.
 #[cfg(feature = "flutter")]
 enum Executed {
+    /// The cycle's pacing delay elapsed.
+    Delayed,
+    /// A block went by.
     Waited,
-    Split { fee: u64 },
-    Migrated { fee: u64 },
+    Split {
+        fee: u64,
+    },
+    Migrated {
+        fee: u64,
+    },
 }
 
 /// Carry out one task. Everything that touches the wallet or the chain lives
@@ -228,9 +238,9 @@ async fn execute(
         MigrationTask::WaitDelay { ms } => {
             tracing::info!("Migration delay: {}ms", ms);
             tokio::time::sleep(std::time::Duration::from_millis(*ms)).await;
-            Executed::Waited
+            Executed::Delayed
         }
-        MigrationTask::WaitBoundary { .. } => {
+        MigrationTask::WaitBoundary { .. } | MigrationTask::WaitConfirmation => {
             block_height_tx.send_replace(None);
             wait_for_next_height(&mut block_height_tx.subscribe()).await?;
             // Waiting changes no wallet state. The next cycle re-plans and
@@ -294,7 +304,13 @@ fn status_from(
     acc_split: u64,
     acc_migrate: u64,
 ) -> MigrationStatus {
-    let phase = crate::migrate::plan::phase(state);
+    // Waiting for the run's own broadcast to be mined: whatever the wallet
+    // looks like meanwhile, the migration is not complete.
+    let phase = if matches!(task, MigrationTask::WaitConfirmation) {
+        "confirming"
+    } else {
+        crate::migrate::plan::phase(state)
+    };
     let sd_count = state.source_sd.len() as u32;
     let destination_sd = state.destination_sd_count;
     // Non-SD notes only count as outstanding work while a split is actually
@@ -317,6 +333,7 @@ fn status_from(
     let next_action = match task {
         MigrationTask::WaitDelay { ms } => format!("Waiting {}s...", ms / 1000),
         MigrationTask::WaitBoundary { target } => format!("Waiting for anchor block {}...", target),
+        MigrationTask::WaitConfirmation => "Waiting for confirmation...".into(),
         MigrationTask::Split { .. } | MigrationTask::Migrate { .. } => {
             "Preparing migration transaction...".into()
         }

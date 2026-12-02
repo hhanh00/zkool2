@@ -116,7 +116,13 @@ pub fn next_task(s: &MigrationState, p: &Pacing) -> MigrationTask {
     // rather than sleeping through one more delay. A split-only run is
     // finished once nothing is left to split: its SD notes wait for a later
     // run to move them.
+    // Not while its own last broadcast is unmined, though: that
+    // transaction's outputs are not notes yet, so an empty-looking wallet
+    // may only be waiting for them.
     if split.is_empty() && (s.pair.is_split_only() || s.source_sd.is_empty()) {
+        if p.awaiting_confirmation(s) {
+            return MigrationTask::WaitConfirmation;
+        }
         return MigrationTask::Done;
     }
 
@@ -276,6 +282,7 @@ mod tests {
             anchor_bucket_size: 144,
             cost_per_action: COST,
             source_non_sd: mk(non_sd),
+            source_locked: vec![],
             source_sd: mk(sd),
             destination_sd_count: 0,
             own_address: "addr".into(),
@@ -288,6 +295,7 @@ mod tests {
             sampled_delay_ms: 1000,
             last_action_height: None,
             delay_served: true,
+            pending: vec![],
         }
     }
 
@@ -603,6 +611,64 @@ mod tests {
         let mut sorted = denoms.clone();
         sorted.sort_unstable_by(|a, b| b.cmp(a));
         assert_eq!(denoms, sorted, "trim assumes largest-first ordering");
+    }
+
+    /// Right after a split, its input is locked and its outputs are not
+    /// notes yet: the wallet looks empty, but the run waits for the block
+    /// instead of reporting a migration that never hopped.
+    #[test]
+    fn test_waits_for_its_own_broadcast_before_finishing() {
+        let mut s = state(&[], &[]);
+        s.source_locked = vec![7];
+        let mut p = ready();
+        p.after_effect(s.tip_height, vec![7]);
+        assert_eq!(next_task(&s, &p), MigrationTask::WaitConfirmation);
+
+        // Mined and synced: the input is spent, the outputs are notes. The
+        // cycle's delay is still owed, so the hop does not follow the
+        // split's confirmation at once.
+        let mined = state(&[], &[120_000]);
+        assert_eq!(next_task(&mined, &p), MigrationTask::WaitDelay { ms: 1000 });
+        // Mined, and nothing left: finished.
+        assert_eq!(next_task(&state(&[], &[]), &p), MigrationTask::Done);
+    }
+
+    /// A note the user locked, or another transaction's input, is not this
+    /// run's broadcast and never holds it open.
+    #[test]
+    fn test_other_locked_notes_do_not_hold_the_run() {
+        let mut s = state(&[], &[]);
+        s.source_locked = vec![3];
+        let mut p = ready();
+        p.after_effect(s.tip_height, vec![7]);
+        assert_eq!(next_task(&s, &p), MigrationTask::Done);
+        assert_eq!(next_task(&s, &ready()), MigrationTask::Done);
+    }
+
+    /// Work that is still available goes ahead while the broadcast confirms.
+    #[test]
+    fn test_pending_broadcast_does_not_block_other_work() {
+        let mut s = state(&[], &[120_000]);
+        s.source_locked = vec![7];
+        let mut p = ready();
+        p.pending = vec![7];
+        assert!(matches!(next_task(&s, &p), MigrationTask::Migrate { .. }));
+    }
+
+    #[test]
+    fn test_spends_names_the_locked_notes() {
+        let split = MigrationTask::Split {
+            inputs: vec![4, 5],
+            outputs: vec![(120_000, 1)],
+        };
+        assert_eq!(split.spends(), vec![4, 5]);
+        let hop = MigrationTask::Migrate {
+            note: 9,
+            amount: 100_000,
+            anchor: 288,
+        };
+        assert_eq!(hop.spends(), vec![9]);
+        assert!(MigrationTask::Done.spends().is_empty());
     }
 
     /// A split-only run denominates the pool and stops: its SD notes are left

@@ -115,7 +115,9 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     NoteMigration migration,
     MigrationStatus status,
   ) {
-    final waitingForBoundary = status.nextAction.startsWith("Waiting for anchor block");
+    // Both waits end on the next block the height service reports.
+    final waitingForBoundary =
+        status.nextAction.startsWith("Waiting for anchor block") || status.nextAction.startsWith("Waiting for confirmation");
     if (waitingForBoundary) {
       _blockHeightSubscription ??= blockHeightService.heights.listen(
         (height) => migration.updateHeight(height: height),

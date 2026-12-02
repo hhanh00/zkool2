@@ -77,8 +77,8 @@ pub async fn step_once(c: &Coin, account: u32, pair: PoolPair) -> Result<StepOut
             fee: exec::migrate(c, account, pair, note, amount, anchor).await?,
         },
         // Waiting is the caller's business, not a single step's.
-        MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => {
-            StepOutcome::NothingToDo
-        }
+        MigrationTask::WaitDelay { .. }
+        | MigrationTask::WaitBoundary { .. }
+        | MigrationTask::WaitConfirmation => StepOutcome::NothingToDo,
     })
 }
