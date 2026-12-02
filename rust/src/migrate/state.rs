@@ -44,6 +44,10 @@ pub struct MigrationState {
     pub source_sd: Vec<NoteRef>,
     /// Source-pool ZEC notes that must be split before they can be migrated.
     pub source_non_sd: Vec<NoteRef>,
+    /// Ids of unspent source-pool ZEC notes that are locked: the inputs of a
+    /// broadcast not yet mined, or notes the user locked. Nothing is planned
+    /// with them.
+    pub source_locked: Vec<u32>,
     /// Destination-pool notes already at a pure denomination — migration's
     /// output. Always 0 for a split-only run, which has no output pool.
     pub destination_sd_count: u32,
@@ -106,10 +110,11 @@ pub async fn observe(
     let hw = get_account_hw(&mut *connection, account).await?;
     let own_address = get_account_full_address(network, &mut *connection, account, 0, hw).await?;
 
-    // Source and destination ZEC notes in one pass. Locked notes are
-    // excluded: a broadcast transaction locks its inputs, so they
-    // disappear here and any task that named them fails its precondition
-    // instead of being planned a second time.
+    // Source and destination ZEC notes in one pass. Locked notes are set
+    // apart: a broadcast transaction locks its inputs, so they leave the
+    // notes a task may name, and any task that named them fails its
+    // precondition instead of being planned a second time. Their ids stay
+    // visible, so the run can tell its own broadcast is still pending.
     let notes = sqlx::query(
         "SELECT a.id_note, a.height, a.pool, a.value, a.cmx,
                 EXISTS (
@@ -118,14 +123,14 @@ pub async fn observe(
                     WHERE w.account = a.account
                     AND w.note = a.id_note
                     AND w.height = ?1
-                )
+                ),
+                a.locked
          FROM notes a
          LEFT JOIN spends b ON a.id_note = b.id_note
          WHERE b.id_note IS NULL
          AND a.account = ?2
          AND a.pool IN (?3, ?4)
-         AND a.id_asset IS NULL
-         AND a.locked = 0",
+         AND a.id_asset IS NULL",
     )
     .bind(checkpoint_height)
     .bind(account)
@@ -140,17 +145,23 @@ pub async fn observe(
             cmx: row.get(4),
             has_checkpoint: row.get(5),
         };
-        (pool, note)
+        let locked: bool = row.get(6);
+        (pool, locked, note)
     })
     .fetch_all(&mut *connection)
     .await?;
 
     let mut source_sd = Vec::new();
     let mut source_non_sd = Vec::new();
+    let mut source_locked = Vec::new();
     let mut destination_sd_count = 0u32;
 
-    for (pool, note) in notes {
-        if pool == pair.source {
+    for (pool, locked, note) in notes {
+        if locked {
+            if pool == pair.source {
+                source_locked.push(note.id);
+            }
+        } else if pool == pair.source {
             if is_sd(note.value, pad) {
                 source_sd.push(note);
             } else {
@@ -170,6 +181,7 @@ pub async fn observe(
         cost_per_action,
         source_sd,
         source_non_sd,
+        source_locked,
         destination_sd_count,
         own_address,
     })
