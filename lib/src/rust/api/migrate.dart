@@ -11,6 +11,19 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Executed`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
+/// Why the migration cannot move notes from pool `source` to pool
+/// `destination` (1 Sapling, 2 Orchard, 3 Ironwood) while Ironwood is or is
+/// not active, or `None` if it can. The rule the run itself applies every
+/// cycle, so the page offers exactly the pairs that will run.
+String? migrationPairUnavailable(
+        {required int source,
+        required int destination,
+        required bool ironwoodActive}) =>
+    RustLib.instance.api.crateApiMigrateMigrationPairUnavailable(
+        source: source,
+        destination: destination,
+        ironwoodActive: ironwoodActive);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NoteMigration>>
 abstract class NoteMigration implements RustOpaqueInterface {
   Future<void> cancel();

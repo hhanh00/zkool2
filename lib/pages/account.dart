@@ -264,10 +264,10 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
   /// FROST group holding funds (upgrade, then sweep), else Orchard-pool
   /// notes once Ironwood is active (migrate). The legacy case comes first
   /// because its sweep lands everything in Ironwood anyway.
-  List<Widget> _attentionBanners(BuildContext context, AccountData account, List<BigInt> b, bool ironwoodActive) {
+  List<Widget> _attentionBanners(BuildContext context, AccountData account, List<BigInt> b, bool ironwoodActive, bool migrate) {
     final fp = account.frostParams;
     final t = Theme.of(context);
-    Widget banner(String text, String action, VoidCallback onPressed) => Card(
+    Widget banner(String text, String? action, VoidCallback onPressed) => Card(
           color: t.colorScheme.errorContainer,
           margin: const EdgeInsets.fromLTRB(0, 8, 0, 8),
           child: Padding(
@@ -277,8 +277,10 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                 Icon(Icons.warning_amber, color: t.colorScheme.onErrorContainer),
                 Gap(12),
                 Expanded(child: Text(text, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onErrorContainer))),
-                Gap(12),
-                FilledButton(onPressed: onPressed, child: Text(action)),
+                if (action != null) ...[
+                  Gap(12),
+                  FilledButton(onPressed: onPressed, child: Text(action)),
+                ],
               ],
             ),
           ),
@@ -317,8 +319,9 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
       return [
         banner(
           "Some notes are in the Orchard pool and are not quantum recoverable. Migrate them to Ironwood.",
-          "Migrate to Ironwood",
-          () => GoRouter.of(context).push(accountRoute("/migrate", widget.account)),
+          // An account that cannot run the migration keeps the warning only.
+          migrate ? "Migrate to Ironwood" : null,
+          () => GoRouter.of(context).push(accountRoute("/migrate", widget.account), extra: (2, 3)),
         )
       ];
     }
@@ -333,8 +336,8 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
     final incomingOnly = account.account.incomingOnly;
     final settings = ref.read(appSettingsProvider).requireValue;
     final currency = settings.currency;
-    final hasOrchardBalance = b[2] > BigInt.zero;
     final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
+    final migrate = canMigrate(account.account, ref.watch(accountSpendPoolsProvider(widget.account)).value ?? 0);
 
     final fiat = fullData.price?.let((p) {
       final f = (b[0] + b[1] + b[2] + b[3]).toDouble() * p / zatsPerZec.toDouble();
@@ -457,8 +460,9 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                 value: "charts",
                 child: Text("Charts"),
               ),
-              // Show migration option when Ironwood is active and there are Orchard notes
-              if (hasOrchardBalance && ironwoodActive && !incomingOnly)
+              // Offered to every account that signs locally; the page
+              // shows which pool pairs have anything to move.
+              if (migrate)
                 const PopupMenuItem<String>(
                   value: "migration",
                   child: Text("Note Migration"),
@@ -497,7 +501,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                         child: Container(
                             color: Theme.of(context).colorScheme.surface,
                             child: Column(children: [
-                              ..._attentionBanners(context, account, b, ironwoodActive),
+                              ..._attentionBanners(context, account, b, ironwoodActive, migrate),
                               if (syncing) ...[
                                 Row(children: [
                                   Expanded(child: HeroProgressWidget(account.account)),

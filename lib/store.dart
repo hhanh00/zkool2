@@ -1547,6 +1547,16 @@ final ironwoodActiveProvider = FutureProvider<bool>((ref) async {
   return await isIronwoodActive(c: coinContext.coin);
 });
 
+/// The shielded pools whose spending key the account holds, as a pool mask.
+final accountSpendPoolsProvider = FutureProvider.family<int, int>((ref, account) async {
+  return await getAccountSpendPools(account: account, c: coinContext.coin);
+});
+
+/// Whether `account` is offered Note Migration: it must sign locally, many
+/// times per run, so viewing, hardware and FROST group accounts are not.
+bool canMigrate(Account account, int spendPools) =>
+    !account.incomingOnly && account.hw == 0 && !account.frost && spendPools & (2 | 4 | 8) != 0;
+
 // ── Voting round drive providers ────────────────────────────────────────────
 //
 // Live counterpart of the round driver described in
