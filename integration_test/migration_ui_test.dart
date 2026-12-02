@@ -4,13 +4,11 @@
 /// migrate page with no pool chosen; the test picks Sapling → Ironwood, the
 /// fastest speed, and starts. The run splits the Sapling notes into a
 /// standard denomination, hops it to Ironwood, and waits for the hop to
-/// confirm before the page reports the migration complete (#1703). The
-/// wallet autosyncs on every block, as the migration needs.
+/// confirm before the page reports the migration complete (#1703).
+/// Autosync is off: every sync after the restore is the run's own.
 /// `tests/tests/test_migration_ui.py` owns the chain, the funding and the
 /// independent check of where the funds ended up.
 library;
-
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -64,14 +62,14 @@ void main() {
     }
 
     try {
-      // Migration only builds a hop once autosync has taken the wallet to
-      // an anchor block, and it refuses to start with autosync off.
+      // No autosync: the run syncs its account itself, for its
+      // confirmations and onto the hop's anchor block.
       await tester.runAsync(() async {
         await openTestWallet(
           dbPath: dbPath,
           lwd: config["lwd"] as String,
           docsDir: docsDir.path,
-          props: {"sync_interval": "1"},
+          props: {"sync_interval": "0"},
         );
       });
 
@@ -80,8 +78,6 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
       await primeProviders(tester, container);
-      // The splash starts the height stream and autosync at launch.
-      unawaited(container.read(synchronizerProvider.notifier).autoSync());
 
       // ── Restore the funded seed ──────────────────────────────────────────
       phase("import");
@@ -93,8 +89,7 @@ void main() {
 
       // ── Pick the pools and start ─────────────────────────────────────────
       phase("migrate");
-      // The chain moves from here on: earlier, a sync on every block keeps
-      // the restored account's sync button hidden.
+      // The chain moves from here on, once the restore has synced.
       rendezvous.publish("mine", "on");
       appRouter.go(accountRoute("/", id));
       await waitForAccountView(tester, _name);
@@ -141,7 +136,9 @@ void main() {
         }
         await pumpFor(tester, const Duration(seconds: 2));
       }
-      expect(find.text("All notes have been migrated to Ironwood."), findsOneWidget);
+      // The status card says so first; the dialog opens a frame or more later.
+      await pumpUntil(tester, () => find.text("All notes have been migrated to Ironwood.").evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the completion dialog",);
 
       // Complete only once the hop confirmed, so Ironwood already holds it.
       step("Ironwood balance");

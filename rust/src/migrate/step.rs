@@ -41,7 +41,7 @@ pub enum StepOutcome {
 /// a process-wide coin — the GraphQL server does — steps the account it was
 /// asked about.
 ///
-/// Migration does not synchronize; this plans against the checkpoint the
+/// The step does not synchronize; it plans against the checkpoint the
 /// wallet already has, so the caller syncs first if it wants a current one.
 pub async fn step_once(c: &Coin, account: u32, pair: PoolPair) -> Result<StepOutcome> {
     let mut connection = c.get_connection().await?;

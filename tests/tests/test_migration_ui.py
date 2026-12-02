@@ -5,7 +5,7 @@ picks Sapling → Ironwood on the migrate page at the fastest speed, and runs
 the migration until the page reports it complete: a split, a hop, and the
 wait for the hop to confirm. This side funds the seed's Sapling address,
 keeps the chain moving (a block for every broadcast, and one every few
-seconds otherwise, for the wallet's autosync and the hop's anchor wait),
+seconds otherwise, for the run's confirmation and anchor waits),
 and checks from its own wallet on the same seed that the Sapling funds
 reached Ironwood.
 
@@ -113,9 +113,8 @@ async def test_migration_flutter_ui(rpc_url, seed, zkool_binary):
 
         print("\n=== Step 3: The app migrates Sapling to Ironwood ===")
         # Once the app is on the migrate page: a block for each broadcast,
-        # and one every few seconds otherwise, as autosync and the
-        # migration's waits both move on new blocks. Earlier, with a sync on
-        # every block, the restored account would never show its sync button.
+        # and one every few seconds otherwise, as the migration's waits move
+        # on new blocks. The restore before it runs on a still chain.
         await rendezvous.poll_ui("mine", timeout=BUDGET_SECONDS, process=flutter)
         miner = asyncio.create_task(demand_miner(rpc_url, idle_fallback=5))
         await rendezvous.poll_ui("done", timeout=BUDGET_SECONDS, process=flutter)
