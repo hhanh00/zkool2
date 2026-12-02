@@ -511,12 +511,28 @@ impl Mutation {
         .await
     }
 
-    /// Run one step of the note migration process (split non-SD → SD, then
-    /// migrate SD to Ironwood). Idempotent — call every ~6 seconds until
-    /// Complete.
-    async fn step_migration(id_account: i32, context: &Context) -> FieldResult<MigrationEvent> {
+    /// Run one step of the note migration process (split non-SD → SD in the
+    /// source pool, then move SD notes to the destination pool). Pools are
+    /// 1 Sapling, 2 Orchard, 3 Ironwood and default to Orchard → Ironwood;
+    /// equal pools only split. Idempotent — call every ~6 seconds until
+    /// Complete or Unavailable.
+    async fn step_migration(
+        id_account: i32,
+        source: Option<i32>,
+        destination: Option<i32>,
+        context: &Context,
+    ) -> FieldResult<MigrationEvent> {
         check_auth(context, id_account, true)?;
-        let pair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
+        let default = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
+        let pool = |p: Option<i32>, fallback: u8| -> FieldResult<u8> {
+            p.map_or(Ok(fallback), |p| {
+                u8::try_from(p).map_err(|_| format!("Invalid pool {p}").into())
+            })
+        };
+        let pair = crate::migrate::PoolPair::new(
+            pool(source, default.source)?,
+            pool(destination, default.destination)?,
+        );
         let event = crate::migrate::step::step_once(&context.coin, id_account as u32, pair)
             .await
             .map_err(|e| format!("Migration error: {e}"))?;

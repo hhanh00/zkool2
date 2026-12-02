@@ -540,9 +540,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MempoolTx dco_decode_mempool_tx(dynamic raw);
 
   @protected
-  MigrationEvent dco_decode_migration_event(dynamic raw);
-
-  @protected
   MigrationStatus dco_decode_migration_status(dynamic raw);
 
   @protected
@@ -1244,9 +1241,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MempoolTx sse_decode_mempool_tx(SseDeserializer deserializer);
-
-  @protected
-  MigrationEvent sse_decode_migration_event(SseDeserializer deserializer);
 
   @protected
   MigrationStatus sse_decode_migration_status(SseDeserializer deserializer);
@@ -1994,10 +1988,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mempool_tx(MempoolTx self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_migration_event(
-      MigrationEvent self, SseSerializer serializer);
 
   @protected
   void sse_encode_migration_status(

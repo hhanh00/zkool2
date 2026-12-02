@@ -57,6 +57,8 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     final source = migration.run(
       account: widget.account,
       c: coinContext.coin,
+      source: 2,
+      destination: 3,
       meanDelayMs: meanDelayMs,
     );
     StreamSubscription<MigrationStatus>? sourceSubscription;
@@ -568,7 +570,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                       const Gap(8),
                       Text(
                         phase == 'migrating'
-                            ? "Orchard: ${status.sdNotesCount} SD  |  Ironwood: ${status.ironwoodSdCount} SD"
+                            ? "Orchard: ${status.sdNotesCount} SD  |  Ironwood: ${status.destinationSdCount} SD"
                             : "SD: ${status.sdNotesCount}  |  Non-SD: ${status.nonSdNotesCount}",
                         style: tt.bodyLarge,
                       ),
