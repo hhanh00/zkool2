@@ -51,8 +51,8 @@ async def rpc(rpc_url: str, method: str, params: list):
 
 # Hand-written code this test is not meant to reach: features with their own
 # stacks or tests (voting, FROST and DKG, swaps, the cloud vault, ZSA, the
-# market page and its test_market_ui.py), and note migration, which needs a
-# chain from before Ironwood activates.
+# market page and its test_market_ui.py), and note migration (its own
+# test_migration_ui.py, and test_migration.py on a chain from before Ironwood).
 OUT_OF_SCOPE = (
     "lib/pages/voting", "lib/pages/dkg.dart", "lib/pages/frost.dart",
     "lib/widgets/frost_", "lib/pages/swap", "lib/services/swap_",
