@@ -152,26 +152,18 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     _destination = widget.pair?.$2;
   }
 
-  /// Migration does not synchronize. It observes the checkpoint the wallet's
-  /// autosync advances, and can only build a hop transaction once that
-  /// checkpoint lands on a shared anchor block. With autosync off,
-  /// or the wallet offline, the checkpoint never moves and the migration would
-  /// wait indefinitely — so say why instead of starting.
+  /// Migration follows the chain: it syncs its account on each block it
+  /// waits through, for its own transactions to confirm and for a shared
+  /// anchor block. Offline, it would wait indefinitely — so say why instead
+  /// of starting. Autosync is not needed.
   Future<String?> _syncPrerequisiteError() async {
     final scope = ProviderScope.containerOf(appKey.currentContext!);
     final settings = await scope.read(appSettingsProvider.future);
 
     if (settings.offline) {
-      return "Migration needs the wallet online. It waits for automatic "
-          "synchronization to reach a shared anchor block, and does not "
-          "synchronize by itself.\n\nTurn off Offline mode in Settings and "
-          "try again.";
-    }
-    if ((int.tryParse(settings.syncInterval) ?? 0) <= 0) {
-      return "Migration needs automatic synchronization enabled. It waits for "
-          "the wallet to sync to a shared anchor block, and does not "
-          "synchronize by itself.\n\nSet a sync interval in Settings and try "
-          "again.";
+      return "Migration needs the wallet online. It follows the chain to "
+          "confirm its transactions and to reach a shared anchor block."
+          "\n\nTurn off Offline mode in Settings and try again.";
     }
     return null;
   }

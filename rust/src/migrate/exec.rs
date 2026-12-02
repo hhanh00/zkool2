@@ -9,11 +9,10 @@
 //! time rather than touching the wallet, so the driver schedules them; a
 //! durable-execution engine would own them as timers instead.
 //!
-//! Migration never synchronizes. The wallet's own autosync advances the
-//! checkpoint and migration observes where it got to — which is also why it
-//! cannot force the wallet onto an anchor boundary and must wait for one.
-//! A sync started here would in any case be unreliable: `synchronize_impl`
-//! is skipped when autosync already holds the wallet's sync session.
+//! Nothing here synchronizes. The Flutter run syncs its account through the
+//! wallet's sync driver while it waits (`api::migrate`), as the FROST
+//! protocol driver does before each pass; a GraphQL caller syncs before
+//! `stepMigration`.
 
 use anyhow::Result;
 

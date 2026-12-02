@@ -244,8 +244,8 @@ pub fn next_task(s: &MigrationState, p: &Pacing) -> MigrationTask {
                 target: next_anchor_bucket_height(anchor.saturating_add(1), s.anchor_bucket_size),
             },
         },
-        // Not on a boundary. Migration does not sync itself: it waits for the
-        // wallet's autosync to land the checkpoint on one.
+        // Not on a boundary. The planner does not sync: the run syncs the
+        // wallet onto `target` once the chain reaches it.
         BoundaryState::Waiting { target } => MigrationTask::WaitBoundary { target },
     }
 }
@@ -488,8 +488,8 @@ mod tests {
         }
     }
 
-    /// Migration never syncs: a split is planned against whatever checkpoint
-    /// the wallet's autosync has reached.
+    /// The planner never syncs: a split is planned against whatever
+    /// checkpoint the wallet has reached.
     #[test]
     fn test_next_task_splits_without_syncing() {
         let mut s = state(&[550_000], &[]);

@@ -282,7 +282,8 @@ enum Executed {
 
 /// Carry out one task. Everything that touches the wallet or the chain lives
 /// in `crate::migrate::exec`; what remains here is waiting — on the clock, or
-/// on the block heights Dart supplies — which decides nothing.
+/// on the block heights Dart supplies, syncing the account as they come —
+/// which decides nothing.
 #[cfg(feature = "flutter")]
 async fn execute(
     c: &Coin,
@@ -297,11 +298,23 @@ async fn execute(
             tokio::time::sleep(std::time::Duration::from_millis(*ms)).await;
             Executed::Delayed
         }
-        MigrationTask::WaitBoundary { .. } | MigrationTask::WaitConfirmation => {
+        // The run syncs its own account on each block it waits through, so
+        // its pace does not hang on the autosync interval. The next cycle
+        // re-plans from where the sync took the checkpoint.
+        MigrationTask::WaitConfirmation => {
             block_height_tx.send_replace(None);
-            wait_for_next_height(&mut block_height_tx.subscribe()).await?;
-            // Waiting changes no wallet state. The next cycle re-plans and
-            // sees where autosync has taken the checkpoint by then.
+            let tip = wait_for_next_height(&mut block_height_tx.subscribe()).await?;
+            sync_account(c, account, tip).await?;
+            Executed::Waited
+        }
+        // A hop is built on an anchor bucket boundary: the sync stops there,
+        // not at the tip, once the chain has reached it.
+        MigrationTask::WaitBoundary { target } => {
+            block_height_tx.send_replace(None);
+            let tip = wait_for_next_height(&mut block_height_tx.subscribe()).await?;
+            if tip >= *target {
+                sync_account(c, account, *target).await?;
+            }
             Executed::Waited
         }
         MigrationTask::Split { inputs, outputs } => Executed::Split {
@@ -425,15 +438,34 @@ fn status_from(
 /// No protocol logic lives here: which boundary the migration needs, and
 /// whether the wallet has reached one, are decided by `crate::migrate::plan`.
 /// This waits for the next height Dart supplies — the same stream that drives
-/// autosync, so by the following cycle the checkpoint reflects it — and then
-/// returns so the migration can re-plan against what it finds.
+/// autosync — and returns it, for the caller to sync to before re-planning.
 #[cfg(feature = "flutter")]
-async fn wait_for_next_height(block_heights: &mut watch::Receiver<Option<u32>>) -> Result<()> {
+async fn wait_for_next_height(block_heights: &mut watch::Receiver<Option<u32>>) -> Result<u32> {
     loop {
         block_heights.changed().await?;
         if let Some(tip) = *block_heights.borrow_and_update() {
             tracing::info!("Migration observed height {}", tip);
-            return Ok(());
+            return Ok(tip);
         }
     }
+}
+
+/// Sync `account` up to `height` through the wallet's sync driver, as the
+/// FROST protocol driver syncs before each pass. The driver queues it after
+/// any sync in flight, so it is never skipped, and it is not held across
+/// the run's broadcast, whose note lock goes through the same driver.
+#[cfg(feature = "flutter")]
+async fn sync_account(c: &Coin, account: u32, height: u32) -> Result<()> {
+    // Progress is not shown: a dropped receiver loses it.
+    let (progress, _) = tokio::sync::mpsc::channel(1);
+    let request = crate::sync::driver::SyncRequest {
+        accounts: vec![account],
+        current_height: height,
+        // As the app's own syncs keep them.
+        checkpoint_age: 500_000,
+        skip_details: false,
+    };
+    let outcome = c.driver()?.sync(c, request, progress).await?;
+    tracing::info!("Migration synced account {account} to {height}: {outcome:?}");
+    Ok(())
 }

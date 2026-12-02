@@ -30,14 +30,13 @@ pub enum MigrationTask {
     /// activity to an observer.
     WaitDelay { ms: u64 },
     /// Hold until the wallet's checkpoint lands on a shared anchor boundary.
-    /// Migration does not sync — the wallet's own autosync does — so this
-    /// waits for that to happen rather than making it happen. `target` is the
-    /// boundary being waited for, for display.
+    /// `target` is that boundary: the Flutter run syncs the account to it
+    /// once the chain reaches it.
     WaitBoundary { target: u32 },
     /// Hold until the notes the run's last broadcast spent are seen spent:
     /// until then its outputs are not notes yet, so the run cannot tell
-    /// whether there is more to do. Like `WaitBoundary`, it waits for the
-    /// next block and re-plans.
+    /// whether there is more to do. It waits for the next block, which the
+    /// Flutter run syncs the account to, and re-plans.
     WaitConfirmation,
     /// Self-send within the source pool: consume `inputs` and mint
     /// standard denominations.
