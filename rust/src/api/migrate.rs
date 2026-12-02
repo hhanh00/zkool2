@@ -39,6 +39,56 @@ pub struct MigrationStatus {
     /// "unavailable", which ends the run.
     pub unavailable_reason: Option<String>,
     pub work_summary: String,
+    /// What the rest of the run is expected to do and cost.
+    pub remaining: MigrationEstimate,
+}
+
+/// A run's expected splits and hops, their fees in zatoshis, what reaches the
+/// destination and what stays in the source too small to split: the planner
+/// simulating the run from the wallet as it is, without building anything.
+#[cfg_attr(feature = "flutter", frb)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MigrationEstimate {
+    pub splits: u32,
+    pub split_fees: u64,
+    pub hops: u32,
+    pub hop_fees: u64,
+    pub moved: u64,
+    pub left_behind: u64,
+}
+
+impl From<crate::migrate::plan::Estimate> for MigrationEstimate {
+    fn from(e: crate::migrate::plan::Estimate) -> Self {
+        Self {
+            splits: e.splits,
+            split_fees: e.split_fees,
+            hops: e.hops,
+            hop_fees: e.hop_fees,
+            moved: e.moved,
+            left_behind: e.left_behind,
+        }
+    }
+}
+
+/// What migrating `account`'s notes from pool `source` to pool
+/// `destination` is expected to do and cost, from the wallet as it is now.
+/// An unavailable pair estimates nothing.
+#[cfg(feature = "flutter")]
+#[frb]
+pub async fn estimate_migration(
+    account: u32,
+    source: u8,
+    destination: u8,
+    c: &Coin,
+) -> Result<MigrationEstimate> {
+    let state = observe_state(
+        c,
+        account,
+        PoolPair::new(source, destination),
+        crate::migrate::ANCHOR_BUCKET_SIZE,
+    )
+    .await?;
+    Ok(crate::migrate::plan::estimate(&state).into())
 }
 
 /// Why the migration cannot move notes from pool `source` to pool
@@ -135,6 +185,10 @@ async fn run_migration(
 
     let mut acc_split = 0u64;
     let mut acc_migrate = 0u64;
+    // While the run waits for its own broadcast, its outputs are not notes
+    // yet and the wallet looks emptier than it is: the estimate made before
+    // the broadcast stands until they are.
+    let mut remaining = MigrationEstimate::default();
     let mut pacing = Pacing::default();
     let anchor_bucket_size = crate::migrate::migration_anchor_bucket_size(mean_delay_ms);
     tracing::info!(
@@ -154,7 +208,10 @@ async fn run_migration(
 
         let state = observe_state(c, account, pair, anchor_bucket_size).await?;
         let task = next_task(&state, &pacing);
-        let status = status_from(&state, &task, acc_split, acc_migrate);
+        if !matches!(task, MigrationTask::WaitConfirmation) {
+            remaining = crate::migrate::plan::estimate(&state).into();
+        }
+        let status = status_from(&state, &task, acc_split, acc_migrate, remaining);
         sink.add(status.clone()).ok();
 
         if matches!(task.kind(), TaskKind::Terminal) {
@@ -303,6 +360,7 @@ fn status_from(
     task: &MigrationTask,
     acc_split: u64,
     acc_migrate: u64,
+    remaining: MigrationEstimate,
 ) -> MigrationStatus {
     // Waiting for the run's own broadcast to be mined: whatever the wallet
     // looks like meanwhile, the migration is not complete.
@@ -358,6 +416,7 @@ fn status_from(
         next_action,
         unavailable_reason,
         work_summary: format!("SD: {}, non-SD: {}", sd_count, non_sd_count),
+        remaining,
     }
 }
 

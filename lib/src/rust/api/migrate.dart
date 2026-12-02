@@ -9,7 +9,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `execute`, `observe_state`, `run_migration`, `sample_delay`, `status_from`, `wait_for_next_height`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Executed`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
+
+/// What migrating `account`'s notes from pool `source` to pool
+/// `destination` is expected to do and cost, from the wallet as it is now.
+/// An unavailable pair estimates nothing.
+Future<MigrationEstimate> estimateMigration(
+        {required int account,
+        required int source,
+        required int destination,
+        required Coin c}) =>
+    RustLib.instance.api.crateApiMigrateEstimateMigration(
+        account: account, source: source, destination: destination, c: c);
 
 /// Why the migration cannot move notes from pool `source` to pool
 /// `destination` (1 Sapling, 2 Orchard, 3 Ironwood) while Ironwood is or is
@@ -45,6 +56,51 @@ abstract class NoteMigration implements RustOpaqueInterface {
   void updateHeight({required int height});
 }
 
+/// A run's expected splits and hops, their fees in zatoshis, what reaches the
+/// destination and what stays in the source too small to split: the planner
+/// simulating the run from the wallet as it is, without building anything.
+class MigrationEstimate {
+  final int splits;
+  final BigInt splitFees;
+  final int hops;
+  final BigInt hopFees;
+  final BigInt moved;
+  final BigInt leftBehind;
+
+  const MigrationEstimate({
+    required this.splits,
+    required this.splitFees,
+    required this.hops,
+    required this.hopFees,
+    required this.moved,
+    required this.leftBehind,
+  });
+
+  static Future<MigrationEstimate> default_() =>
+      RustLib.instance.api.crateApiMigrateMigrationEstimateDefault();
+
+  @override
+  int get hashCode =>
+      splits.hashCode ^
+      splitFees.hashCode ^
+      hops.hashCode ^
+      hopFees.hashCode ^
+      moved.hashCode ^
+      leftBehind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MigrationEstimate &&
+          runtimeType == other.runtimeType &&
+          splits == other.splits &&
+          splitFees == other.splitFees &&
+          hops == other.hops &&
+          hopFees == other.hopFees &&
+          moved == other.moved &&
+          leftBehind == other.leftBehind;
+}
+
 /// Current migration status — streamed to Flutter by run_migration().
 class MigrationStatus {
   /// The pools the run moves notes out of and into (1 Sapling, 2 Orchard,
@@ -52,7 +108,7 @@ class MigrationStatus {
   final int sourcePool;
   final int destinationPool;
 
-  /// "splitting" | "migrating" | "complete" | "unavailable".
+  /// "splitting" | "migrating" | "confirming" | "complete" | "unavailable".
   final String phase;
   final BigInt splitFees;
   final BigInt migrateFees;
@@ -68,6 +124,9 @@ class MigrationStatus {
   final String? unavailableReason;
   final String workSummary;
 
+  /// What the rest of the run is expected to do and cost.
+  final MigrationEstimate remaining;
+
   const MigrationStatus({
     required this.sourcePool,
     required this.destinationPool,
@@ -82,6 +141,7 @@ class MigrationStatus {
     required this.nextAction,
     this.unavailableReason,
     required this.workSummary,
+    required this.remaining,
   });
 
   @override
@@ -98,7 +158,8 @@ class MigrationStatus {
       progress.hashCode ^
       nextAction.hashCode ^
       unavailableReason.hashCode ^
-      workSummary.hashCode;
+      workSummary.hashCode ^
+      remaining.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -117,5 +178,6 @@ class MigrationStatus {
           progress == other.progress &&
           nextAction == other.nextAction &&
           unavailableReason == other.unavailableReason &&
-          workSummary == other.workSummary;
+          workSummary == other.workSummary &&
+          remaining == other.remaining;
 }

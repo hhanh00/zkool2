@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zkool/pages/migrate.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
+import 'package:zkool/src/rust/api/migrate.dart';
 import 'package:zkool/src/rust/api/sync.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
@@ -32,6 +33,21 @@ class _Api implements RustLibApi {
     if (ironwoodActive && destination == 2 && source != destination) return "Orchard retired";
     if (!ironwoodActive && (source == 3 || destination == 3)) return "Ironwood not active";
     return null;
+  }
+
+  /// One split and two hops, or the split alone for a split-only run.
+  @override
+  Future<MigrationEstimate> crateApiMigrateEstimateMigration(
+      {required int account, required int source, required int destination, required Coin c}) async {
+    final splitOnly = source == destination;
+    return MigrationEstimate(
+      splits: 1,
+      splitFees: BigInt.from(4000),
+      hops: splitOnly ? 0 : 2,
+      hopFees: BigInt.from(splitOnly ? 0 : 8000),
+      moved: BigInt.from(splitOnly ? 0 : 200000),
+      leftBehind: BigInt.from(38000),
+    );
   }
 
   @override
@@ -189,6 +205,30 @@ void main() {
     await choose(tester, 'migrate_source', 'Orc');
     expect(find.textContaining('No unlocked Orchard notes to migrate'), findsOneWidget);
     expect(enabled('Start Migration'), isFalse);
+  });
+
+  testWidgets('a chosen pair shows what the run is expected to cost', (tester) async {
+    await open(tester, notes: [_note(1, 1)]);
+    expect(find.byKey(const Key('migrate_estimate')), findsNothing, reason: 'no pair yet');
+    await choose(tester, 'migrate_source', 'Sap');
+    await choose(tester, 'migrate_destination', 'Iwd');
+    expect(find.byKey(const Key('migrate_estimate')), findsOneWidget);
+    expect(find.text('Fees (1 split, 2 hops)'), findsOneWidget);
+    expect(find.text('0.00012000'), findsOneWidget, reason: 'the split and hop fees together');
+    expect(find.text('To Ironwood'), findsOneWidget);
+    expect(find.text('0.00200000'), findsOneWidget);
+    expect(find.text('Left in Sapling'), findsOneWidget);
+
+    await choose(tester, 'migrate_destination', 'Sap');
+    expect(find.text('Fees (1 split)'), findsOneWidget, reason: 'a split-only run has no hops');
+    expect(find.text('To Sapling'), findsNothing);
+  });
+
+  testWidgets('no estimate without an unlocked note to move', (tester) async {
+    await open(tester, notes: [_note(1, 1, locked: true)]);
+    await choose(tester, 'migrate_source', 'Sap');
+    await choose(tester, 'migrate_destination', 'Iwd');
+    expect(find.byKey(const Key('migrate_estimate')), findsNothing);
   });
 
   testWidgets('the Orchard banner opens it on Orchard to Ironwood', (tester) async {
