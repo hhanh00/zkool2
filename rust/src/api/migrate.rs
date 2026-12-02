@@ -1,3 +1,4 @@
+#[cfg(feature = "flutter")]
 use anyhow::Result;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -5,44 +6,39 @@ use tokio_util::sync::CancellationToken;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 
+#[cfg(feature = "flutter")]
 use crate::api::coin::Coin;
 #[cfg(feature = "flutter")]
 use crate::frb_generated::StreamSink;
-use crate::migrate::step::StepOutcome;
 #[cfg(feature = "flutter")]
 use crate::migrate::{
     plan::next_task, state::MigrationState, task::MigrationTask, task::Pacing, task::TaskKind,
+    PoolPair,
 };
-
-/// The pool pair the Flutter run migrates; made a parameter in the next step.
-#[cfg(feature = "flutter")]
-const PAIR: crate::migrate::PoolPair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
 
 /// Current migration status — streamed to Flutter by run_migration().
 #[cfg_attr(feature = "flutter", frb)]
 #[derive(Clone, Debug)]
 pub struct MigrationStatus {
+    /// The pools the run moves notes out of and into (1 Sapling, 2 Orchard,
+    /// 3 Ironwood); equal for a split-only run.
+    pub source_pool: u8,
+    pub destination_pool: u8,
+    /// "splitting" | "migrating" | "complete" | "unavailable".
     pub phase: String,
     pub split_fees: u64,
     pub migrate_fees: u64,
     pub total_fees: u64,
     pub sd_notes_count: u32,
     pub non_sd_notes_count: u32,
-    pub ironwood_sd_count: u32,
+    pub destination_sd_count: u32,
     // Deprecated, kept for FRB generated-code compat.
     pub progress: f64,
     pub next_action: String,
+    /// Why the pool pair cannot run; set exactly when the phase is
+    /// "unavailable", which ends the run.
+    pub unavailable_reason: Option<String>,
     pub work_summary: String,
-}
-
-/// Result of a single step (kept for FRB compat with step_migration).
-#[cfg_attr(feature = "flutter", frb)]
-pub enum MigrationEvent {
-    SplitComplete { fee: u64 },
-    MigrateComplete { fee: u64 },
-    Complete,
-    NothingToDo,
-    Error { message: String },
 }
 
 #[cfg_attr(feature = "flutter", frb(opaque))]
@@ -61,18 +57,24 @@ impl NoteMigration {
         }
     }
 
+    /// Move `account`'s notes from pool `source` to pool `destination`
+    /// (1 Sapling, 2 Orchard, 3 Ironwood), or split `source` when the two
+    /// are equal.
     #[cfg(feature = "flutter")]
     pub async fn run(
         &self,
         sink: StreamSink<MigrationStatus>,
         account: u32,
         c: &Coin,
+        source: u8,
+        destination: u8,
         mean_delay_ms: u64,
     ) -> Result<()> {
         run_migration(
             sink,
             account,
             c,
+            PoolPair::new(source, destination),
             mean_delay_ms,
             self.cancellation_token.clone(),
             self.block_height_tx.clone(),
@@ -91,21 +93,6 @@ impl NoteMigration {
     }
 }
 
-/// Single-shot step (kept for FRB generated-code compatibility).
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn step_migration(account: u32, c: &Coin) -> Result<MigrationEvent> {
-    let pair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
-    Ok(
-        match crate::migrate::step::step_once(c, account, pair).await? {
-            StepOutcome::Split { fee } => MigrationEvent::SplitComplete { fee },
-            StepOutcome::Migrated { fee } => MigrationEvent::MigrateComplete { fee },
-            StepOutcome::Complete => MigrationEvent::Complete,
-            StepOutcome::Unavailable { reason } => MigrationEvent::Error { message: reason },
-            StepOutcome::NothingToDo => MigrationEvent::NothingToDo,
-        },
-    )
-}
-
 /// Run migration to completion, streaming MigrationStatus to Flutter.
 ///
 /// The loop is deliberately thin: observe the wallet, ask `next_task` what to
@@ -114,47 +101,33 @@ pub async fn step_migration(account: u32, c: &Coin) -> Result<MigrationEvent> {
 /// happens are derived from one function and cannot drift apart.
 ///
 /// `mean_delay_ms` controls the mean wait time (in milliseconds) of the
-/// exponential random delay that paces every cycle. O→I steps additionally
-/// wait for the next anchor bucket boundary before syncing, preparing, and
+/// exponential random delay that paces every cycle. Hops additionally wait
+/// for the next anchor bucket boundary before syncing, preparing, and
 /// broadcasting.
+///
+/// Whether `pair` may run is the planner's call, made every cycle: a pair
+/// that is unavailable from the start, or becomes so when an upgrade
+/// activates, ends the run with an "unavailable" status naming the reason.
 #[cfg(feature = "flutter")]
 async fn run_migration(
     sink: StreamSink<MigrationStatus>,
     account: u32,
     c: &Coin,
+    pair: PoolPair,
     mean_delay_ms: u64,
     cancellation_token: CancellationToken,
     block_height_tx: watch::Sender<Option<u32>>,
 ) -> Result<()> {
-    use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade, Parameters};
-
-    // Migration only makes sense when Ironwood (NU6.3) is active.
-    let network = c.network();
     let mut client = c.client().await?;
-    let height = client.latest_height().await?;
-    if !network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height)) {
-        sink.add(MigrationStatus {
-            phase: "complete".into(),
-            split_fees: 0,
-            migrate_fees: 0,
-            total_fees: 0,
-            sd_notes_count: 0,
-            non_sd_notes_count: 0,
-            ironwood_sd_count: 0,
-            progress: 1.0,
-            next_action: String::new(),
-            work_summary: String::new(),
-        })
-        .ok();
-        return Ok(());
-    }
 
     let mut acc_split = 0u64;
     let mut acc_migrate = 0u64;
     let mut pacing = Pacing::default();
     let anchor_bucket_size = crate::migrate::migration_anchor_bucket_size(mean_delay_ms);
     tracing::info!(
-        "Migration anchor interval: {} blocks for mean delay {}ms",
+        "Migration {} → {}: anchor interval {} blocks for mean delay {}ms",
+        crate::migrate::pool_name(pair.source),
+        crate::migrate::pool_name(pair.destination),
         anchor_bucket_size,
         mean_delay_ms,
     );
@@ -166,7 +139,7 @@ async fn run_migration(
         // replay differently.
         pacing.sampled_delay_ms = sample_delay(mean_delay_ms);
 
-        let state = observe_state(c, account, anchor_bucket_size).await?;
+        let state = observe_state(c, account, pair, anchor_bucket_size).await?;
         let task = next_task(&state, &pacing);
         let status = status_from(&state, &task, acc_split, acc_migrate);
         sink.add(status.clone()).ok();
@@ -181,7 +154,7 @@ async fn run_migration(
         // effect is checked against state read immediately before it runs.
         // A stale task is re-planned, never executed.
         if matches!(task.kind(), TaskKind::Effect) {
-            let fresh = observe_state(c, account, anchor_bucket_size).await?;
+            let fresh = observe_state(c, account, pair, anchor_bucket_size).await?;
             if !task.is_satisfied_by(&fresh) {
                 tracing::info!("Migration task {:?} no longer applies; replanning", task);
                 // Pace the retry, so a task that stays stale cannot spin.
@@ -196,7 +169,7 @@ async fn run_migration(
                 tracing::info!("Note migration cancelled");
                 true
             }
-            result = execute(c, account, &task, &block_height_tx) => {
+            result = execute(c, account, pair, &task, &block_height_tx) => {
                 match result? {
                     Executed::Waited => pacing.delay_served = true,
                     Executed::Split { fee } => {
@@ -234,6 +207,7 @@ enum Executed {
 async fn execute(
     c: &Coin,
     account: u32,
+    pair: PoolPair,
     task: &MigrationTask,
     block_height_tx: &watch::Sender<Option<u32>>,
 ) -> Result<Executed> {
@@ -251,14 +225,14 @@ async fn execute(
             Executed::Waited
         }
         MigrationTask::Split { inputs, outputs } => Executed::Split {
-            fee: crate::migrate::exec::split(c, account, PAIR.source, inputs, outputs).await?,
+            fee: crate::migrate::exec::split(c, account, pair.source, inputs, outputs).await?,
         },
         MigrationTask::Migrate {
             note,
             amount,
             anchor,
         } => Executed::Migrated {
-            fee: crate::migrate::exec::migrate(c, account, PAIR, *note, *amount, *anchor).await?,
+            fee: crate::migrate::exec::migrate(c, account, pair, *note, *amount, *anchor).await?,
         },
         MigrationTask::Done | MigrationTask::Unavailable { .. } => Executed::Waited,
     })
@@ -277,25 +251,13 @@ fn sample_delay(mean_delay_ms: u64) -> u64 {
     ((-mean * u.ln()) as u64).min(mean_delay_ms * 4)
 }
 
-/// Stub kept for FRB generated-code compatibility.
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn get_migration_status(_c: &Coin) -> Result<MigrationStatus> {
-    Ok(MigrationStatus {
-        phase: "complete".into(),
-        split_fees: 0,
-        migrate_fees: 0,
-        total_fees: 0,
-        sd_notes_count: 0,
-        non_sd_notes_count: 0,
-        ironwood_sd_count: 0,
-        progress: 1.0,
-        next_action: String::new(),
-        work_summary: String::new(),
-    })
-}
-
 #[cfg(feature = "flutter")]
-async fn observe_state(c: &Coin, account: u32, anchor_bucket_size: u32) -> Result<MigrationState> {
+async fn observe_state(
+    c: &Coin,
+    account: u32,
+    pair: PoolPair,
+    anchor_bucket_size: u32,
+) -> Result<MigrationState> {
     let network = c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
@@ -304,7 +266,7 @@ async fn observe_state(c: &Coin, account: u32, anchor_bucket_size: u32) -> Resul
         &mut connection,
         &mut client,
         account,
-        PAIR,
+        pair,
         anchor_bucket_size,
     )
     .await
@@ -321,7 +283,7 @@ fn status_from(
 ) -> MigrationStatus {
     let phase = crate::migrate::plan::phase(state);
     let sd_count = state.source_sd.len() as u32;
-    let ironwood_sd = state.destination_sd_count;
+    let destination_sd = state.destination_sd_count;
     // Non-SD notes only count as outstanding work while a split is actually
     // available; below the threshold they are dust the migration leaves alone.
     let non_sd_count = if phase == "splitting" {
@@ -329,13 +291,13 @@ fn status_from(
     } else {
         0
     };
-    let total_sd = sd_count + ironwood_sd;
+    let total_sd = sd_count + destination_sd;
 
     let progress = match phase {
         "splitting" if sd_count + non_sd_count > 0 => {
             sd_count as f64 / (sd_count + non_sd_count) as f64
         }
-        "migrating" if total_sd > 0 => ironwood_sd as f64 / total_sd as f64,
+        "migrating" if total_sd > 0 => destination_sd as f64 / total_sd as f64,
         _ => 1.0,
     };
 
@@ -345,20 +307,26 @@ fn status_from(
         MigrationTask::Split { .. } | MigrationTask::Migrate { .. } => {
             "Preparing migration transaction...".into()
         }
-        MigrationTask::Done => String::new(),
-        MigrationTask::Unavailable { reason } => reason.clone(),
+        MigrationTask::Done | MigrationTask::Unavailable { .. } => String::new(),
+    };
+    let unavailable_reason = match task {
+        MigrationTask::Unavailable { reason } => Some(reason.clone()),
+        _ => None,
     };
 
     MigrationStatus {
+        source_pool: state.pair.source,
+        destination_pool: state.pair.destination,
         phase: phase.to_string(),
         split_fees: acc_split,
         migrate_fees: acc_migrate,
         total_fees: acc_split + acc_migrate,
         sd_notes_count: sd_count,
         non_sd_notes_count: non_sd_count,
-        ironwood_sd_count: ironwood_sd,
+        destination_sd_count: destination_sd,
         progress,
         next_action,
+        unavailable_reason,
         work_summary: format!("SD: {}, non-SD: {}", sd_count, non_sd_count),
     }
 }

@@ -6,20 +6,10 @@
 import '../frb_generated.dart';
 import 'coin.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
-import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
-part 'migrate.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `execute`, `observe_state`, `run_migration`, `sample_delay`, `status_from`, `wait_for_next_height`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Executed`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
-
-/// Single-shot step (kept for FRB generated-code compatibility).
-Future<MigrationEvent> stepMigration({required int account, required Coin c}) =>
-    RustLib.instance.api.crateApiMigrateStepMigration(account: account, c: c);
-
-/// Stub kept for FRB generated-code compatibility.
-Future<MigrationStatus> getMigrationStatus({required Coin c}) =>
-    RustLib.instance.api.crateApiMigrateGetMigrationStatus(c: c);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NoteMigration>>
 abstract class NoteMigration implements RustOpaqueInterface {
@@ -28,67 +18,73 @@ abstract class NoteMigration implements RustOpaqueInterface {
   factory NoteMigration() =>
       RustLib.instance.api.crateApiMigrateNoteMigrationNew();
 
+  /// Move `account`'s notes from pool `source` to pool `destination`
+  /// (1 Sapling, 2 Orchard, 3 Ironwood), or split `source` when the two
+  /// are equal.
   Stream<MigrationStatus> run(
-      {required int account, required Coin c, required BigInt meanDelayMs});
+      {required int account,
+      required Coin c,
+      required int source,
+      required int destination,
+      required BigInt meanDelayMs});
 
   /// Supplies a height observed by the shared Dart block-height service.
   void updateHeight({required int height});
 }
 
-@freezed
-sealed class MigrationEvent with _$MigrationEvent {
-  const MigrationEvent._();
-
-  const factory MigrationEvent.splitComplete({
-    required BigInt fee,
-  }) = MigrationEvent_SplitComplete;
-  const factory MigrationEvent.migrateComplete({
-    required BigInt fee,
-  }) = MigrationEvent_MigrateComplete;
-  const factory MigrationEvent.complete() = MigrationEvent_Complete;
-  const factory MigrationEvent.nothingToDo() = MigrationEvent_NothingToDo;
-  const factory MigrationEvent.error({
-    required String message,
-  }) = MigrationEvent_Error;
-}
-
 /// Current migration status — streamed to Flutter by run_migration().
 class MigrationStatus {
+  /// The pools the run moves notes out of and into (1 Sapling, 2 Orchard,
+  /// 3 Ironwood); equal for a split-only run.
+  final int sourcePool;
+  final int destinationPool;
+
+  /// "splitting" | "migrating" | "complete" | "unavailable".
   final String phase;
   final BigInt splitFees;
   final BigInt migrateFees;
   final BigInt totalFees;
   final int sdNotesCount;
   final int nonSdNotesCount;
-  final int ironwoodSdCount;
+  final int destinationSdCount;
   final double progress;
   final String nextAction;
+
+  /// Why the pool pair cannot run; set exactly when the phase is
+  /// "unavailable", which ends the run.
+  final String? unavailableReason;
   final String workSummary;
 
   const MigrationStatus({
+    required this.sourcePool,
+    required this.destinationPool,
     required this.phase,
     required this.splitFees,
     required this.migrateFees,
     required this.totalFees,
     required this.sdNotesCount,
     required this.nonSdNotesCount,
-    required this.ironwoodSdCount,
+    required this.destinationSdCount,
     required this.progress,
     required this.nextAction,
+    this.unavailableReason,
     required this.workSummary,
   });
 
   @override
   int get hashCode =>
+      sourcePool.hashCode ^
+      destinationPool.hashCode ^
       phase.hashCode ^
       splitFees.hashCode ^
       migrateFees.hashCode ^
       totalFees.hashCode ^
       sdNotesCount.hashCode ^
       nonSdNotesCount.hashCode ^
-      ironwoodSdCount.hashCode ^
+      destinationSdCount.hashCode ^
       progress.hashCode ^
       nextAction.hashCode ^
+      unavailableReason.hashCode ^
       workSummary.hashCode;
 
   @override
@@ -96,14 +92,17 @@ class MigrationStatus {
       identical(this, other) ||
       other is MigrationStatus &&
           runtimeType == other.runtimeType &&
+          sourcePool == other.sourcePool &&
+          destinationPool == other.destinationPool &&
           phase == other.phase &&
           splitFees == other.splitFees &&
           migrateFees == other.migrateFees &&
           totalFees == other.totalFees &&
           sdNotesCount == other.sdNotesCount &&
           nonSdNotesCount == other.nonSdNotesCount &&
-          ironwoodSdCount == other.ironwoodSdCount &&
+          destinationSdCount == other.destinationSdCount &&
           progress == other.progress &&
           nextAction == other.nextAction &&
+          unavailableReason == other.unavailableReason &&
           workSummary == other.workSummary;
 }

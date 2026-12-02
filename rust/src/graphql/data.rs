@@ -179,11 +179,11 @@ pub struct FrostRestoreResult {
 
 #[derive(GraphQLObject)]
 pub struct MigrationEvent {
-    /// "SplitComplete" | "MigrateComplete" | "Complete" | "NothingToDo" | "Error"
+    /// "SplitComplete" | "MigrateComplete" | "Complete" | "Unavailable" | "NothingToDo"
     pub event: String,
     /// Fee in zats for SplitComplete / MigrateComplete
     pub fee: Option<i32>,
-    /// Error message for Error variant
+    /// Why the pool pair cannot run, for Unavailable
     pub message: Option<String>,
 }
 
