@@ -50,6 +50,28 @@ pub async fn get_account_pools(account: u32, c: &Coin) -> Result<u8> {
     Ok(pools)
 }
 
+/// The shielded pools whose spending key `account` holds, as a pool mask
+/// (`POOL_SAPLING`, `POOL_ORCHARD`, `POOL_IRONWOOD`; Ironwood shares
+/// Orchard's key). Empty for an account that holds viewing keys only.
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn get_account_spend_pools(account: u32, c: &Coin) -> Result<u8> {
+    let mut connection = c.get_connection().await?;
+    let mut pools = 0;
+    if crate::account::get_sapling_sk(&mut connection, account)
+        .await?
+        .is_some()
+    {
+        pools |= POOL_SAPLING;
+    }
+    if crate::account::get_orchard_sk(&mut connection, account)
+        .await?
+        .is_some()
+    {
+        pools |= POOL_ORCHARD | POOL_IRONWOOD;
+    }
+    Ok(pools)
+}
+
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_ufvk(account: u32, pools: u8, c: &Coin) -> Result<String> {
     let network = c.network();

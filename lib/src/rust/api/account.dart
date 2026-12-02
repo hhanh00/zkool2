@@ -17,6 +17,13 @@ part 'account.freezed.dart';
 Future<int> getAccountPools({required int account, required Coin c}) =>
     RustLib.instance.api.crateApiAccountGetAccountPools(account: account, c: c);
 
+/// The shielded pools whose spending key `account` holds, as a pool mask
+/// (`POOL_SAPLING`, `POOL_ORCHARD`, `POOL_IRONWOOD`; Ironwood shares
+/// Orchard's key). Empty for an account that holds viewing keys only.
+Future<int> getAccountSpendPools({required int account, required Coin c}) =>
+    RustLib.instance.api
+        .crateApiAccountGetAccountSpendPools(account: account, c: c);
+
 Future<String> getAccountUfvk(
         {required int account, required int pools, required Coin c}) =>
     RustLib.instance.api

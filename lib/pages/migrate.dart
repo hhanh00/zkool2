@@ -13,11 +13,23 @@ import 'package:zkool/store.dart';
 import 'package:zkool/transfer.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
+import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/router.dart';
+
+/// Display names by pool index (0 Transparent … 3 Ironwood).
+const _poolNames = ["Transparent", "Sapling", "Orchard", "Ironwood"];
+
+String _poolName(int pool) => pool >= 0 && pool < _poolNames.length ? _poolNames[pool] : "Unknown";
+
+/// The shielded pools a migration may use, by index.
+const _shieldedPools = [1, 2, 3];
 
 class MigratePage extends ConsumerStatefulWidget {
   final int account;
-  const MigratePage({super.key, required this.account});
+  /// The (source, destination) pools to start with, by index; null leaves
+  /// both to the user.
+  final (int, int)? pair;
+  const MigratePage({super.key, required this.account, this.pair});
 
   @override
   ConsumerState<MigratePage> createState() => _MigratePageState();
@@ -34,6 +46,8 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
   bool _didShowCompleteDialog = false;
   bool _handlingLeave = false;
   double _speedIndex = 1; // default: Fast (15m)
+  int? _source;
+  int? _destination;
 
   static const _targetBlockSpacingMs = 75000;
   static const _speedLabels = ["Ultra Fast", "Fast", "Medium", "Slow"];
@@ -51,14 +65,16 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
   ];
 
   Stream<MigrationStatus> _runCancellableMigration({
+    required int sourcePool,
+    required int destinationPool,
     required BigInt meanDelayMs,
   }) {
     final migration = NoteMigration();
     final source = migration.run(
       account: widget.account,
       c: coinContext.coin,
-      source: 2,
-      destination: 3,
+      source: sourcePool,
+      destination: destinationPool,
       meanDelayMs: meanDelayMs,
     );
     StreamSubscription<MigrationStatus>? sourceSubscription;
@@ -122,11 +138,13 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _source = widget.pair?.$1;
+    _destination = widget.pair?.$2;
   }
 
   /// Migration does not synchronize. It observes the checkpoint the wallet's
-  /// autosync advances, and can only build the Orchard→Ironwood transaction
-  /// once that checkpoint lands on a shared anchor block. With autosync off,
+  /// autosync advances, and can only build a hop transaction once that
+  /// checkpoint lands on a shared anchor block. With autosync off,
   /// or the wallet offline, the checkpoint never moves and the migration would
   /// wait indefinitely — so say why instead of starting.
   Future<String?> _syncPrerequisiteError() async {
@@ -148,7 +166,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     return null;
   }
 
-  Future<void> _startMigration() async {
+  Future<void> _startMigration(int sourcePool, int destinationPool) async {
     final prerequisite = await _syncPrerequisiteError();
     if (prerequisite != null) {
       if (!mounted) return;
@@ -161,7 +179,11 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     try {
       await _sub?.cancel();
       final meanDelayMs = BigInt.from(_speedMeanMs[_speedIndex.round()]);
-      final stream = _runCancellableMigration(meanDelayMs: meanDelayMs);
+      final stream = _runCancellableMigration(
+        sourcePool: sourcePool,
+        destinationPool: destinationPool,
+        meanDelayMs: meanDelayMs,
+      );
       _sub = stream.listen(
         (status) {
           if (!mounted) return;
@@ -212,29 +234,33 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     }
   }
 
-  Future<void> _startOneShotMigration() async {
+  Future<void> _startOneShotMigration(int sourcePool, int destinationPool) async {
     final dust = await ref.read(currentFeePerActionProvider.future);
     if (!mounted) return;
+    final from = _poolName(sourcePool);
+    final to = _poolName(destinationPool);
     final confirmed = await confirmDialog(
       context,
       title: "One-Shot Migration",
-      message: "This will spend every unlocked Orchard ZEC note worth at least "
+      message: "This will spend every unlocked $from ZEC note worth at least "
           "${zatToString(dust)} ZEC in one transaction and send their total, minus the "
-          "network fee, to Ironwood. Smaller notes will remain in Orchard.\n\n"
+          "network fee, to $to. Smaller notes will remain in $from.\n\n"
           "This bypasses the privacy-preserving migration workflow. Continue?",
     );
     if (!confirmed || !mounted) return;
 
     try {
       final c = coinContext.coin;
-      final addresses = await getAddresses(uaPools: 4, account: widget.account, c: c);
+      // Sapling has its own receiver; Orchard and Ironwood share one.
+      final sapling = destinationPool == 1;
+      final addresses = await getAddresses(uaPools: sapling ? 2 : 4, account: widget.account, c: c);
       if (!mounted) return;
       final pczt = await transferAllBetweenPools(
         account: widget.account,
         c: c,
-        sourcePools: 4,
-        destinationAddress: addresses.oaddr ?? "",
-        destinationPools: 8,
+        sourcePools: 1 << sourcePool,
+        destinationAddress: (sapling ? addresses.saddr : addresses.oaddr) ?? "",
+        destinationPools: 1 << destinationPool,
       );
       if (!mounted) return;
 
@@ -270,14 +296,20 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     final status = _status;
 
     // Show success dialog once when migration completes
-    if (!_didShowCompleteDialog && status?.phase == 'complete') {
+    if (!_didShowCompleteDialog && status != null && status.phase == 'complete') {
       _didShowCompleteDialog = true;
+      final splitOnly = status.sourcePool == status.destinationPool;
+      final from = _poolName(status.sourcePool);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         showDialog(
           context: context,
           builder: (_) => AlertDialog(
-            title: const Text("Migration Complete"),
-            content: const Text("All notes have been migrated to Ironwood."),
+            title: Text(splitOnly ? "Split Complete" : "Migration Complete"),
+            content: Text(
+              splitOnly
+                  ? "Your $from notes are split into standard denominations, ready for a later migration."
+                  : "All notes have been migrated to ${_poolName(status.destinationPool)}.",
+            ),
             actions: [
               TextButton(
                 onPressed: () {
@@ -293,6 +325,41 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     }
 
     if (status == null) {
+      final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
+      final spendPoolsValue = ref.watch(accountSpendPoolsProvider(widget.account));
+      final spendPools = spendPoolsValue.value ?? 0;
+      final notes = ref.watch(accountProvider(widget.account)).value?.notes ?? const <TxNote>[];
+
+      // Only pairs the run will accept, between pools this account can
+      // spend from: the planner's own rule decides.
+      bool runs(int source, int destination) =>
+          migrationPairUnavailable(source: source, destination: destination, ironwoodActive: ironwoodActive) == null;
+      int mask(Iterable<int> pools) => pools.fold(0, (m, p) => m | (1 << p));
+      final keyed = _shieldedPools.where((p) => spendPools & (1 << p) != 0).toList();
+      final sources = keyed.where((p) => keyed.any((q) => runs(p, q))).toList();
+      final destinations = keyed.where((q) => sources.any((p) => runs(p, q))).toList();
+      final source = sources.contains(_source) ? _source : null;
+      final destination = destinations.contains(_destination) && (source == null || runs(source, _destination!)) ? _destination : null;
+      final unlocked = source == null
+          ? BigInt.zero
+          : notes.where((n) => n.pool == source && !n.locked && n.idAsset == null).fold(BigInt.zero, (total, n) => total + n.value);
+      final canStart = source != null && destination != null && unlocked > BigInt.zero;
+      final splitOnly = source != null && source == destination;
+      final heading = source != null && destination != null
+          ? splitOnly
+              ? "Split ${_poolName(source)} Notes"
+              : "${_poolName(source)} to ${_poolName(destination)} Migration"
+          : "Note Migration";
+      final hint = sources.isEmpty
+          ? spendPoolsValue.hasValue
+              ? "This account has no pool it can migrate from."
+              : null
+          : source != null && unlocked == BigInt.zero
+              ? "No unlocked ${_poolName(source)} notes to migrate. Notes awaiting confirmation, "
+                  "or locked by a pending transaction, count once they clear."
+              : null;
+      int? poolOf(int bit) => bit == 0 ? null : bit.bitLength - 1;
+
       return _withLeaveGuard(
         context,
         confirmLeave: _started,
@@ -312,25 +379,25 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                     margin: const EdgeInsets.all(24),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
-                      child: const Padding(
-                        padding: EdgeInsets.all(24),
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircularProgressIndicator(),
-                            Gap(20),
-                            Text(
+                            const CircularProgressIndicator(),
+                            const Gap(20),
+                            const Text(
                               "Preparing Migration",
                               style: TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            Gap(8),
+                            const Gap(8),
                             Text(
-                              "Syncing your wallet and scanning Orchard notes "
-                              "before the first migration step. This may take "
-                              "a moment.",
+                              "Syncing your wallet and scanning "
+                              "${_poolName(_source ?? 2)} notes before the "
+                              "first migration step. This may take a moment.",
                               textAlign: TextAlign.center,
                             ),
                           ],
@@ -348,21 +415,56 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text("Orchard to Ironwood Migration", style: Theme.of(context).textTheme.headlineSmall),
+                            Text(heading, style: Theme.of(context).textTheme.headlineSmall),
                             const Gap(12),
                             const Text(
-                              "This process migrates your Orchard notes to Ironwood "
-                              "in two phases:\n\n"
+                              "This process moves your notes from one shielded "
+                              "pool to another in two phases:\n\n"
                               "1. Splitting — non-standard notes are split into "
-                              "standard denominations that can be migrated "
-                              "efficiently.\n\n"
+                              "standard denominations within the source pool, "
+                              "so they can be migrated efficiently.\n\n"
                               "2. Migrating — standard-denomination notes are "
-                              "moved one-by-one to Ironwood.\n\n"
+                              "moved one-by-one to the destination pool.\n\n"
+                              "Choosing the same pool for both only splits, so "
+                              "the notes are ready for a later migration.\n\n"
                               "The migration runs automatically in the background "
                               "with random delays between steps. You can close "
                               "this page at any time and resume later.\n\n"
                               "Fees apply to each transaction.",
                             ),
+                            const Gap(16),
+                            // A segmented button needs a segment: no picker
+                            // while the pools load, or when there are none.
+                            if (sources.isNotEmpty) ...[
+                              Text("From", style: Theme.of(context).textTheme.titleMedium),
+                              const Gap(8),
+                              PoolSelect(
+                                key: const Key("migrate_source"),
+                                multiSelect: false,
+                                visible: mask(sources),
+                                enabled: mask(sources),
+                                value: source == null ? 0 : 1 << source,
+                                onChanged: (v) => setState(() => _source = poolOf(v)),
+                              ),
+                              const Gap(12),
+                              Text("To", style: Theme.of(context).textTheme.titleMedium),
+                              const Gap(8),
+                              PoolSelect(
+                                key: const Key("migrate_destination"),
+                                multiSelect: false,
+                                visible: mask(destinations),
+                                enabled: mask(destinations.where((q) => source == null || runs(source, q))),
+                                value: destination == null ? 0 : 1 << destination,
+                                onChanged: (v) => setState(() => _destination = poolOf(v)),
+                              ),
+                            ],
+                            if (hint != null) ...[
+                              const Gap(8),
+                              Text(
+                                hint,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+                              ),
+                            ],
                             const Gap(16),
                             // Speed selector
                             Text("Migration Speed", style: Theme.of(context).textTheme.titleMedium),
@@ -423,26 +525,36 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                               children: [
                                 Expanded(
                                   child: FilledButton.icon(
-                                    onPressed: () {
-                                      setState(() => _started = true);
-                                      unawaited(_startMigration());
-                                    },
+                                    onPressed: canStart
+                                        ? () {
+                                            setState(() {
+                                              _started = true;
+                                              _source = source;
+                                              _destination = destination;
+                                            });
+                                            unawaited(_startMigration(source, destination));
+                                          }
+                                        : null,
                                     icon: const Icon(Icons.play_arrow),
                                     label: const Text("Start Migration"),
                                   ),
                                 ),
-                                const Gap(12),
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: Theme.of(context).colorScheme.error,
-                                      foregroundColor: Theme.of(context).colorScheme.onError,
+                                // One Shot moves everything at once, which a
+                                // split-only run has nowhere to do.
+                                if (!splitOnly) ...[
+                                  const Gap(12),
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: Theme.of(context).colorScheme.error,
+                                        foregroundColor: Theme.of(context).colorScheme.onError,
+                                      ),
+                                      onPressed: canStart ? () => _startOneShotMigration(source, destination) : null,
+                                      icon: const Icon(Icons.warning_amber_rounded),
+                                      label: const Text("One Shot"),
                                     ),
-                                    onPressed: _startOneShotMigration,
-                                    icon: const Icon(Icons.warning_amber_rounded),
-                                    label: const Text("One Shot"),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
                           ],
@@ -458,10 +570,16 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     final t = Theme.of(context);
     final tt = t.textTheme;
     final phase = status.phase;
+    final from = _poolName(status.sourcePool);
+    final to = _poolName(status.destinationPool);
+    final splitOnly = status.sourcePool == status.destinationPool;
     final waiting = status.nextAction.startsWith('Waiting');
     final isComplete = phase == 'complete';
+    // The pair cannot run (an upgrade retired it): the run has ended.
+    final unavailable = phase == 'unavailable';
+    final isFinished = isComplete || unavailable;
     final isActive = phase == 'splitting' || phase == 'migrating' || waiting;
-    final confirmLeave = _started && !isComplete;
+    final confirmLeave = _started && !isFinished;
 
     return _withLeaveGuard(
       context,
@@ -496,42 +614,56 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                 child: Column(
                   children: [
                     Icon(
-                      isComplete
-                          ? Icons.check_circle
-                          : isActive
-                              ? Icons.sync
-                              : Icons.schedule,
+                      unavailable
+                          ? Icons.block
+                          : isComplete
+                              ? Icons.check_circle
+                              : isActive
+                                  ? Icons.sync
+                                  : Icons.schedule,
                       size: 48,
-                      color: isComplete
-                          ? Colors.green
-                          : isActive
-                              ? t.colorScheme.primary
-                              : Colors.grey,
+                      color: unavailable
+                          ? t.colorScheme.error
+                          : isComplete
+                              ? Colors.green
+                              : isActive
+                                  ? t.colorScheme.primary
+                                  : Colors.grey,
                     ),
                     const Gap(8),
                     Text(
-                      isComplete
-                          ? "Migration Complete"
-                          : waiting
-                              ? "Waiting..."
-                              : isActive
-                                  ? "Migrating to Ironwood"
-                                  : "Ready to Migrate",
+                      unavailable
+                          ? "Migration Stopped"
+                          : isComplete
+                              ? splitOnly
+                                  ? "Split Complete"
+                                  : "Migration Complete"
+                              : waiting
+                                  ? "Waiting..."
+                                  : isActive
+                                      ? splitOnly
+                                          ? "Splitting $from Notes"
+                                          : "Migrating to $to"
+                                      : "Ready to Migrate",
                       style: tt.headlineSmall,
                     ),
                     const Gap(4),
                     Text(
-                      waiting
-                          ? _hasCountdown
-                              ? "Waiting ${_countdownSecs}s..."
-                              : status.nextAction
-                          : phase == 'splitting'
-                              ? "Phase 1: Splitting into standard denominations"
-                              : phase == 'migrating'
-                                  ? "Phase 2: Migrating notes to Ironwood"
-                                  : phase == 'complete'
-                                      ? "All notes have been migrated"
-                                      : "Start the migration to move your funds",
+                      unavailable
+                          ? status.unavailableReason ?? ""
+                          : waiting
+                              ? _hasCountdown
+                                  ? "Waiting ${_countdownSecs}s..."
+                                  : status.nextAction
+                              : phase == 'splitting'
+                                  ? "Phase 1: Splitting into standard denominations"
+                                  : phase == 'migrating'
+                                      ? "Phase 2: Migrating notes to $to"
+                                      : phase == 'complete'
+                                          ? splitOnly
+                                              ? "$from notes are in standard denominations"
+                                              : "All notes have been migrated"
+                                          : "Start the migration to move your funds",
                       style: tt.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
                     ),
                   ],
@@ -566,11 +698,11 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(phase == 'migrating' ? "Migration Progress" : "Orchard Notes", style: tt.titleMedium),
+                      Text(phase == 'migrating' ? "Migration Progress" : "$from Notes", style: tt.titleMedium),
                       const Gap(8),
                       Text(
                         phase == 'migrating'
-                            ? "Orchard: ${status.sdNotesCount} SD  |  Ironwood: ${status.destinationSdCount} SD"
+                            ? "$from: ${status.sdNotesCount} SD  |  $to: ${status.destinationSdCount} SD"
                             : "SD: ${status.sdNotesCount}  |  Non-SD: ${status.nonSdNotesCount}",
                         style: tt.bodyLarge,
                       ),
@@ -601,7 +733,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
             const Gap(16),
 
             // Actions
-            if (isComplete)
+            if (isFinished)
               FilledButton(
                 onPressed: () => GoRouter.of(context).pop(),
                 child: const Text("Done"),

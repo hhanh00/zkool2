@@ -218,7 +218,7 @@ GoRouter router(bool disclaimerAccepted, bool recoveryMode, {String? initialLoca
         GoRoute(path: '/chart', builder: (context, state) => ChartPage(account: state.accountId)),
         GoRoute(path: '/lwd_select', builder: (context, state) => const LWDSelectPage()),
         GoRoute(path: '/show_animated_qr', builder: (context, state) => ShowAnimatedQRPage(state.extra as List<Uint8List>)),
-        GoRoute(path: '/migrate', builder: (context, state) => MigratePage(account: state.accountId)),
+        GoRoute(path: '/migrate', builder: (context, state) => MigratePage(account: state.accountId, pair: state.extra as (int, int)?)),
         GoRoute(path: '/voting', builder: (context, state) => VotingPage(account: state.accountId)),
         GoRoute(
           path: '/voting/round',

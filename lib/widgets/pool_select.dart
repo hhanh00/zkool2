@@ -9,6 +9,9 @@ class PoolSelect extends StatelessWidget {
   final int enabled;
   final int value;
   final int visible;
+  /// Several pools at once (the default), or at most one: then `value` is
+  /// the chosen pool's bit, or 0 for none.
+  final bool multiSelect;
   final void Function(int v)? onChanged;
   const PoolSelect({
     super.key,
@@ -16,6 +19,7 @@ class PoolSelect extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.visible = 15,
+    this.multiSelect = true,
   });
 
   static const _labels = {
@@ -39,7 +43,8 @@ class PoolSelect extends StatelessWidget {
             selectedForegroundColor: Colors.white,
             selectedBackgroundColor: Colors.green,
           ),
-          multiSelectionEnabled: true,
+          multiSelectionEnabled: multiSelect,
+          emptySelectionAllowed: !multiSelect,
           showSelectedIcon: false,
           segments: <ButtonSegment<Pool>>[
             for (final pool in Pool.values)
