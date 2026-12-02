@@ -10,12 +10,15 @@ use super::state::{MigrationState, NoteRef};
 use super::task::{MigrationTask, Pacing};
 use super::{decompose_to_sd, min_sd, next_anchor_bucket_height, sd_fee_pad};
 
-/// Plan the standard-denomination outputs of one O→O split transaction.
+/// Plan the standard-denomination outputs of one split transaction, a
+/// self-send within `pool`.
 ///
 /// `total` is the summed value of the preselected non-SD inputs, `num_inputs`
 /// how many notes they are, `cost_per_action` the marginal fee the split
-/// pays and pads its denominations with. Returns sparse `(denom, count)`
-/// pairs, largest denomination first.
+/// pays and pads its denominations with. `ironwood_active` selects how an
+/// Orchard bundle is priced: once Ironwood is active its V3 bundle cannot
+/// pair a spend with an output, so actions are `spends + outputs`. Returns
+/// sparse `(denom, count)` pairs, largest denomination first.
 ///
 /// An empty result means no split is worth broadcasting — either `total` is
 /// below [`min_sd`], or the fee cannot be covered by the change left over
@@ -25,10 +28,16 @@ use super::{decompose_to_sd, min_sd, next_anchor_bucket_height, sd_fee_pad};
 /// disagree.
 ///
 /// The plan is exact rather than an estimate: the [`FeeManager`] mirrors what
-/// `plan_transaction` builds for a migration self-send — one Orchard input per
-/// note, one output per denomination, plus a change output — so `fee()` is the
-/// fee the transaction will actually pay.
-pub fn plan_split(total: u64, num_inputs: u64, cost_per_action: u64) -> Vec<(u64, u8)> {
+/// `plan_transaction` builds for a migration self-send — one input per note,
+/// one output per denomination, plus a change output, all in `pool` — so
+/// `fee()` is the fee the transaction will actually pay.
+pub fn plan_split(
+    total: u64,
+    num_inputs: u64,
+    pool: u8,
+    cost_per_action: u64,
+    ironwood_active: bool,
+) -> Vec<(u64, u8)> {
     // Below this, splitting costs more in fees than the value it recovers.
     if total < min_sd(cost_per_action) {
         return Vec::new();
@@ -38,16 +47,16 @@ pub fn plan_split(total: u64, num_inputs: u64, cost_per_action: u64) -> Vec<(u64
     let mut num_outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
 
     let mut fm = FeeManager {
-        migration: true,
+        migration: ironwood_active,
         ..FeeManager::new(cost_per_action)
     };
     for _ in 0..num_inputs {
-        fm.add_input(2);
+        fm.add_input(pool);
     }
     for _ in 0..num_outputs {
-        fm.add_output(2);
+        fm.add_output(pool);
     }
-    fm.add_output(2); // change output
+    fm.add_output(pool); // change output
 
     // While the fee exceeds the change it must come out of, drop one unit of
     // the lowest denomination (last, since they are sorted largest-first).
@@ -60,13 +69,25 @@ pub fn plan_split(total: u64, num_inputs: u64, cost_per_action: u64) -> Vec<(u64
         *count -= 1;
         remainder += *denom;
         num_outputs -= 1;
-        fm.remove_output(2);
+        fm.remove_output(pool);
         if *count == 0 {
             digits.pop();
         }
     }
 
     digits
+}
+
+/// The split `s` would broadcast next: its capped non-SD inputs, planned in
+/// the source pool. Empty when no split is worth making.
+pub fn split_for(s: &MigrationState) -> Vec<(u64, u8)> {
+    plan_split(
+        s.split_input_total(),
+        s.capped_non_sd().len() as u64,
+        s.pair.source,
+        s.cost_per_action,
+        s.ironwood_active,
+    )
 }
 
 /// Total value of a split plan's outputs.
@@ -83,15 +104,19 @@ pub fn planned_value(digits: &[(u64, u8)]) -> u64 {
 /// guessed at the same question and could disagree, which is how a wallet
 /// could be told "splitting" forever while no split was ever built.
 pub fn next_task(s: &MigrationState, p: &Pacing) -> MigrationTask {
-    let split = plan_split(
-        s.split_input_total(),
-        s.capped_non_sd().len() as u64,
-        s.cost_per_action,
-    );
+    // A pair the chain no longer allows (Orchard as a destination once
+    // Ironwood activates) ends the run; it is never retargeted.
+    if let Some(reason) = s.pair.unavailable(s.ironwood_active) {
+        return MigrationTask::Unavailable { reason };
+    }
+
+    let split = split_for(s);
 
     // Terminal first: a finished migration reports completion immediately
-    // rather than sleeping through one more delay.
-    if split.is_empty() && s.orchard_sd.is_empty() {
+    // rather than sleeping through one more delay. A split-only run is
+    // finished once nothing is left to split: its SD notes wait for a later
+    // run to move them.
+    if split.is_empty() && (s.pair.is_split_only() || s.source_sd.is_empty()) {
         return MigrationTask::Done;
     }
 
@@ -110,7 +135,7 @@ pub fn next_task(s: &MigrationState, p: &Pacing) -> MigrationTask {
         };
     }
 
-    // O→I. Every migrating wallet prepares against the same shared anchor, so
+    // The hop. Every migrating wallet prepares against the same shared anchor, so
     // the transaction may only be built once the wallet is synced onto a
     // bucket boundary and the note is witnessed there.
     match boundary_state(s.tip_height, s.checkpoint_height, s.anchor_bucket_size) {
@@ -146,7 +171,7 @@ fn pick_sd<'a>(spendable: &[&'a NoteRef]) -> Option<&'a NoteRef> {
         .copied()
 }
 
-/// Where the wallet stands relative to the anchor boundary an O→I needs.
+/// Where the wallet stands relative to the anchor boundary a hop needs.
 ///
 /// Two outcomes, deliberately: either the wallet is sitting on a boundary and
 /// the transaction can be prepared, or it is not and the caller is told which
@@ -156,7 +181,7 @@ fn pick_sd<'a>(spendable: &[&'a NoteRef]) -> Option<&'a NoteRef> {
 /// unwinding a loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoundaryState {
-    /// The wallet is synced onto `anchor`; an O→I may be prepared here.
+    /// The wallet is synced onto `anchor`; a hop may be prepared here.
     At { anchor: u32 },
     /// Not there. Wait for `target` to become the chain tip.
     Waiting { target: u32 },
@@ -184,15 +209,11 @@ pub fn boundary_state(tip: u32, checkpoint: u32, bucket_size: u32) -> BoundarySt
 /// The phase to show the user, derived from the same `plan_split` the
 /// executor uses, so the display cannot claim work that will not happen.
 pub fn phase(s: &MigrationState) -> &'static str {
-    if !plan_split(
-        s.split_input_total(),
-        s.capped_non_sd().len() as u64,
-        s.cost_per_action,
-    )
-    .is_empty()
-    {
+    if s.pair.unavailable(s.ironwood_active).is_some() {
+        "unavailable"
+    } else if !split_for(s).is_empty() {
         "splitting"
-    } else if !s.orchard_sd.is_empty() {
+    } else if !s.pair.is_split_only() && !s.source_sd.is_empty() {
         "migrating"
     } else {
         "complete"
@@ -202,6 +223,7 @@ pub fn phase(s: &MigrationState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate::PoolPair;
     use crate::pay::fee::LEGACY_COST_PER_ACTION;
 
     /// The tests price everything at the legacy fee: denominations are
@@ -227,9 +249,15 @@ mod tests {
         }
     }
 
-    /// A wallet with `non_sd` unsplit notes and `sd` denominated ones, synced
-    /// to a checkpoint sitting exactly on an anchor boundary.
+    /// A wallet migrating Orchard to Ironwood with `non_sd` unsplit notes and
+    /// `sd` denominated ones, synced to a checkpoint sitting exactly on an
+    /// anchor boundary, with Ironwood active.
     fn state(non_sd: &[u64], sd: &[u64]) -> MigrationState {
+        state_for(PoolPair::ORCHARD_TO_IRONWOOD, non_sd, sd)
+    }
+
+    /// [`state`] for any pool pair.
+    fn state_for(pair: PoolPair, non_sd: &[u64], sd: &[u64]) -> MigrationState {
         let mut id = 0;
         let mut mk = |values: &[u64]| {
             values
@@ -241,13 +269,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         MigrationState {
+            pair,
+            ironwood_active: true,
             tip_height: 288,
             checkpoint_height: 288,
             anchor_bucket_size: 144,
             cost_per_action: COST,
-            orchard_non_sd: mk(non_sd),
-            orchard_sd: mk(sd),
-            ironwood_sd_count: 0,
+            source_non_sd: mk(non_sd),
+            source_sd: mk(sd),
+            destination_sd_count: 0,
             own_address: "addr".into(),
         }
     }
@@ -319,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_next_task_dust_below_threshold_is_done() {
-        // Sub-MIN_SD dust is deliberately left in Orchard rather than being
+        // Sub-MIN_SD dust is deliberately left in the source rather than being
         // split at a loss.
         assert_eq!(
             next_task(&state(&[100_000], &[]), &ready()),
@@ -414,7 +444,7 @@ mod tests {
     }
 
     /// With a one-block bucket every height is a boundary, so the old
-    /// `ensure!` guarding this was vacuous and an O→I could be prepared off
+    /// `ensure!` guarding this was vacuous and a hop could be prepared off
     /// a checkpoint the runner never waited for. The precondition now carries
     /// that discipline instead.
     #[test]
@@ -422,7 +452,7 @@ mod tests {
         let mut s = state(&[], &[120_000]);
         s.anchor_bucket_size = 1;
         s.checkpoint_height = 301;
-        s.orchard_sd[0].height = 300;
+        s.source_sd[0].height = 300;
         assert!(matches!(
             next_task(&s, &ready()),
             MigrationTask::Migrate { .. }
@@ -432,7 +462,7 @@ mod tests {
     #[test]
     fn test_next_task_waits_when_no_sd_note_is_witnessed() {
         let mut s = state(&[], &[120_000]);
-        s.orchard_sd[0].has_checkpoint = false;
+        s.source_sd[0].has_checkpoint = false;
         assert_eq!(
             next_task(&s, &ready()),
             MigrationTask::WaitBoundary { target: 432 },
@@ -479,9 +509,9 @@ mod tests {
     #[test]
     fn test_plan_split_below_min_sd() {
         // Not worth splitting, however it would decompose.
-        assert!(plan_split(min_sd(COST) - 1, 1, COST).is_empty());
-        assert!(plan_split(400_000, 1, COST).is_empty());
-        assert!(plan_split(0, 0, COST).is_empty());
+        assert!(plan_split(min_sd(COST) - 1, 1, 2, COST, true).is_empty());
+        assert!(plan_split(400_000, 1, 2, COST, true).is_empty());
+        assert!(plan_split(0, 0, 2, COST, true).is_empty());
     }
 
     /// Regression: a non-SD total anywhere in [MIN_SD, MIN_SD + 120_000) used
@@ -491,7 +521,7 @@ mod tests {
     #[test]
     fn test_plan_split_dead_zone_still_splits() {
         for total in [500_000u64, 510_000, 550_000, 599_999, 619_999] {
-            let digits = plan_split(total, 1, COST);
+            let digits = plan_split(total, 1, 2, COST, true);
             assert!(
                 !digits.is_empty(),
                 "total {total} planned no outputs — dead zone regression",
@@ -505,7 +535,7 @@ mod tests {
         // The user's log: `SD split: [(120000, 4)]`, one input note.
         // fee = (1 input + 4 outputs + 1 change) × 5000 = 30_000, and the
         // change is 550_000 - 480_000 = 70_000, so nothing is trimmed.
-        let digits = plan_split(550_000, 1, COST);
+        let digits = plan_split(550_000, 1, 2, COST, true);
         assert_eq!(digits, vec![(120_000, 4)]);
         assert_eq!(planned_value(&digits), 480_000);
     }
@@ -515,7 +545,7 @@ mod tests {
         // 50 dust inputs summing to 550_000: the fee starts at
         // (50 + 4 + 1) × 5000 = 275_000 against 70_000 of change, so outputs
         // are trimmed until it fits rather than the split being abandoned.
-        let digits = plan_split(550_000, 50, COST);
+        let digits = plan_split(550_000, 50, 2, COST, true);
         assert!(!digits.is_empty(), "should still plan a smaller split");
         assert!(count_of(&digits, 120_000) < 4, "should have trimmed");
         assert!(planned_value(&digits) <= 550_000);
@@ -526,7 +556,7 @@ mod tests {
         // Whatever it plans, the change must cover the fee it will pay.
         for num_inputs in [1u64, 2, 7, 50] {
             for total in [500_000u64, 620_000, 1_000_000, 12_345_678, 100_000_000] {
-                let digits = plan_split(total, num_inputs, COST);
+                let digits = plan_split(total, num_inputs, 2, COST, true);
                 let num_outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
                 let remainder = total - planned_value(&digits);
 
@@ -555,7 +585,7 @@ mod tests {
 
     #[test]
     fn test_plan_split_outputs_are_sd() {
-        let digits = plan_split(12_345_678, 3, COST);
+        let digits = plan_split(12_345_678, 3, 2, COST, true);
         assert!(!digits.is_empty());
         for &(denom, count) in &digits {
             assert!(
@@ -568,10 +598,121 @@ mod tests {
 
     #[test]
     fn test_plan_split_largest_first() {
-        let digits = plan_split(100_000_000, 1, COST);
+        let digits = plan_split(100_000_000, 1, 2, COST, true);
         let denoms: Vec<u64> = digits.iter().map(|&(d, _)| d).collect();
         let mut sorted = denoms.clone();
         sorted.sort_unstable_by(|a, b| b.cmp(a));
         assert_eq!(denoms, sorted, "trim assumes largest-first ordering");
+    }
+
+    /// A split-only run denominates the pool and stops: its SD notes are left
+    /// for a later run to move, never hopped.
+    #[test]
+    fn test_split_only_run_never_hops() {
+        let sapling = PoolPair::new(1, 1);
+        assert!(matches!(
+            next_task(&state_for(sapling, &[550_000], &[]), &ready()),
+            MigrationTask::Split { .. },
+        ));
+        let denominated = state_for(sapling, &[], &[120_000, 1_020_000]);
+        assert_eq!(next_task(&denominated, &ready()), MigrationTask::Done);
+        assert_eq!(phase(&denominated), "complete");
+    }
+
+    #[test]
+    fn test_sapling_to_ironwood_hops_a_sapling_note() {
+        let s = state_for(PoolPair::new(1, 3), &[], &[120_000]);
+        assert_eq!(phase(&s), "migrating");
+        match next_task(&s, &ready()) {
+            MigrationTask::Migrate {
+                note,
+                amount,
+                anchor,
+            } => {
+                assert_eq!(note, 1);
+                assert_eq!(amount, 100_000);
+                assert_eq!(anchor, 288);
+            }
+            other => panic!("expected a hop, got {other:?}"),
+        }
+    }
+
+    /// Ironwood activating under an S→O run ends it: Orchard no longer takes
+    /// migrated notes, and the run does not pick another destination.
+    #[test]
+    fn test_activation_ends_a_run_into_orchard() {
+        let mut s = state_for(PoolPair::new(1, 2), &[550_000], &[120_000]);
+        s.ironwood_active = false;
+        let task = next_task(&s, &ready());
+        assert!(matches!(task, MigrationTask::Split { .. }));
+        assert!(task.is_satisfied_by(&s));
+
+        let mut activated = s.clone();
+        activated.ironwood_active = true;
+        assert!(
+            !task.is_satisfied_by(&activated),
+            "nothing is spent once retired"
+        );
+        assert!(matches!(
+            next_task(&activated, &ready()),
+            MigrationTask::Unavailable { .. }
+        ));
+        assert_eq!(phase(&activated), "unavailable");
+    }
+
+    /// The pacing delay is not served before reporting an unavailable pair.
+    #[test]
+    fn test_unavailable_skips_the_delay() {
+        let mut s = state_for(PoolPair::new(2, 3), &[550_000], &[]);
+        s.ironwood_active = false;
+        let idle = Pacing {
+            delay_served: false,
+            ..ready()
+        };
+        assert!(matches!(
+            next_task(&s, &idle),
+            MigrationTask::Unavailable { .. }
+        ));
+    }
+
+    /// Before Ironwood an Orchard bundle pairs spends with outputs, so an
+    /// Orchard split is priced at `max(spends, outputs)`; after it, at their
+    /// sum. The builder checks the fee exactly, so the two must not mix.
+    #[test]
+    fn test_plan_split_prices_orchard_by_activation() {
+        let fee_of = |digits: &[(u64, u8)], sum_mode: bool| {
+            let mut fm = FeeManager {
+                migration: sum_mode,
+                ..FeeManager::new(COST)
+            };
+            fm.add_input(2);
+            for _ in 0..digits.iter().map(|&(_, c)| c as u64).sum::<u64>() {
+                fm.add_output(2);
+            }
+            fm.add_output(2);
+            fm.fee()
+        };
+        // 4 outputs + change from one input: 5 actions before, 6 after.
+        let before = plan_split(550_000, 1, 2, COST, false);
+        let after = plan_split(550_000, 1, 2, COST, true);
+        assert_eq!(before, vec![(120_000, 4)]);
+        assert_eq!(after, vec![(120_000, 4)]);
+        assert_eq!(fee_of(&before, false), 5 * COST);
+        assert_eq!(fee_of(&after, true), 6 * COST);
+    }
+
+    #[test]
+    fn test_plan_split_in_sapling() {
+        let digits = plan_split(12_345_678, 3, 1, COST, true);
+        assert!(!digits.is_empty());
+        let num_outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
+        let mut fm = FeeManager::new(COST);
+        for _ in 0..3 {
+            fm.add_input(1);
+        }
+        for _ in 0..=num_outputs {
+            fm.add_output(1);
+        }
+        assert!(fm.fee() <= 12_345_678 - planned_value(&digits));
     }
 }

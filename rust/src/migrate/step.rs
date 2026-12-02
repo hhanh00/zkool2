@@ -13,6 +13,7 @@ use super::{
     exec,
     plan::next_task,
     task::{MigrationTask, Pacing},
+    PoolPair,
 };
 
 /// What one step did.
@@ -25,11 +26,16 @@ pub enum StepOutcome {
     },
     /// Nothing left to migrate.
     Complete,
+    /// The pool pair cannot run at the current tip.
+    Unavailable {
+        reason: String,
+    },
     /// The next action is a wait, which a single step does not perform.
     NothingToDo,
 }
 
-/// Run one step for `account`.
+/// Run one step for `account`, moving notes from `pair.source` to
+/// `pair.destination`.
 ///
 /// The handle names the wallet; the account is explicit, so a caller holding
 /// a process-wide coin — the GraphQL server does — steps the account it was
@@ -37,7 +43,7 @@ pub enum StepOutcome {
 ///
 /// Migration does not synchronize; this plans against the checkpoint the
 /// wallet already has, so the caller syncs first if it wants a current one.
-pub async fn step_once(c: &Coin, account: u32) -> Result<StepOutcome> {
+pub async fn step_once(c: &Coin, account: u32, pair: PoolPair) -> Result<StepOutcome> {
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
     let state = super::state::observe(
@@ -45,6 +51,7 @@ pub async fn step_once(c: &Coin, account: u32) -> Result<StepOutcome> {
         &mut connection,
         &mut client,
         account,
+        pair,
         super::ANCHOR_BUCKET_SIZE,
     )
     .await?;
@@ -58,15 +65,16 @@ pub async fn step_once(c: &Coin, account: u32) -> Result<StepOutcome> {
 
     Ok(match next_task(&state, &pacing) {
         MigrationTask::Done => StepOutcome::Complete,
+        MigrationTask::Unavailable { reason } => StepOutcome::Unavailable { reason },
         MigrationTask::Split { inputs, outputs } => StepOutcome::Split {
-            fee: exec::split(c, account, &inputs, &outputs).await?,
+            fee: exec::split(c, account, pair.source, &inputs, &outputs).await?,
         },
         MigrationTask::Migrate {
             note,
             amount,
             anchor,
         } => StepOutcome::Migrated {
-            fee: exec::migrate(c, account, note, amount, anchor).await?,
+            fee: exec::migrate(c, account, pair, note, amount, anchor).await?,
         },
         // Waiting is the caller's business, not a single step's.
         MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => {

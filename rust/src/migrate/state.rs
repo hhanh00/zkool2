@@ -11,7 +11,7 @@ use sqlx::{Row, SqliteConnection};
 
 use crate::{account::get_account_full_address, api::coin::Network, db::get_account_hw, Client};
 
-use super::{is_iw_sd, is_sd, sd_fee_pad, MAX_SPLIT_INPUTS};
+use super::{is_pure_sd, is_sd, sd_fee_pad, PoolPair, MAX_SPLIT_INPUTS};
 
 /// An unspent, unlocked note the migration may act on.
 #[derive(Clone, Debug)]
@@ -28,19 +28,25 @@ pub struct NoteRef {
 /// Wallet state at one instant, as the migration sees it.
 #[derive(Clone, Debug)]
 pub struct MigrationState {
+    /// The pools this run moves notes out of and into.
+    pub pair: PoolPair,
+    /// Whether Ironwood is active at the tip, which decides whether `pair`
+    /// may run at all.
+    pub ironwood_active: bool,
     pub tip_height: u32,
     pub checkpoint_height: u32,
     pub anchor_bucket_size: u32,
     /// Marginal fee, in zatoshis per logical action, at the block after the
     /// tip: it sets the fee pad the denominations below were matched with.
     pub cost_per_action: u64,
-    /// Orchard ZEC notes already at a standard denomination (`10^k + pad`),
-    /// ready for the O→I hop.
-    pub orchard_sd: Vec<NoteRef>,
-    /// Orchard ZEC notes that must be split before they can be migrated.
-    pub orchard_non_sd: Vec<NoteRef>,
-    /// Ironwood notes already at a pure denomination — migration's output.
-    pub ironwood_sd_count: u32,
+    /// Source-pool ZEC notes already at a standard denomination
+    /// (`10^k + pad`), ready for the hop.
+    pub source_sd: Vec<NoteRef>,
+    /// Source-pool ZEC notes that must be split before they can be migrated.
+    pub source_non_sd: Vec<NoteRef>,
+    /// Destination-pool notes already at a pure denomination — migration's
+    /// output. Always 0 for a split-only run, which has no output pool.
+    pub destination_sd_count: u32,
     pub own_address: String,
 }
 
@@ -49,7 +55,7 @@ impl MigrationState {
     /// at [`MAX_SPLIT_INPUTS`] to keep the bundle a size nodes will accept.
     /// Whatever is left over is picked up by later splits.
     pub fn capped_non_sd(&self) -> Vec<&NoteRef> {
-        let mut sorted: Vec<&NoteRef> = self.orchard_non_sd.iter().collect();
+        let mut sorted: Vec<&NoteRef> = self.source_non_sd.iter().collect();
         sorted.sort_by_key(|n| std::cmp::Reverse(n.value));
         sorted.truncate(MAX_SPLIT_INPUTS);
         sorted
@@ -63,7 +69,7 @@ impl MigrationState {
     /// SD notes spendable at `anchor`: present at that checkpoint, with a
     /// witness. Migration never rewinds a witness to a historical anchor.
     pub fn sd_spendable_at(&self, anchor: u32) -> Vec<&NoteRef> {
-        self.orchard_sd
+        self.source_sd
             .iter()
             .filter(|n| n.height <= anchor && n.has_checkpoint)
             .collect()
@@ -77,9 +83,15 @@ pub async fn observe(
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
+    pair: PoolPair,
     anchor_bucket_size: u32,
 ) -> Result<MigrationState> {
+    use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade, Parameters};
+
     let tip_height = client.latest_height().await?;
+    // The same height `plan_transaction` reads activation at.
+    let ironwood_active =
+        network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(tip_height));
     let cost_per_action = crate::pay::fee::resolve_cost_per_action(
         network,
         &mut *connection,
@@ -94,8 +106,8 @@ pub async fn observe(
     let hw = get_account_hw(&mut *connection, account).await?;
     let own_address = get_account_full_address(network, &mut *connection, account, 0, hw).await?;
 
-    // Orchard (pool 2) and Ironwood (pool 3) ZEC notes in one pass. Locked
-    // notes are excluded: a broadcast transaction locks its inputs, so they
+    // Source and destination ZEC notes in one pass. Locked notes are
+    // excluded: a broadcast transaction locks its inputs, so they
     // disappear here and any task that named them fails its precondition
     // instead of being planned a second time.
     let notes = sqlx::query(
@@ -111,12 +123,14 @@ pub async fn observe(
          LEFT JOIN spends b ON a.id_note = b.id_note
          WHERE b.id_note IS NULL
          AND a.account = ?2
-         AND a.pool IN (2, 3)
+         AND a.pool IN (?3, ?4)
          AND a.id_asset IS NULL
          AND a.locked = 0",
     )
     .bind(checkpoint_height)
     .bind(account)
+    .bind(pair.source)
+    .bind(pair.destination)
     .map(|row| {
         let pool: u8 = row.get(2);
         let note = NoteRef {
@@ -131,27 +145,32 @@ pub async fn observe(
     .fetch_all(&mut *connection)
     .await?;
 
-    let mut orchard_sd = Vec::new();
-    let mut orchard_non_sd = Vec::new();
-    let mut ironwood_sd_count = 0u32;
+    let mut source_sd = Vec::new();
+    let mut source_non_sd = Vec::new();
+    let mut destination_sd_count = 0u32;
 
     for (pool, note) in notes {
-        match pool {
-            2 if is_sd(note.value, pad) => orchard_sd.push(note),
-            2 => orchard_non_sd.push(note),
-            3 if is_iw_sd(note.value) => ironwood_sd_count += 1,
-            _ => {}
+        if pool == pair.source {
+            if is_sd(note.value, pad) {
+                source_sd.push(note);
+            } else {
+                source_non_sd.push(note);
+            }
+        } else if pool == pair.destination && is_pure_sd(note.value) {
+            destination_sd_count += 1;
         }
     }
 
     Ok(MigrationState {
+        pair,
+        ironwood_active,
         tip_height,
         checkpoint_height,
         anchor_bucket_size,
         cost_per_action,
-        orchard_sd,
-        orchard_non_sd,
-        ironwood_sd_count,
+        source_sd,
+        source_non_sd,
+        destination_sd_count,
         own_address,
     })
 }
