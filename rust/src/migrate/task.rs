@@ -34,15 +34,19 @@ pub enum MigrationTask {
     /// waits for that to happen rather than making it happen. `target` is the
     /// boundary being waited for, for display.
     WaitBoundary { target: u32 },
-    /// O→O self-send: consume `inputs` and mint standard denominations.
+    /// Self-send within the source pool: consume `inputs` and mint
+    /// standard denominations.
     Split {
         inputs: Vec<u32>,
         outputs: Vec<(u64, u8)>,
     },
-    /// O→I: spend one Orchard SD note, mint `amount` into Ironwood.
+    /// The hop: spend one source SD note, mint `amount` into the destination.
     Migrate { note: u32, amount: u64, anchor: u32 },
     /// No further progress is possible.
     Done,
+    /// The pool pair cannot run at the current tip, for `reason`: the run
+    /// ends rather than move notes somewhere the user did not choose.
+    Unavailable { reason: String },
 }
 
 impl MigrationTask {
@@ -50,7 +54,7 @@ impl MigrationTask {
         match self {
             MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => TaskKind::Time,
             MigrationTask::Split { .. } | MigrationTask::Migrate { .. } => TaskKind::Effect,
-            MigrationTask::Done => TaskKind::Terminal,
+            MigrationTask::Done | MigrationTask::Unavailable { .. } => TaskKind::Terminal,
         }
     }
 
@@ -61,17 +65,25 @@ impl MigrationTask {
     /// Re-checking here turns a stale plan into a re-plan rather than an
     /// error or, worse, a second transaction over notes already spent.
     pub fn is_satisfied_by(&self, s: &MigrationState) -> bool {
+        // An upgrade activating between planning and broadcast can retire
+        // the pair; nothing is spent once it has.
+        let pair_runs = s.pair.unavailable(s.ironwood_active).is_none();
         match self {
             MigrationTask::WaitDelay { .. } | MigrationTask::WaitBoundary { .. } => true,
-            MigrationTask::Split { inputs, .. } => inputs
-                .iter()
-                .all(|id| s.orchard_non_sd.iter().any(|n| n.id == *id)),
+            MigrationTask::Split { inputs, .. } => {
+                pair_runs
+                    && inputs
+                        .iter()
+                        .all(|id| s.source_non_sd.iter().any(|n| n.id == *id))
+            }
             MigrationTask::Migrate { note, anchor, .. } => {
-                s.checkpoint_height == *anchor
+                pair_runs
+                    && !s.pair.is_split_only()
+                    && s.checkpoint_height == *anchor
                     && anchor.is_multiple_of(s.anchor_bucket_size)
                     && s.sd_spendable_at(*anchor).iter().any(|n| n.id == *note)
             }
-            MigrationTask::Done => true,
+            MigrationTask::Done | MigrationTask::Unavailable { .. } => true,
         }
     }
 }

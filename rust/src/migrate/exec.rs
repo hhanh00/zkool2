@@ -17,24 +17,31 @@
 
 use anyhow::Result;
 
+use super::{pool_name, PoolPair};
 use crate::{
     account::get_account_full_address,
     api::coin::Coin,
     db::get_account_hw,
     pay::{
         plan::{plan_transaction, PaymentRequest, PlanMode},
-        sign::sign,
         pool::PoolMask,
+        sign::sign,
         Recipient,
     },
 };
 
-/// Broadcast the O→O split: consume `inputs`, mint `outputs` as standard
-/// denominations back to the wallet's own address.
+/// Broadcast a split within `pool`: consume `inputs`, mint `outputs` as
+/// standard denominations back to the wallet's own address, in that pool.
 ///
 /// Returns the fee paid. The inputs are locked as part of the broadcast, so a
 /// re-planned split cannot select them again.
-pub async fn split(c: &Coin, account: u32, inputs: &[u32], outputs: &[(u64, u8)]) -> Result<u64> {
+pub async fn split(
+    c: &Coin,
+    account: u32,
+    pool: u8,
+    inputs: &[u32],
+    outputs: &[(u64, u8)],
+) -> Result<u64> {
     let network = c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
@@ -46,70 +53,94 @@ pub async fn split(c: &Coin, account: u32, inputs: &[u32], outputs: &[(u64, u8)]
             recipients.push(Recipient {
                 address: own_address.clone(),
                 amount: denom,
-                pools: Some(PoolMask::from_pool(2).0), // Orchard only
+                pools: Some(PoolMask::from_pool(pool).0),
                 ..Recipient::default()
             });
         }
     }
 
     tracing::info!(
-        "Migration split: {} non-SD notes → {} SD outputs",
+        "Migration split in {}: {} non-SD notes → {} SD outputs",
+        pool_name(pool),
         inputs.len(),
         recipients.len(),
     );
 
     let request = PaymentRequest {
         recipients,
-        src_pools: PoolMask::from_pool(2).0, // Orchard source
+        src_pools: PoolMask::from_pool(pool).0,
         ..Default::default()
     };
     let mode = PlanMode::Migration {
         notes: inputs.to_vec(),
         anchor: None,
     };
-    let pczt = plan_transaction(&network, &mut connection, &mut client, account, &request, &mode)
-        .await?;
+    let pczt = plan_transaction(
+        &network,
+        &mut connection,
+        &mut client,
+        account,
+        &request,
+        &mode,
+    )
+    .await?;
 
     broadcast(c, account, &mut connection, pczt).await
 }
 
-/// Broadcast the O→I hop: spend one Orchard SD note at `anchor`, mint
-/// `amount` into Ironwood.
+/// Broadcast the hop: spend one source SD note at `anchor`, mint `amount`
+/// into the destination pool.
 ///
 /// Returns the fee paid.
-pub async fn migrate(c: &Coin, account: u32, note: u32, amount: u64, anchor: u32) -> Result<u64> {
+pub async fn migrate(
+    c: &Coin,
+    account: u32,
+    pair: PoolPair,
+    note: u32,
+    amount: u64,
+    anchor: u32,
+) -> Result<u64> {
     let network = c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
     let own_address = own_address(c, account, &mut connection).await?;
 
-    // One Ironwood output; the dummy Orchard input and dummy output that pad
-    // the bundle are added by the builder.
+    // One destination output; the dummy actions that pad both bundles are
+    // added by the builder.
     let recipients = vec![Recipient {
         address: own_address,
         amount,
-        pools: Some(PoolMask::from_pool(3).0), // Ironwood
+        pools: Some(PoolMask::from_pool(pair.destination).0),
         ..Recipient::default()
     }];
 
     tracing::info!(
-        "Migration: note id={} → Ironwood amount={}, anchor={}",
+        "Migration: {} note id={} → {} amount={}, anchor={}",
+        pool_name(pair.source),
         note,
+        pool_name(pair.destination),
         amount,
         anchor,
     );
 
     let request = PaymentRequest {
         recipients,
-        src_pools: PoolMask::from_pool(2).0, // Orchard source
+        src_pools: PoolMask::from_pool(pair.source).0,
         ..Default::default()
     };
     let mode = PlanMode::Migration {
         notes: vec![note],
         anchor: Some(anchor),
     };
-    let pczt = plan_transaction(&network, &mut connection, &mut client, account, &request, &mode)
-        .await?;
+    let pczt = plan_transaction(
+        &network,
+        &mut connection,
+        &mut client,
+        account,
+        &request,
+        &mode,
+    )
+    .await?;
 
     broadcast(c, account, &mut connection, pczt).await
 }

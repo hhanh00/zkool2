@@ -626,11 +626,15 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     } else {
         solve::ALL_CHANGE_POOLS
     };
+    // A migration's Orchard bundle is priced `spends + outputs` only once
+    // Ironwood is active: its V3 bundle cannot pair a spend with an output.
+    // Before that, an Orchard split pairs them like any other payment, and
+    // the builder checks the fee exactly.
     let selection = solve::select_notes(
         &select_notes_input,
         &select_outputs,
         cost_per_action,
-        migration,
+        migration && ironwood_active,
         recipient_pays_fee,
         recipients.first().map(|r| r.amount).unwrap_or(0),
         change_pools,
@@ -2188,6 +2192,33 @@ pub(crate) mod tests {
                 .err()
                 .expect("the plan must be rejected");
             assert!(err.to_string().contains("at most 254"), "{err}");
+        }
+
+        /// An Orchard self-send in migration mode: one note, one output and
+        /// the change. Before Ironwood the bundle pairs the spend with an
+        /// output (2 actions); after it they are summed (3).
+        #[test]
+        fn a_migration_prices_orchard_by_ironwood_activation() {
+            // Regtest activates Ironwood (NU6.3) at height 250.
+            let n = crate::api::coin::Coin::new(Some(2)).network();
+            let ua = UnifiedAddress::from_receivers(Some(orchard_addr()), None, None, None, None)
+                .unwrap()
+                .encode(&n);
+            let fee_at = |height: u32| {
+                let mut r = recipient(&ua, 120_000);
+                r.pools = Some(PoolMask::from_pool(2).0);
+                let mut input = plan_inputs(&n, pools(vec![note(1, 2, 1_000_000, 100)]), vec![r]);
+                input.height = height;
+                input.mode = PlanMode::Migration {
+                    notes: vec![1],
+                    anchor: None,
+                };
+                let out = plan_outputs(input).unwrap();
+                assert_eq!(out.change_pool, 2);
+                out.fee
+            };
+            assert_eq!(fee_at(200), 2 * LEGACY_COST_PER_ACTION);
+            assert_eq!(fee_at(300), 3 * LEGACY_COST_PER_ACTION);
         }
 
         #[test]

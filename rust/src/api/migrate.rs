@@ -14,6 +14,10 @@ use crate::migrate::{
     plan::next_task, state::MigrationState, task::MigrationTask, task::Pacing, task::TaskKind,
 };
 
+/// The pool pair the Flutter run migrates; made a parameter in the next step.
+#[cfg(feature = "flutter")]
+const PAIR: crate::migrate::PoolPair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
+
 /// Current migration status — streamed to Flutter by run_migration().
 #[cfg_attr(feature = "flutter", frb)]
 #[derive(Clone, Debug)]
@@ -90,12 +94,16 @@ impl NoteMigration {
 /// Single-shot step (kept for FRB generated-code compatibility).
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn step_migration(account: u32, c: &Coin) -> Result<MigrationEvent> {
-    Ok(match crate::migrate::step::step_once(c, account).await? {
-        StepOutcome::Split { fee } => MigrationEvent::SplitComplete { fee },
-        StepOutcome::Migrated { fee } => MigrationEvent::MigrateComplete { fee },
-        StepOutcome::Complete => MigrationEvent::Complete,
-        StepOutcome::NothingToDo => MigrationEvent::NothingToDo,
-    })
+    let pair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
+    Ok(
+        match crate::migrate::step::step_once(c, account, pair).await? {
+            StepOutcome::Split { fee } => MigrationEvent::SplitComplete { fee },
+            StepOutcome::Migrated { fee } => MigrationEvent::MigrateComplete { fee },
+            StepOutcome::Complete => MigrationEvent::Complete,
+            StepOutcome::Unavailable { reason } => MigrationEvent::Error { message: reason },
+            StepOutcome::NothingToDo => MigrationEvent::NothingToDo,
+        },
+    )
 }
 
 /// Run migration to completion, streaming MigrationStatus to Flutter.
@@ -163,7 +171,7 @@ async fn run_migration(
         let status = status_from(&state, &task, acc_split, acc_migrate);
         sink.add(status.clone()).ok();
 
-        if matches!(task, MigrationTask::Done) {
+        if matches!(task.kind(), TaskKind::Terminal) {
             break;
         }
 
@@ -243,16 +251,16 @@ async fn execute(
             Executed::Waited
         }
         MigrationTask::Split { inputs, outputs } => Executed::Split {
-            fee: crate::migrate::exec::split(c, account, inputs, outputs).await?,
+            fee: crate::migrate::exec::split(c, account, PAIR.source, inputs, outputs).await?,
         },
         MigrationTask::Migrate {
             note,
             amount,
             anchor,
         } => Executed::Migrated {
-            fee: crate::migrate::exec::migrate(c, account, *note, *amount, *anchor).await?,
+            fee: crate::migrate::exec::migrate(c, account, PAIR, *note, *amount, *anchor).await?,
         },
-        MigrationTask::Done => Executed::Waited,
+        MigrationTask::Done | MigrationTask::Unavailable { .. } => Executed::Waited,
     })
 }
 
@@ -296,6 +304,7 @@ async fn observe_state(c: &Coin, account: u32, anchor_bucket_size: u32) -> Resul
         &mut connection,
         &mut client,
         account,
+        PAIR,
         anchor_bucket_size,
     )
     .await
@@ -311,12 +320,12 @@ fn status_from(
     acc_migrate: u64,
 ) -> MigrationStatus {
     let phase = crate::migrate::plan::phase(state);
-    let sd_count = state.orchard_sd.len() as u32;
-    let ironwood_sd = state.ironwood_sd_count;
+    let sd_count = state.source_sd.len() as u32;
+    let ironwood_sd = state.destination_sd_count;
     // Non-SD notes only count as outstanding work while a split is actually
     // available; below the threshold they are dust the migration leaves alone.
     let non_sd_count = if phase == "splitting" {
-        state.orchard_non_sd.len() as u32
+        state.source_non_sd.len() as u32
     } else {
         0
     };
@@ -337,6 +346,7 @@ fn status_from(
             "Preparing migration transaction...".into()
         }
         MigrationTask::Done => String::new(),
+        MigrationTask::Unavailable { reason } => reason.clone(),
     };
 
     MigrationStatus {

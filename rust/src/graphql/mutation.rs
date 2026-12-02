@@ -516,7 +516,8 @@ impl Mutation {
     /// Complete.
     async fn step_migration(id_account: i32, context: &Context) -> FieldResult<MigrationEvent> {
         check_auth(context, id_account, true)?;
-        let event = crate::migrate::step::step_once(&context.coin, id_account as u32)
+        let pair = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
+        let event = crate::migrate::step::step_once(&context.coin, id_account as u32, pair)
             .await
             .map_err(|e| format!("Migration error: {e}"))?;
         Ok(match event {
@@ -534,6 +535,11 @@ impl Mutation {
                 event: "Complete".to_string(),
                 fee: None,
                 message: None,
+            },
+            crate::migrate::step::StepOutcome::Unavailable { reason } => MigrationEvent {
+                event: "Unavailable".to_string(),
+                fee: None,
+                message: Some(reason),
             },
             crate::migrate::step::StepOutcome::NothingToDo => MigrationEvent {
                 event: "NothingToDo".to_string(),
