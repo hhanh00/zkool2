@@ -341,9 +341,14 @@ void main() {
       final priced = aTxs.first;
       const editedPrice = 60.0;
       String fiatAt(double price) => formatFiat(priced.value / 1e8 * price, "usd");
+      // The balance above the table is in fiat too: look in the table only.
+      Finder inTable(String text) => find.descendant(of: find.byType(TransactionTable), matching: find.text(text));
       await openMenuItem(tester, "View: Table");
       await pumpUntil(tester, () => find.text("TxID").evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the transaction table",);
+      // The fetch reloaded the account: the table has the fetched price.
+      await pumpUntil(tester, () => inTable(fiatAt(usdPrice)).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the table at the fetched price",);
       unawaited(appRouter.push(accountRoute("/tx_view", a), extra: priced.id));
       await pumpUntil(tester, () => find.text("Amount Transacted (USD)").evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the fiat amount on the transaction page",);
@@ -365,9 +370,7 @@ void main() {
       await pumpUntil(tester, () => find.byType(TxViewPage).evaluate().isEmpty,
           timeout: shortTimeout, what: "the transaction page to close",);
       await waitForAccountView(tester, _accountA);
-      // The balance above the table is in fiat too: look in the table only.
-      await pumpUntil(
-          tester, () => find.descendant(of: find.byType(TransactionTable), matching: find.text(fiatAt(editedPrice))).evaluate().isNotEmpty,
+      await pumpUntil(tester, () => inTable(fiatAt(editedPrice)).evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the table reloaded with the edited price",);
       await openMenuItem(tester, "View: List");
       await pumpUntil(tester, () => find.text("TxID").evaluate().isEmpty,

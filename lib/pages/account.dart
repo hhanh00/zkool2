@@ -670,6 +670,8 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
         if (mounted) {
           GoRouter.of(context).pop();
           if (n > 0) {
+            // The table's Price and Fiat Amount columns come from the account.
+            ref.invalidate(accountProvider(widget.account));
             showSnackbar("Updated $n transaction price${n == 1 ? '' : 's'}");
           } else {
             showSnackbar("No transactions needed price updates");
