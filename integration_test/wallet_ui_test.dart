@@ -27,6 +27,7 @@ import 'package:zkool/router.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/transaction_table.dart';
 
 import 'support.dart';
 
@@ -335,10 +336,14 @@ void main() {
 
       // ── Transaction page: the amount in fiat ─────────────────────────────
       // The net amount at the transaction's price, following the Price field
-      // as it is typed. The price is put back before leaving: the currency
-      // switch below checks every price.
+      // as it is typed. The price it is left at reaches the account's table
+      // once the page is popped; the currency switch below converts it too.
       final priced = aTxs.first;
+      const editedPrice = 60.0;
       String fiatAt(double price) => formatFiat(priced.value / 1e8 * price, "usd");
+      await openMenuItem(tester, "View: Table");
+      await pumpUntil(tester, () => find.text("TxID").evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the transaction table",);
       unawaited(appRouter.push(accountRoute("/tx_view", a), extra: priced.id));
       await pumpUntil(tester, () => find.text("Amount Transacted (USD)").evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the fiat amount on the transaction page",);
@@ -351,15 +356,22 @@ void main() {
       await tester.enterText(priceField, "");
       await pumpUntil(tester, () => find.text("Amount Transacted (USD)").evaluate().isEmpty,
           timeout: shortTimeout, what: "no fiat amount without a price",);
-      await tester.enterText(priceField, usdPrice.toString());
-      await pumpUntil(tester, () => find.text(fiatAt(usdPrice)).evaluate().isNotEmpty,
-          timeout: shortTimeout, what: "the fiat amount back at the fetched price",);
+      await tester.enterText(priceField, editedPrice.toString());
+      await pumpUntil(tester, () => find.text(fiatAt(editedPrice)).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the fiat amount at the edited price",);
       appRouter.pop();
       // Until its exit transition ends, the page still covers the account
       // view and takes the taps meant for the menu.
       await pumpUntil(tester, () => find.byType(TxViewPage).evaluate().isEmpty,
           timeout: shortTimeout, what: "the transaction page to close",);
       await waitForAccountView(tester, _accountA);
+      // The balance above the table is in fiat too: look in the table only.
+      await pumpUntil(
+          tester, () => find.descendant(of: find.byType(TransactionTable), matching: find.text(fiatAt(editedPrice))).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the table reloaded with the edited price",);
+      await openMenuItem(tester, "View: List");
+      await pumpUntil(tester, () => find.text("TxID").evaluate().isEmpty,
+          timeout: shortTimeout, what: "the transaction list",);
       // ── Charts ───────────────────────────────────────────────────────────
       // The budget charts, drawn natively: the donut of income or spending
       // by category and the amounts of one category over time, cumulative
@@ -406,7 +418,8 @@ void main() {
           timeout: shortTimeout, what: "A's balance in EUR",);
       aTxs = (await tester.runAsync(() => listTxHistory(account: a, c: coinContext.coin)))!;
       for (final t in aTxs) {
-        expect(t.price!, closeTo(eurPrice, 1e-6), reason: "transaction prices converted to EUR");
+        final expected = t.id == priced.id ? editedPrice * eurPrice / usdPrice : eurPrice;
+        expect(t.price!, closeTo(expected, 1e-6), reason: "transaction prices converted to EUR");
       }
 
       // ── Delete ───────────────────────────────────────────────────────────

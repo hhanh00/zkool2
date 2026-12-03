@@ -98,11 +98,15 @@ class SavedPrefs {
   /// Expert mode is toggled by the extended test; a run that failed in
   /// between leaves it on for the next, which expects it off.
   final bool? expertMode;
+  /// The transaction table view, which the wallet test switches on and off;
+  /// a run that failed in between leaves it on, and the menu then offers
+  /// "View: List" where the next run looks for "View: Table".
+  final bool? txTableMode;
   /// The theme, forced to the app's defaults by the docs screenshot runs.
   final String? paletteName;
   final bool? darkMode;
 
-  SavedPrefs(this.pinLock, this.offline, this.vault, this.getFx, this.expertMode, this.paletteName, this.darkMode);
+  SavedPrefs(this.pinLock, this.offline, this.vault, this.getFx, this.expertMode, this.txTableMode, this.paletteName, this.darkMode);
 
   /// [getFx] turns on the market price fetch at startup; the wallet test
   /// points it at a mock through the `coingecko_url` prop.
@@ -120,6 +124,7 @@ class SavedPrefs {
       await prefs.getBool("vault"),
       await prefs.getBool("get_fx"),
       await prefs.getBool("expert_mode"),
+      await prefs.getBool("tx_table_mode"),
       await prefs.getString("palette_name"),
       await prefs.getBool("dark_mode"),
     );
@@ -128,6 +133,7 @@ class SavedPrefs {
     await prefs.setBool("vault", false);
     await prefs.setBool("get_fx", getFx);
     await prefs.setBool("expert_mode", false);
+    await prefs.setBool("tx_table_mode", false);
     if (defaultTheme) {
       await prefs.setString("palette_name", "blue");
       await prefs.setBool("dark_mode", true);
@@ -141,6 +147,7 @@ class SavedPrefs {
     await _restore(prefs, "vault", vault);
     await _restore(prefs, "get_fx", getFx);
     await _restore(prefs, "expert_mode", expertMode);
+    await _restore(prefs, "tx_table_mode", txTableMode);
     if (paletteName == null) {
       await prefs.remove("palette_name");
     } else {

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:zkool/main.dart';
 import 'package:zkool/pages/tx.dart';
+import 'package:zkool/router.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/transaction.dart';
 import 'package:zkool/store.dart';
@@ -20,7 +21,7 @@ class TxViewPage extends ConsumerStatefulWidget {
   ConsumerState<TxViewPage> createState() => TxViewPageState();
 }
 
-class TxViewPageState extends ConsumerState<TxViewPage> {
+class TxViewPageState extends ConsumerState<TxViewPage> with RouteAware {
   AccountData? account;
   int? idx;
   List<Category>? categoryList;
@@ -30,6 +31,14 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
   // fiat amount follows the field rather than the saved transaction, and
   // a cleared or unparsable field leaves it without a price.
   ({double? price})? _priceEdit;
+
+  // A memo, price or category was saved: the account page underneath shows
+  // them too, and reloads once this page is popped. A save that lands after
+  // the pop (a memo committed by the focus loss the pop causes) reloads it
+  // then, through the container: the page may be disposed by that time.
+  bool _edited = false;
+  bool _popped = false;
+  late ProviderContainer _container;
 
   // Memo inline editing state
   bool _editingMemo = false;
@@ -54,7 +63,32 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _container = ProviderScope.containerOf(context, listen: false);
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) {
+      routeObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPop() {
+    super.didPop();
+    _popped = true;
+    if (_edited) _reloadAccount();
+  }
+
+  void _markEdited() {
+    _edited = true;
+    if (_popped) _reloadAccount();
+  }
+
+  void _reloadAccount() => _container.invalidate(accountProvider(widget.account));
+
+  @override
   void dispose() {
+    routeObserver.unsubscribe(this);
     _memoFocusNode.removeListener(_onMemoFocusChange);
     _memoController.dispose();
     _memoFocusNode.dispose();
@@ -98,10 +132,8 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
     } else {
       await setUserMemo(txid: txd.txid, memo: newText, account: widget.account, c: c);
     }
-    ref.invalidate(getTxDetailsProvider(widget.idTx, widget.account));
-    if (account != null) {
-      ref.invalidate(accountProvider(account!.account.id));
-    }
+    _markEdited();
+    if (mounted) ref.invalidate(getTxDetailsProvider(widget.idTx, widget.account));
   }
 
   @override
@@ -364,10 +396,12 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
     }
     setState(() => _priceEdit = (price: price));
     await setTxPrice(id: id, price: price, c: c);
+    _markEdited();
   }
 
   void onChangeTxCategory(int id, int? category) async {
     await setTxCategory(id: id, category: category, c: c);
+    _markEdited();
   }
 
   String? _firstTextMemo(TxAccount txd) {
