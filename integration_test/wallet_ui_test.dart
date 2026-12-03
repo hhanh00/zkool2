@@ -332,6 +332,34 @@ void main() {
         expect(t.price, isNotNull, reason: "every transaction priced");
         expect(t.price!, closeTo(usdPrice, 1e-6), reason: "priced in USD");
       }
+
+      // ── Transaction page: the amount in fiat ─────────────────────────────
+      // The net amount at the transaction's price, following the Price field
+      // as it is typed. The price is put back before leaving: the currency
+      // switch below checks every price.
+      final priced = aTxs.first;
+      String fiatAt(double price) => formatFiat(priced.value / 1e8 * price, "usd");
+      unawaited(appRouter.push(accountRoute("/tx_view", a), extra: priced.id));
+      await pumpUntil(tester, () => find.text("Amount Transacted (USD)").evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the fiat amount on the transaction page",);
+      expect(find.text(fiatAt(usdPrice)), findsOneWidget, reason: "the net amount at the fetched price");
+      final priceField = find.descendant(of: find.byType(TxViewPage), matching: find.byType(TextFormField));
+      await tester.ensureVisible(priceField);
+      await tester.enterText(priceField, "100");
+      await pumpUntil(tester, () => find.text(fiatAt(100)).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the fiat amount at the typed price",);
+      await tester.enterText(priceField, "");
+      await pumpUntil(tester, () => find.text("Amount Transacted (USD)").evaluate().isEmpty,
+          timeout: shortTimeout, what: "no fiat amount without a price",);
+      await tester.enterText(priceField, usdPrice.toString());
+      await pumpUntil(tester, () => find.text(fiatAt(usdPrice)).evaluate().isNotEmpty,
+          timeout: shortTimeout, what: "the fiat amount back at the fetched price",);
+      appRouter.pop();
+      // Until its exit transition ends, the page still covers the account
+      // view and takes the taps meant for the menu.
+      await pumpUntil(tester, () => find.byType(TxViewPage).evaluate().isEmpty,
+          timeout: shortTimeout, what: "the transaction page to close",);
+      await waitForAccountView(tester, _accountA);
       // ── Charts ───────────────────────────────────────────────────────────
       // The budget charts, drawn natively: the donut of income or spending
       // by category and the amounts of one category over time, cumulative

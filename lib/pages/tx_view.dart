@@ -26,6 +26,11 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
   List<Category>? categoryList;
   late final c = coinContext.coin;
 
+  // The price as typed in the Price field, once it has been edited: the
+  // fiat amount follows the field rather than the saved transaction, and
+  // a cleared or unparsable field leaves it without a price.
+  ({double? price})? _priceEdit;
+
   // Memo inline editing state
   bool _editingMemo = false;
   late final TextEditingController _memoController = TextEditingController();
@@ -139,7 +144,10 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
   }
 
   Future<void> gotoToTx(int newIdx) async {
-    setState(() => idx = newIdx);
+    setState(() {
+      idx = newIdx;
+      _priceEdit = null;
+    });
   }
 
   List<Widget> show(TxAccount txd) {
@@ -172,7 +180,10 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
 
     final categories = [DropdownMenuEntry(value: null, label: "Unknown"), ...categoryList!.map((c) => DropdownMenuEntry(value: c.id, label: c.name))];
 
-    final blockExplorer = ref.read(appSettingsProvider).value?.blockExplorer ?? "";
+    final settings = ref.watch(appSettingsProvider).value;
+    final blockExplorer = settings?.blockExplorer ?? "";
+    final price = _priceEdit != null ? _priceEdit!.price : txd.price;
+    final currency = settings?.currency;
 
     return [
       ListTile(
@@ -219,10 +230,16 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
             title: Text("Amount Transacted (${e.key})"),
             subtitle: Text(e.value.toString()),
           )),
+      if (price != null && currency != null)
+        ListTile(
+          title: Text("Amount Transacted (${currency.toUpperCase()})"),
+          subtitle: CopyableText(formatFiat((zecReceived - zecSpent).toDouble() / 1e8 * price, currency)),
+        ),
       ListTile(
         title: Text("Price"),
         subtitle: txd.price != null
             ? TextFormField(
+                key: ValueKey(txd.id),
                 initialValue: doubleToString(txd.price!, decimals: 3),
                 onChanged: (v) => onPriceChanged(txd.id, v),
                 keyboardType: TextInputType.numberWithOptions(decimal: true),
@@ -337,7 +354,15 @@ class TxViewPageState extends ConsumerState<TxViewPage> {
   }
 
   void onPriceChanged(int id, String? v) async {
-    final price = v?.let(((v) => v.isNotEmpty ? NumberFormat().parse(v).toDouble() : null));
+    final double? price;
+    try {
+      price = v?.let(((v) => v.isNotEmpty ? NumberFormat().parse(v).toDouble() : null));
+    } on FormatException {
+      // Not a number yet: no fiat amount, and nothing to save.
+      setState(() => _priceEdit = (price: null));
+      return;
+    }
+    setState(() => _priceEdit = (price: price));
     await setTxPrice(id: id, price: price, c: c);
   }
 
