@@ -26,7 +26,14 @@ import subprocess
 import sys
 
 import pytest
-from dkg import DkgParticipant, Rendezvous, app_documents_dir, demand_miner, launch_flutter_test
+from dkg import (
+    DkgParticipant,
+    Rendezvous,
+    app_documents_dir,
+    demand_miner,
+    launch_flutter_test,
+    wait_ready,
+)
 from gql import GraphQLRequest
 from gql.transport.exceptions import TransportQueryError
 from test_dkg_ui import (
@@ -117,13 +124,13 @@ async def test_docs_frost_flutter_ui(rpc_url, seed, zkool_binary):
 
         print("=== Step 1: The funding wallet and the headless peers ===")
         wallet.start(zkool_binary)
-        await asyncio.sleep(2)
+        await wait_ready(wallet)
         for i in range(2, N + 1):
             participant = DkgParticipant(PORT_BASE + i - 2, f"/tmp/regtest_docs_frost_{i}.db", LWD_URL, id=i)
             participant.start(zkool_binary)
             participants.append(participant)
             print(f"Started participant {i} on port {participant.port}")
-            await asyncio.sleep(2)
+            await wait_ready(participant)
         result = await wallet.execute(
             GraphQLRequest(CREATE_ACCOUNT, variable_values={"name": "Main", "key": seed})
         )

@@ -16,7 +16,14 @@ import os
 import shutil
 
 import pytest
-from dkg import DkgParticipant, Rendezvous, app_documents_dir, demand_miner, launch_flutter_test
+from dkg import (
+    DkgParticipant,
+    Rendezvous,
+    app_documents_dir,
+    demand_miner,
+    launch_flutter_test,
+    wait_ready,
+)
 from gql import GraphQLRequest, gql
 from utils import (
     dump_server_log,
@@ -147,7 +154,7 @@ async def test_dkg_3_of_3_flutter_ui(graphql_url, rpc_url, seed, zkool_binary, g
             DEFAULT_PORT, "/tmp/regtest_dkg_ui_default.db", LWD_URL
         )
         default_participant.start(zkool_binary)
-        await asyncio.sleep(2)
+        await wait_ready(default_participant)
 
         for i in range(2, N + 1):
             port = PORT_BASE + i - 2
@@ -155,7 +162,7 @@ async def test_dkg_3_of_3_flutter_ui(graphql_url, rpc_url, seed, zkool_binary, g
             participant.start(zkool_binary)
             participants.append(participant)
             print(f"Started participant {i} on port {port}")
-            await asyncio.sleep(2)
+            await wait_ready(participant)
 
         print("\n=== Step 2: Create the funded wallet on the default instance ===")
         async with gql_client_factory(graphql_url) as client:

@@ -11,7 +11,7 @@ import os
 import sqlite3
 
 import pytest
-from dkg import DkgParticipant, poll_with_block_mining
+from dkg import DkgParticipant, poll_with_block_mining, wait_ready
 from gql import GraphQLRequest, gql
 from test_frost_restore import (
     ADDRESS,
@@ -138,7 +138,7 @@ async def test_frost_internal_change(rpc_url, seed, zkool_binary):
         funder = DkgParticipant(DEFAULT_PORT, DEFAULT_DB, LWD_URL)
         funder.start(zkool_binary)
         wallets.append(funder)
-        await asyncio.sleep(2)
+        await wait_ready(funder)
         result = await funder.execute(
             GraphQLRequest(CREATE_ACCOUNT, variable_values={"name": "Main", "key": seed})
         )
@@ -152,7 +152,7 @@ async def test_frost_internal_change(rpc_url, seed, zkool_binary):
             p.start(zkool_binary)
             wallets.append(p)
             members.append(p)
-            await asyncio.sleep(2)
+            await wait_ready(p)
             p.funding_account, p.funding_address = await new_receiver(p, "DKG-Fund")
             result = await p.execute(
                 GraphQLRequest(
@@ -282,7 +282,7 @@ async def test_frost_internal_change(rpc_url, seed, zkool_binary):
         restored = DkgParticipant(RESTORED_PORT, RESTORED_DB, LWD_URL, id=3)
         restored.start(zkool_binary)
         wallets.append(restored)
-        await asyncio.sleep(2)
+        await wait_ready(restored)
         result = await restored.execute(
             GraphQLRequest(
                 RESTORE,

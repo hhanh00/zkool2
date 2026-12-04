@@ -12,7 +12,7 @@ import asyncio
 import os
 
 import pytest
-from dkg import DkgParticipant, poll_with_block_mining
+from dkg import DkgParticipant, poll_with_block_mining, wait_ready
 from gql import GraphQLRequest, gql
 from gql.transport.exceptions import TransportQueryError
 from utils import get_current_height, mine_blocks, wait_for_blocks
@@ -192,7 +192,7 @@ async def test_frost_restore_and_sign(graphql_url, rpc_url, seed, zkool_binary, 
         funder = DkgParticipant(DEFAULT_PORT, "/tmp/regtest_dkg_default.db", LWD_URL)
         funder.start(zkool_binary)
         wallets.append(funder)
-        await asyncio.sleep(2)
+        await wait_ready(funder)
         result = await funder.execute(
             GraphQLRequest(CREATE_ACCOUNT, variable_values={"name": "Main", "key": seed})
         )
@@ -209,7 +209,7 @@ async def test_frost_restore_and_sign(graphql_url, rpc_url, seed, zkool_binary, 
             originals[i] = p
             p.frost_account = p.get_frost_account_id()
             p.funding_account = p.get_funding_account_id()
-            await asyncio.sleep(2)
+            await wait_ready(p)
 
         print("\n=== Step 2: Participant 3 exports its backup string, then goes away ===")
         lost = originals[3]
@@ -231,7 +231,7 @@ async def test_frost_restore_and_sign(graphql_url, rpc_url, seed, zkool_binary, 
         restored = DkgParticipant(RESTORED_PORT, RESTORED_DB, LWD_URL, id=3)
         restored.start(zkool_binary)
         wallets.append(restored)
-        await asyncio.sleep(2)
+        await wait_ready(restored)
 
         # The restored wallet pays for its own protocol memos.
         result = await restored.execute(

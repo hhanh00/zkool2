@@ -1,13 +1,12 @@
 """Test FROST DKG using GraphQL API."""
 
-import asyncio
 import os
 
 import pytest
 from gql import GraphQLRequest, gql
 
 from conftest import gql_client_factory
-from dkg import DkgParticipant, poll_with_block_mining
+from dkg import DkgParticipant, poll_with_block_mining, wait_ready
 from utils import get_current_height, mine_blocks, wait_for_blocks
 
 
@@ -52,7 +51,7 @@ async def test_dkg_4_of_4(graphql_url, rpc_url, seed, zkool_binary, gql_client_f
         default_db = "/tmp/regtest_dkg_default.db"
         default_participant = DkgParticipant(DEFAULT_PORT, default_db, LWD_URL)
         default_participant.start(zkool_binary)
-        await asyncio.sleep(2)
+        await wait_ready(default_participant)
 
         print("\n=== Step 1: Start participant instances ===")
         for i in range(1, N + 1):
@@ -62,7 +61,7 @@ async def test_dkg_4_of_4(graphql_url, rpc_url, seed, zkool_binary, gql_client_f
             participant.start(zkool_binary)
             participants.append(participant)
             print(f"Started participant {i} on port {port}")
-            await asyncio.sleep(2)
+            await wait_ready(participant)
 
         print("\n=== Step 2: Create funded wallet on default instance ===")
         async with gql_client_factory(graphql_url) as client:
