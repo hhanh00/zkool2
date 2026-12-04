@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import httpx
-from gql import Client, GraphQLRequest
+from gql import Client, GraphQLRequest, gql
 from gql.transport.httpx import HTTPXAsyncTransport
 from utils import mine_blocks
 
@@ -110,6 +110,19 @@ class DkgParticipant:
             return result[0] if result else None
         except Exception:
             return None
+
+
+async def wait_ready(wallet: DkgParticipant, timeout: int = 60):
+    """Wait until a freshly started server answers, instead of a fixed sleep."""
+    probe = gql("query { currentHeight }")
+    for _ in range(timeout):
+        try:
+            await wallet.execute(GraphQLRequest(probe))
+            return
+        except Exception:
+            await wallet.close_client()
+            await asyncio.sleep(1)
+    raise TimeoutError(f"zkool_graphql on port {wallet.port} did not come up")
 
 
 async def poll_with_block_mining(

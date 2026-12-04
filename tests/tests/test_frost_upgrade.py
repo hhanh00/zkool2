@@ -12,7 +12,7 @@ import asyncio
 import os
 
 import pytest
-from dkg import DkgParticipant, poll_with_block_mining
+from dkg import DkgParticipant, poll_with_block_mining, wait_ready
 from gql import GraphQLRequest, gql
 from gql.transport.exceptions import TransportQueryError
 from utils import get_current_height, mine_blocks, wait_for_blocks
@@ -131,19 +131,6 @@ async def frost_params(wallet: DkgParticipant, account: int) -> dict:
         GraphQLRequest(FROST_PARAMS, variable_values={"account": account})
     )
     return result["frostParams"]
-
-
-async def wait_ready(wallet: DkgParticipant, timeout: int = 60):
-    """Wait until a freshly started server answers, instead of a fixed sleep."""
-    probe = gql("query { currentHeight }")
-    for _ in range(timeout):
-        try:
-            await wallet.execute(GraphQLRequest(probe))
-            return
-        except Exception:
-            await wallet.close_client()
-            await asyncio.sleep(1)
-    raise TimeoutError(f"zkool_graphql on port {wallet.port} did not come up")
 
 
 async def mine_and_wait(funder: DkgParticipant, rpc_url: str, blocks: int):
