@@ -47,6 +47,11 @@ transaction details page. A transaction without a price shows "N/A": fetch
 the prices first.
 :::
 
+When the transaction has a price, the transaction details page also shows the
+amount transacted in your currency, right above the price. It follows the
+price as you edit it, and the account's transaction table shows the new
+amount when you go back.
+
 ![Price =450x](./images/11.price.png)
 
 ZKool uses the public CoinGecko API. If you have a CoinGecko API key, enter
