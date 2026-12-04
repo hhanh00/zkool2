@@ -34,6 +34,8 @@ class _Api implements RustLibApi {
   final created = <NewAccount>[];
   /// Accounts the wallet already has.
   var existing = <Account>[];
+  /// Whether the pasted key reads as a seed phrase.
+  var phrase = false;
 
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
@@ -45,11 +47,11 @@ class _Api implements RustLibApi {
     return h;
   }
 
-  // The pasted key is a valid viewing key, not a seed.
+  // The pasted key is a valid viewing key, not a seed, unless [phrase].
   @override
   bool crateApiKeyIsValidKey({required String key, required Coin c}) => true;
   @override
-  bool crateApiKeyIsValidPhrase({required String phrase}) => false;
+  bool crateApiKeyIsValidPhrase({required String phrase}) => this.phrase;
   @override
   bool crateApiKeyIsValidFvk({required String fvk, required Coin c}) => false;
   @override
@@ -146,6 +148,7 @@ void main() {
   setUp(() {
     api.created.clear();
     api.existing = [];
+    api.phrase = false;
   });
   tearDownAll(RustLib.dispose);
 
@@ -314,5 +317,32 @@ void main() {
       await save(tester);
       expect(api.created.single.useInternal, isTrue);
     });
+  });
+
+  // The Zondax Ledger app is gone; its seed phrase is still restorable as a
+  // regular account holding the Sapling key that app derives (#1712).
+  testWidgets('a Zondax Ledger seed restores as hw 1 with transparent and sapling pools', (tester) async {
+    Finder switchNamed(String name) => find.byWidgetPredicate((w) => w is FormBuilderSwitch && w.name == name);
+    api.height = tip;
+    api.phrase = true;
+    await openPage(tester);
+    await fillRestore(tester, birth: '1');
+    await tester.ensureVisible(find.text('Advanced Options'));
+    await tester.tap(find.text('Advanced Options'));
+    await tester.pumpAndSettle();
+    expect(field('passphrase'), findsOneWidget);
+    expect(switchNamed('ledger'), findsOneWidget);
+    await tester.ensureVisible(switchNamed('zondaxSeed'));
+    await tester.tap(switchNamed('zondaxSeed'));
+    await tester.pumpAndSettle();
+    expect(field('passphrase'), findsNothing, reason: 'the Zondax derivation takes no passphrase');
+    expect(switchNamed('ledger'), findsNothing, reason: 'not a device account');
+    await save(tester);
+    await tapDialog(tester, 'Cancel');
+
+    final na = api.created.single;
+    expect(na.hw, 1);
+    expect(na.pools, 3);
+    expect(na.restore, isTrue);
   });
 }
