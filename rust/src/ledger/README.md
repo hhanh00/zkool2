@@ -36,6 +36,7 @@ speaks `0xE0` for GET_VK (`official.rs`, used by hw=2 accounts); the Zondax
 | 0 | software | all | n/a |
 | 1 | Zondax | transparent + sapling | CLA `0x85` |
 | 2 | Official | transparent + ironwood | CLA `0xE0`: GET_VK (`0x50`) implemented, PCZT signing not yet |
+| 3 | Zcash 2.x (original Nano S) | transparent | CLA `0xE0` (btchip): account xpub via `0x40`, v5 signing with untrusted inputs (`0x44` P2 `0x05`/`0x80`, `0x4A`, `0x48`); `legacy.rs` |
 
 Official accounts (hw=2): `new_account` accepts an empty key, in which case
 the UFVK is imported from the device (GET_VK, user-approved on screen) and

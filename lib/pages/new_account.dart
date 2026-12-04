@@ -38,12 +38,15 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
   var key = "";
   var isSeed = false;
   var ledger = false;
-  var ledgerApp = 1; // 0 = Zondax (Sapling), 1 = Official (Ironwood)
+  // 0 = Zondax (Sapling), 1 = Official (Ironwood), 2 = Zcash 2.x (Nano S)
+  var ledgerApp = 1;
 
   int getPools() => ledger
-      ? (ledgerApp == 0
-          ? Pool.transparent.bit | Pool.sapling.bit // T+S
-          : Pool.transparent.bit | Pool.ironwood.bit) // T+I
+      ? switch (ledgerApp) {
+          0 => Pool.transparent.bit | Pool.sapling.bit, // T+S
+          2 => Pool.transparent.bit, // T
+          _ => Pool.transparent.bit | Pool.ironwood.bit, // T+I
+        }
       : getKeyPools(key: key, c: c);
   var isFvk = false;
   // A zkfrost member backup string: restored with the group's viewing key
@@ -289,7 +292,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                             Tooltip(
                               message: ledgerApp == 1
                                   ? "Official Ledger accounts always use an internal address for the change"
-                                  : "Zondax Ledger accounts never use an internal address for the change",
+                                  : "This type of Ledger account never uses an internal address for the change",
                               child: SwitchListTile(
                                 value: ledgerApp == 1,
                                 onChanged: null,
@@ -387,6 +390,10 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                   ButtonSegment(
                                     value: 0,
                                     label: Text("Zondax (Sapling)"),
+                                  ),
+                                  ButtonSegment(
+                                    value: 2,
+                                    label: Text("Nano S (Zcash 2.x)"),
                                   ),
                                 ],
                                 selected: {ledgerApp},

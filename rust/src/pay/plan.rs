@@ -923,8 +923,9 @@ pub(crate) fn assemble_pczt(
     // (V5 is valid in Nu6_3 per TxVersion::valid_in_branch). A v5 tx carrying the
     // current Nu6_3 branch id is valid on the network. The official Ledger app
     // supports v6/Ironwood signing and must not be forced to v5, otherwise any
-    // tx carrying Ironwood spends fails to build.
-    if *hw == HwKind::Zondax as u8 {
+    // tx carrying Ironwood spends fails to build. The Zcash 2.x app (original
+    // Nano S) signs v5 transparent transactions only.
+    if *hw == HwKind::Zondax as u8 || *hw == HwKind::Legacy as u8 {
         builder
             .propose_version::<()>(TxVersion::V5)
             .map_err(|e| anyhow!("failed to force v5 for hardware signing: {e:?}"))?;

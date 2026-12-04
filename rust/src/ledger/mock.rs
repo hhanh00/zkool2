@@ -37,6 +37,13 @@ impl StubLedger {
             error: "not implemented yet for the Official Ledger app",
         }
     }
+
+    pub fn legacy() -> Self {
+        Self {
+            kind: HwKind::Legacy,
+            error: "this build has no Ledger support",
+        }
+    }
 }
 
 #[async_trait]

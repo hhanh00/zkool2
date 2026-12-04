@@ -132,6 +132,11 @@ pub async fn new_account(
             let ledger = get_ledger(&mut db_tx, account).await?;
             derive_official_device_keys(network, &ledger, na.aindex, pools).await?
         }
+        KeySource::LegacyDevice => {
+            store_account_hw(&mut db_tx, account, HwKind::Legacy as u8, na.aindex).await?;
+            let ledger = get_ledger(&mut db_tx, account).await?;
+            derive_legacy_device_keys(network, &ledger, na.aindex).await?
+        }
         source => derive_account_keys(network, source, &passphrase, na.aindex, pools).await?,
     };
 
@@ -159,6 +164,11 @@ fn resolve_pools(hw: HwKind, requested: Option<u8>) -> Result<u8> {
                 anyhow::bail!("Zondax Ledger accounts support transparent and sapling pools only");
             }
         }
+        HwKind::Legacy => {
+            if pools & !POOL_TRANSPARENT != 0 {
+                anyhow::bail!("Ledger Zcash 2.x accounts support the transparent pool only");
+            }
+        }
         HwKind::Software => {}
     }
     Ok(pools)
@@ -168,6 +178,7 @@ fn default_pools(hw: HwKind) -> u8 {
     match hw {
         HwKind::Zondax => POOL_TRANSPARENT | POOL_SAPLING,
         HwKind::Official => POOL_TRANSPARENT | POOL_IRONWOOD,
+        HwKind::Legacy => POOL_TRANSPARENT,
         HwKind::Software => ALL_POOLS,
     }
 }
@@ -202,6 +213,9 @@ enum KeySource {
     ZondaxDevice,
     /// Official Ledger account whose viewing key is read from the device.
     OfficialDevice,
+    /// Ledger Zcash 2.x account (original Nano S) whose transparent account
+    /// xpub is read from the device.
+    LegacyDevice,
 }
 
 impl KeySource {
@@ -225,7 +239,7 @@ fn resolve_use_internal(hw: HwKind, source: &KeySource, requested: Option<bool>)
     // requires to verify it as change.
     let fixed = match hw {
         HwKind::Official => Some(true),
-        HwKind::Zondax => Some(false),
+        HwKind::Zondax | HwKind::Legacy => Some(false),
         HwKind::Software if source.has_no_change_chain() => Some(false),
         HwKind::Software => None,
     };
@@ -284,6 +298,14 @@ fn classify_key(network: &Network, hw: HwKind, key: &str) -> Result<KeySource> {
                     "Official Ledger accounts accept a seed phrase or no key to import the viewing key from the device"
                 );
             }
+        }
+        HwKind::Legacy => {
+            if key.is_empty() {
+                return Ok(KeySource::LegacyDevice);
+            }
+            anyhow::bail!(
+                "Ledger Zcash 2.x accounts import their key from the device; restore a seed phrase as a regular account"
+            );
         }
         HwKind::Software => {}
     }
@@ -680,7 +702,10 @@ async fn derive_account_keys(
                 });
             }
         }
-        KeySource::ZondaxSeed(_) | KeySource::ZondaxDevice | KeySource::OfficialDevice => {
+        KeySource::ZondaxSeed(_)
+        | KeySource::ZondaxDevice
+        | KeySource::OfficialDevice
+        | KeySource::LegacyDevice => {
             anyhow::bail!("Ledger accounts are derived with the device helpers");
         }
     }
@@ -752,6 +777,25 @@ async fn derive_zondax_device_keys(
             ..Default::default()
         });
     }
+    Ok(keys)
+}
+
+/// Ledger Zcash 2.x account (original Nano S): transparent only, from the
+/// account xpub (m/44'/coin'/account') read from the device.
+async fn derive_legacy_device_keys(
+    network: &Network,
+    ledger: &LedgerHandle,
+    aindex: u32,
+) -> Result<AccountKeys> {
+    let tvk = ledger.get_transparent_account_key(network, aindex).await?;
+    let mut keys = AccountKeys::default();
+    let addresses = external_transparent_addrs(network, &tvk, None, keys.dindex).await?;
+    keys.transparent = Some(TransparentKeys {
+        sk: None,
+        vk: Some(tvk),
+        ivk: None,
+        addresses,
+    });
     Ok(keys)
 }
 
@@ -908,6 +952,7 @@ mod new_account_tests {
             resolve_pools(HwKind::Official, None).unwrap(),
             POOL_TRANSPARENT | POOL_IRONWOOD
         );
+        assert_eq!(resolve_pools(HwKind::Legacy, None).unwrap(), POOL_TRANSPARENT);
     }
 
     #[test]
@@ -915,6 +960,7 @@ mod new_account_tests {
         assert!(resolve_pools(HwKind::Software, Some(0)).is_err());
         assert!(resolve_pools(HwKind::Zondax, Some(POOL_ORCHARD)).is_err());
         assert!(resolve_pools(HwKind::Official, Some(POOL_SAPLING)).is_err());
+        assert!(resolve_pools(HwKind::Legacy, Some(POOL_TRANSPARENT | POOL_SAPLING)).is_err());
         assert_eq!(
             resolve_pools(HwKind::Software, Some(POOL_SAPLING)).unwrap(),
             POOL_SAPLING
@@ -945,6 +991,12 @@ mod new_account_tests {
             KeySource::Seed(_)
         ));
         assert!(classify_key(&NETWORK, HwKind::Official, "not a phrase").is_err());
+        assert!(matches!(
+            classify_key(&NETWORK, HwKind::Legacy, "").unwrap(),
+            KeySource::LegacyDevice
+        ));
+        // A Zcash 2.x account comes from the device only.
+        assert!(classify_key(&NETWORK, HwKind::Legacy, MNEMONIC).is_err());
     }
 
     #[test]
@@ -1467,6 +1519,11 @@ mod new_account_tests {
     async fn ledger_sources_are_not_software_derivable() {
         assert!(
             derive_account_keys(&NETWORK, KeySource::ZondaxDevice, "", 0, ALL_POOLS)
+                .await
+                .is_err()
+        );
+        assert!(
+            derive_account_keys(&NETWORK, KeySource::LegacyDevice, "", 0, ALL_POOLS)
                 .await
                 .is_err()
         );
@@ -3068,6 +3125,9 @@ mod use_internal_tests {
         assert!(!resolve_use_internal(HwKind::Zondax, &zondax(), Some(false)).unwrap());
         let err = resolve_use_internal(HwKind::Zondax, &zondax(), Some(true)).unwrap_err();
         assert_eq!(err.to_string(), "Use Internal Change must be off for this type of key");
+        let legacy = || KeySource::LegacyDevice;
+        assert!(!resolve_use_internal(HwKind::Legacy, &legacy(), None).unwrap());
+        assert!(resolve_use_internal(HwKind::Legacy, &legacy(), Some(true)).is_err());
     }
 
     #[tokio::test]

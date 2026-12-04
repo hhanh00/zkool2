@@ -2,6 +2,7 @@ use anyhow::Result;
 use sapling_crypto::keys::FullViewingKey;
 use sqlx::SqliteConnection;
 use zcash_transparent::address::TransparentAddress;
+use zcash_transparent::keys::AccountPubKey;
 
 use tonic::async_trait;
 
@@ -18,6 +19,7 @@ pub enum HwKind {
     Software = 0,
     Zondax = 1,
     Official = 2,
+    Legacy = 3,
 }
 
 impl HwKind {
@@ -25,6 +27,7 @@ impl HwKind {
         match hw {
             1 => HwKind::Zondax,
             2 => HwKind::Official,
+            3 => HwKind::Legacy,
             _ => HwKind::Software,
         }
     }
@@ -42,6 +45,7 @@ cfg_if::cfg_if! {
         pub mod builder;
         pub mod fvk;
         pub mod hashers;
+        pub mod legacy;
         pub mod nano;
         pub mod official;
         pub mod official_sign;
@@ -99,6 +103,14 @@ pub trait LedgerApp: Send + Sync {
         anyhow::bail!("not supported by this Ledger app")
     }
 
+    async fn get_transparent_account_key(
+        &self,
+        _network: &Network,
+        _aindex: u32,
+    ) -> Result<AccountPubKey> {
+        anyhow::bail!("not supported by this Ledger app")
+    }
+
     async fn show_sapling_address(
         &self,
         _network: &Network,
@@ -121,6 +133,8 @@ pub enum LedgerHandle {
     Zondax(nano::ZondaxApp),
     #[cfg(feature = "ledger")]
     Official(official::OfficialApp),
+    #[cfg(feature = "ledger")]
+    Legacy(legacy::LegacyApp),
 }
 
 impl LedgerHandle {
@@ -144,6 +158,15 @@ impl LedgerHandle {
                     }
                 }
             }
+            HwKind::Legacy => {
+                cfg_if::cfg_if! {
+                    if #[cfg(feature = "ledger")] {
+                        Self::Legacy(legacy::LegacyApp {})
+                    } else {
+                        Self::Stub(mock::StubLedger::legacy())
+                    }
+                }
+            }
             HwKind::Software => Self::Stub(mock::StubLedger::software()),
         }
     }
@@ -155,6 +178,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.kind(),
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.kind(),
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.kind(),
         }
     }
 
@@ -171,6 +196,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.get_transparent_pubkey(network, aindex, scope, dindex).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.get_transparent_pubkey(network, aindex, scope, dindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.get_transparent_pubkey(network, aindex, scope, dindex).await,
         }
     }
 
@@ -186,6 +213,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.next_diversifier_address(network, aindex, dindex).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.next_diversifier_address(network, aindex, dindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.next_diversifier_address(network, aindex, dindex).await,
         }
     }
 
@@ -201,6 +230,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.show_transparent_address(network, connection, account).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.show_transparent_address(network, connection, account).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.show_transparent_address(network, connection, account).await,
         }
     }
 
@@ -215,6 +246,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.import_sapling_fvk(network, aindex).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.import_sapling_fvk(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.import_sapling_fvk(network, aindex).await,
         }
     }
 
@@ -225,6 +258,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.get_sapling_address(network, aindex).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.get_sapling_address(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.get_sapling_address(network, aindex).await,
         }
     }
 
@@ -235,6 +270,24 @@ impl LedgerHandle {
             Self::Zondax(z) => z.get_ufvk(network, aindex).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.get_ufvk(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.get_ufvk(network, aindex).await,
+        }
+    }
+
+    pub async fn get_transparent_account_key(
+        &self,
+        network: &Network,
+        aindex: u32,
+    ) -> Result<AccountPubKey> {
+        match self {
+            Self::Stub(s) => s.get_transparent_account_key(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Zondax(z) => z.get_transparent_account_key(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Official(o) => o.get_transparent_account_key(network, aindex).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.get_transparent_account_key(network, aindex).await,
         }
     }
 
@@ -250,6 +303,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.show_sapling_address(network, connection, account).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.show_sapling_address(network, connection, account).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.show_sapling_address(network, connection, account).await,
         }
     }
 
@@ -271,6 +326,8 @@ impl LedgerHandle {
             Self::Zondax(z) => z.sign_pczt(network, sink, connection, account, package).await,
             #[cfg(feature = "ledger")]
             Self::Official(o) => o.sign_pczt(network, sink, connection, account, package).await,
+            #[cfg(feature = "ledger")]
+            Self::Legacy(l) => l.sign_pczt(network, sink, connection, account, package).await,
         }
     }
 }
@@ -279,7 +336,7 @@ impl HwKind {
     fn error_msg(self) -> &'static str {
         match self {
             HwKind::Software => "account is not a hardware wallet",
-            HwKind::Zondax | HwKind::Official => "this build has no Ledger support",
+            HwKind::Zondax | HwKind::Official | HwKind::Legacy => "this build has no Ledger support",
         }
     }
 }

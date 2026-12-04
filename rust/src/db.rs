@@ -1741,7 +1741,7 @@ pub async fn fixed_use_internal(
 ) -> Result<Option<bool>> {
     Ok(match HwKind::from_hw(get_account_hw(connection, account).await?) {
         HwKind::Official => Some(true),
-        HwKind::Zondax => Some(false),
+        HwKind::Zondax | HwKind::Legacy => Some(false),
         HwKind::Software => {
             let (single,): (bool,) = sqlx::query_as(
                 "SELECT EXISTS(SELECT 1 FROM transparent_accounts

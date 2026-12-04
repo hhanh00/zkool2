@@ -1,546 +1,480 @@
-// Legacy Ledger App (Non Shielded)
+// Ledger Zcash app 2.x (LedgerHQ/app-zcash-legacy, CLA 0xE0), the last Zcash
+// app for the original Nano S. It is the Bitcoin app (btchip) codebase and
+// signs transparent inputs only.
+//
+// Signing uses the app's untrusted input path: HASH INPUT START with
+// P2 = 0x05 and input flag 0x02 (prevout followed by the amount), the flow
+// hw-app-btc uses for Zcash v5 transactions. It needs no previous
+// transaction, so it avoids GET TRUSTED INPUT, whose 2.4.2 parser expects a
+// 3-byte shielded counts packet after the outputs that older hosts do not
+// send. The app hashes the input amounts into the ZIP-244 digest, so a wrong
+// amount gives an invalid signature, and every signature is checked against
+// the PCZT sighash before it is applied.
 
-use std::io::{Cursor, Read, Write};
+use std::collections::HashMap;
+use std::io::Write as _;
 
-use anyhow::Result;
-use byteorder::WriteBytesExt;
-use byteorder::{ReadBytesExt, LE};
-use pczt::Pczt;
-use sqlx::SqliteConnection;
-use zcash_keys::encoding::AddressCodec;
-use zcash_primitives::transaction::{OrchardBundle, Transaction};
+use anyhow::{anyhow, Result};
+use byteorder::{WriteBytesExt, BE, LE};
+use pczt::roles::{signer::Signer, spend_finalizer::SpendFinalizer, updater::Updater};
+use ripemd::{Digest as _, Ripemd160};
+use sha2::Sha256;
+use sqlx::{Row, SqliteConnection};
+use tonic::async_trait;
+use zcash_protocol::consensus::NetworkConstants as _;
+use zcash_protocol::PoolType;
 use zcash_transparent::address::TransparentAddress;
+use zcash_transparent::keys::AccountPubKey;
 
-use crate::api::coin::Network;
-use crate::db::LEDGER_CODE;
-use crate::ledger::transport::{APDUCommand, Device, LEDGER_ZEMU};
-use crate::Client;
+use crate::{
+    api::{
+        coin::Network,
+        pay::{PcztPackage, SigningEvent},
+    },
+    db::get_account_aindex,
+    ledger::{
+        transport::{connect_ledger, APDUCommand, Device},
+        HwKind, LedgerApp, LedgerError,
+    },
+    Sink,
+};
 
-pub async fn derive_hw_transparent_address<D: Device>(
-    device: &D,
-    network: &Network,
-    hw_code: u32,
-    aindex: u32,
-    scope: u32,
-    dindex: u32,
-) -> Result<(Vec<u8>, TransparentAddress)> {
-    assert_eq!(hw_code, LEDGER_CODE);
+pub struct LegacyApp {}
 
-    let mut params = vec![];
-    // 5 parts, begins with m/44'/133'
-    params.extend_from_slice(&hex::decode("058000002C80000085").unwrap());
-    // account'
-    params.extend_from_slice(&(aindex | 0x80000000).to_be_bytes());
-    // external
-    params.extend_from_slice(&(scope).to_be_bytes());
-    // dindex
-    params.extend_from_slice(&(dindex).to_be_bytes());
+const CLA: u8 = 0xE0;
+const INS_GET_WALLET_PUBLIC_KEY: u8 = 0x40;
+const INS_HASH_INPUT_START: u8 = 0x44;
+const INS_HASH_SIGN: u8 = 0x48;
+const INS_HASH_INPUT_FINALIZE_FULL: u8 = 0x4A;
 
-    let get_pk = APDUCommand {
-        cla: 0xE0,
-        ins: 0x40,
-        p1: 0,
-        p2: 0,
-        data: params,
-    };
-    let rep = device.execute(get_pk).await?;
-    if rep.retcode != 0x9000 {
-        anyhow::bail!("Ledger error {}", rep.retcode);
-    }
-    let mut data = Cursor::new(&rep.data);
-    let pk_len = data.read_u8()? as usize;
-    let mut pk = vec![0u8; pk_len];
-    data.read_exact(&mut pk)?;
-    let address_len = data.read_u8()? as usize;
-    let mut address = vec![0u8; address_len];
-    data.read_exact(&mut address)?;
-    let address = String::from_utf8(address)?;
-    let address = TransparentAddress::decode(network, &address)?;
-    Ok((pk, address))
-}
+const P1_FIRST: u8 = 0x00;
+const P1_NEXT: u8 = 0x80;
+// First pass of a v5 transaction (NEW_SEGWIT_SAPLING): shows the outputs.
+const P2_NEW_SAPLING: u8 = 0x05;
+// Per-input passes that reuse the first pass's digests.
+const P2_CONTINUE: u8 = 0x80;
+const P1_FINALIZE_MORE: u8 = 0x00;
+const P1_FINALIZE_LAST: u8 = 0x80;
+const INPUT_UNTRUSTED_AMOUNT: u8 = 0x02;
 
-pub async fn sign_transaction(
-    network: &Network,
-    _connection: &mut SqliteConnection,
-    client: &mut Client,
-    _account: u32,
-    pczt: &Pczt,
-) -> Result<()> {
-    let ledger = LEDGER_ZEMU.lock().await.clone().unwrap();
+const SW_OK: u16 = 0x9000;
+const SW_DENY: u16 = 0x6985;
 
-    let expiry_height = *pczt.global().expiry_height();
-    for tin in pczt.transparent().inputs() {
-        let txid = tin.prevout_txid();
-        let vout = *tin.prevout_index();
-        let (_height, tx) = client.transaction(network, txid).await?;
-        let mut buffer = vec![];
-        buffer.write_u32::<LE>(vout)?;
-        tx.write(&mut buffer)?;
-        buffer.write_u8(4)?;
-        buffer.write_u32::<LE>(expiry_height)?;
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0,
-            p2: 0,
-            data: vec![],
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-        for c in buffer.chunks(200) {
-            let cmd = APDUCommand {
-                cla: 0xE0,
-                ins: 0x42,
-                p1: 0x80,
-                p2: 0,
-                data: c.to_vec(),
-            };
-            let res = ledger.execute(cmd).await?;
-            assert_eq!(res.retcode, 0x9000);
-            println!("{}", hex::encode(&res.data));
-        }
+const HARDENED: u32 = 0x8000_0000;
+const SIGHASH_ALL: u8 = 0x01;
+const TX_VERSION_V5: u32 = 0x8000_0005;
+const VERSION_GROUP_V5: u32 = 0x26A7_270A;
+const OUTPUT_CHUNK: usize = 50;
+
+fn write_compact_size(data: &mut Vec<u8>, n: usize) -> Result<()> {
+    if n < 253 {
+        data.write_u8(n as u8)?;
+    } else if n <= 0xFFFF {
+        data.write_u8(0xFD)?;
+        data.write_u16::<LE>(n as u16)?;
+    } else {
+        data.write_u8(0xFE)?;
+        data.write_u32::<LE>(n as u32)?;
     }
     Ok(())
 }
 
-pub fn get_trusted_input(tx: &Transaction, index: u32) -> Result<Vec<Vec<u8>>> {
-    /*
-    - output index - 4 bytes
-    - version
-    - version group
-    - branch id
-    - # tin
-        - prev txid
-        - prev vout
-        - redeem script
-        - sequence
-    - # tout
-        - value
-        - pubscript
-    - # sin/sout/oact
-    - if sapling
-        - value balance
-        - anchor if spend
-        - spends
-            - cv
-            - nf
-            - rk
-        - outputs
-            - cmu
-            - epk
-            - cenc comp
-        - outputs
-            - memo
-        - outputs
-            - cv
-            - cenc authd
-            - cout
-    - if orchard
-        - for each action
-            - nf
-            - cmx
-            - epk
-            - cenc comp
-        - for each action
-            - memos
-        - for each action
-            - cv
-            - rk
-            - authd
-            - cout
-        - flags
-        - balance
-        - anchor
-    */
-
-    let mut buffers = vec![];
-    let mut buffer = vec![];
-    buffer.write_u32::<LE>(index)?;
-    buffer.write_u32::<LE>(tx.version().header())?;
-    buffer.write_u32::<LE>(tx.version().version_group_id())?;
-    buffer.write_u32::<LE>(tx.consensus_branch_id().into())?;
-    if let Some(tbundle) = tx.transparent_bundle() {
-        buffer.write_u8(tbundle.vin.len() as u8)?; // TODO use compact
-        for tin in tbundle.vin.iter() {
-            buffer.write_all(tin.prevout().hash())?;
-            buffer.write_u32::<LE>(tin.prevout().n())?;
-            tin.script_sig().write(&mut buffer)?;
-            buffer.write_u32::<LE>(tin.sequence())?;
-            buffers.push(std::mem::take(&mut buffer));
-            buffer.clear();
-        }
-        buffer.write_u8(tbundle.vout.len() as u8)?; // TODO use compact
-        for tout in tbundle.vout.iter() {
-            buffer.write_u64::<LE>(tout.value().into_u64())?;
-            tout.script_pubkey().write(&mut buffer)?;
-            buffers.push(std::mem::take(&mut buffer));
-            buffer.clear();
-        }
-    } else {
-        buffer.write_u16::<LE>(0)?;
-        buffers.push(std::mem::take(&mut buffer));
-        buffer.clear();
+fn write_bip32_path(data: &mut Vec<u8>, path: &[u32]) -> Result<()> {
+    data.write_u8(path.len() as u8)?;
+    for component in path {
+        data.write_u32::<BE>(*component)?;
     }
-    let (sin, sout) = tx
-        .sapling_bundle()
-        .map(|b| (b.shielded_spends().len(), b.shielded_outputs().len()))
-        .unwrap_or_default();
-    let oact = tx
-        .orchard_bundle()
-        .map(|b| match b {
-            OrchardBundle::OrchardVanilla(b) => b.actions().len(),
-            OrchardBundle::OrchardZSA(b) => b.actions().len(),
+    Ok(())
+}
+
+async fn send<D: Device>(ledger: &D, ins: u8, p1: u8, p2: u8, data: Vec<u8>) -> Result<Vec<u8>> {
+    let res = ledger
+        .execute(APDUCommand {
+            cla: CLA,
+            ins,
+            p1,
+            p2,
+            data,
         })
-        .unwrap_or_default();
-    buffer.write_u8(sin as u8)?; // TODO use compact
-    buffer.write_u8(sout as u8)?; // TODO use compact
-    buffer.write_u8(oact as u8)?; // TODO use compact
-    buffers.push(std::mem::take(&mut buffer));
-    buffer.clear();
-
-    if let Some(sbundle) = tx.sapling_bundle() {
-        buffer.write_i64::<LE>(sbundle.value_balance().into())?;
-        if sin > 0 {
-            buffer.write_all(&sbundle.shielded_spends()[0].anchor().to_bytes())?;
-        }
-        buffers.push(std::mem::take(&mut buffer));
-        buffer.clear();
-        for sin in sbundle.shielded_spends().iter() {
-            buffer.write_all(&sin.cv().to_bytes())?;
-            buffer.write_all(&sin.nullifier().to_vec())?;
-            let rk: [u8; 32] = (*sin.rk()).into();
-            buffer.write_all(&rk)?;
-            buffers.push(std::mem::take(&mut buffer));
-            buffer.clear();
-        }
-        for sout in sbundle.shielded_outputs() {
-            buffer.write_all(&sout.cmu().to_bytes())?;
-            buffer.write_all(&sout.ephemeral_key().0)?;
-            buffer.write_all(&sout.enc_ciphertext()[0..52])?;
-            buffers.push(std::mem::take(&mut buffer));
-            buffer.clear();
-        }
-        for sout in sbundle.shielded_outputs() {
-            for i in 0..4 {
-                buffer.write_all(&sout.enc_ciphertext()[52 + i * 128..52 + (i + 1) * 128])?;
-                buffers.push(std::mem::take(&mut buffer));
-                buffer.clear();
-            }
-        }
-        for sout in sbundle.shielded_outputs() {
-            buffer.write_all(&sout.cv().to_bytes())?;
-            buffer.write_all(&sout.enc_ciphertext()[52 + 512..])?;
-            buffer.write_all(sout.out_ciphertext())?;
-            buffers.push(std::mem::take(&mut buffer));
-            buffer.clear();
-        }
+        .await?;
+    if res.retcode == SW_DENY {
+        anyhow::bail!("the transaction was refused on the Ledger device");
     }
-
-    if let Some(obundle) = tx.orchard_bundle() {
-        match obundle {
-            OrchardBundle::OrchardVanilla(b) => {
-                for a in b.actions().iter() {
-                    buffer.write_all(&a.nullifier().to_bytes())?;
-                    buffer.write_all(&a.cmx().to_bytes())?;
-                    buffer.write_all(&a.encrypted_note().epk_bytes)?;
-                    buffer.write_all(&a.encrypted_note().enc_ciphertext[..52])?;
-                    buffers.push(std::mem::take(&mut buffer));
-                    buffer.clear();
-                }
-                for a in b.actions().iter() {
-                    for i in 0..4 {
-                        buffer.write_all(
-                            &a.encrypted_note().enc_ciphertext[52 + i * 128..52 + (i + 1) * 128],
-                        )?;
-                        buffers.push(std::mem::take(&mut buffer));
-                        buffer.clear();
-                    }
-                }
-                for a in b.actions().iter() {
-                    buffer.write_all(&a.cv_net().to_bytes())?;
-                    let rk: [u8; 32] = (a.rk()).into();
-                    buffer.write_all(&rk)?;
-                    buffer.write_all(&a.encrypted_note().enc_ciphertext[52 + 512..])?;
-                    buffer.write_all(&a.encrypted_note().out_ciphertext)?;
-                    buffers.push(std::mem::take(&mut buffer));
-                    buffer.clear();
-                }
-                buffer.write_u8(b.flags().to_byte())?;
-                buffer.write_i64::<LE>((*b.value_balance()).into())?;
-                buffer.write_all(&b.anchor().to_bytes())?;
-                buffers.push(std::mem::take(&mut buffer));
-                buffer.clear();
-            }
-            OrchardBundle::OrchardZSA(_b) => {
-                // TODO: ZSA action processing for legacy ledger
-            }
-        }
+    if res.retcode != SW_OK {
+        return Err(LedgerError::Execute(res.retcode, ins).into());
     }
-    buffer.write_u32::<LE>(tx.lock_time())?;
-    buffer.write_u8(4)?; // len of extra data
-    buffer.write_u32::<LE>(tx.expiry_height().into())?;
-    buffers.push(std::mem::take(&mut buffer));
-    buffer.clear();
-
-    Ok(buffers)
+    Ok(res.data)
 }
 
-/*
-pub async fn sign_transaction(
-    _network: &Network,
-    _connection: &SqliteConnection,
-    _account: u32,
-    _client: &mut Client,
-    _pczt: &Pczt,
+/// The app reports the pubkey uncompressed (65 bytes); zcash t-addresses use
+/// the compressed form.
+fn compress(pk: &[u8]) -> Result<[u8; 33]> {
+    Ok(secp256k1::PublicKey::from_slice(pk)
+        .map_err(|e| anyhow!("invalid pubkey from the device: {e}"))?
+        .serialize())
+}
+
+/// GET WALLET PUBLIC KEY without on-screen display: (compressed pubkey, chain code).
+async fn get_public_key<D: Device>(ledger: &D, path: &[u32]) -> Result<([u8; 33], [u8; 32])> {
+    let mut data = vec![];
+    write_bip32_path(&mut data, path)?;
+    let res = send(ledger, INS_GET_WALLET_PUBLIC_KEY, 0x00, 0x00, data).await?;
+    let pk_len = *res.first().ok_or_else(|| anyhow!("empty pubkey response"))? as usize;
+    let pk = res
+        .get(1..1 + pk_len)
+        .ok_or_else(|| anyhow!("short pubkey response"))?;
+    let address_len = *res
+        .get(1 + pk_len)
+        .ok_or_else(|| anyhow!("short pubkey response"))? as usize;
+    let chain_code_at = 2 + pk_len + address_len;
+    let chain_code: [u8; 32] = res
+        .get(chain_code_at..chain_code_at + 32)
+        .ok_or_else(|| anyhow!("short pubkey response"))?
+        .try_into()
+        .unwrap();
+    Ok((compress(pk)?, chain_code))
+}
+
+/// Ask the OS which app is open (BOLOS GET_APP_AND_VERSION), so that a closed
+/// app or the wrong app gives a clear error instead of a bare status word.
+async fn check_app<D: Device>(ledger: &D) -> Result<()> {
+    let res = ledger
+        .execute(APDUCommand {
+            cla: 0xB0,
+            ins: 0x01,
+            p1: 0,
+            p2: 0,
+            data: vec![],
+        })
+        .await?;
+    let app = (res.retcode == SW_OK && res.data.first() == Some(&0x01))
+        .then(|| {
+            let name_len = *res.data.get(1)? as usize;
+            let name = res.data.get(2..2 + name_len)?;
+            let version_len = *res.data.get(2 + name_len)? as usize;
+            let version = res.data.get(3 + name_len..3 + name_len + version_len)?;
+            Some((
+                String::from_utf8_lossy(name).to_string(),
+                String::from_utf8_lossy(version).to_string(),
+            ))
+        })
+        .flatten();
+    match app {
+        Some((name, version)) if name == "Zcash" && version.starts_with("2.") => Ok(()),
+        Some((name, version)) if name == "Zcash" => anyhow::bail!(
+            "this account is for the Zcash 2.x app (original Nano S); the device runs Zcash {version}"
+        ),
+        _ => anyhow::bail!("open the Zcash app on the Ledger"),
+    }
+}
+
+fn account_path(coin_type: u32, aindex: u32) -> [u32; 3] {
+    [44 | HARDENED, coin_type | HARDENED, aindex | HARDENED]
+}
+
+#[async_trait]
+impl LedgerApp for LegacyApp {
+    fn kind(&self) -> HwKind {
+        HwKind::Legacy
+    }
+
+    async fn get_transparent_pubkey(
+        &self,
+        network: &Network,
+        aindex: u32,
+        scope: u32,
+        dindex: u32,
+    ) -> Result<(Vec<u8>, TransparentAddress)> {
+        let ledger = connect_ledger().await?;
+        let [purpose, coin, acct] = account_path(network.coin_type(), aindex);
+        let (pk, _) = get_public_key(&ledger, &[purpose, coin, acct, scope, dindex]).await?;
+        let pkh: [u8; 20] = Ripemd160::digest(Sha256::digest(pk)).into();
+        Ok((pk.to_vec(), TransparentAddress::PublicKeyHash(pkh)))
+    }
+
+    async fn get_transparent_account_key(
+        &self,
+        network: &Network,
+        aindex: u32,
+    ) -> Result<AccountPubKey> {
+        let ledger = connect_ledger().await?;
+        check_app(&ledger).await?;
+        let (pk, chain_code) =
+            get_public_key(&ledger, &account_path(network.coin_type(), aindex)).await?;
+        let mut buf = [0u8; 65];
+        buf[..32].copy_from_slice(&chain_code);
+        buf[32..].copy_from_slice(&pk);
+        AccountPubKey::deserialize(&buf).map_err(|e| anyhow!("invalid account key from the device: {e:?}"))
+    }
+}
+
+struct LegacyInput {
+    /// prevout (txid, index), amount and the scriptPubKey length.
+    head: Vec<u8>,
+    /// scriptPubKey and sequence.
+    tail: Vec<u8>,
+    path: [u32; 5],
+    pk: Vec<u8>,
+}
+
+async fn hash_input_start<D: Device>(
+    ledger: &D,
+    p2: u8,
+    header: &[u8],
+    inputs: &[&LegacyInput],
 ) -> Result<()> {
-    How to sign
-
-    1. get trusted inputs
-       1. send previous transactions to ins 0x42 and get the txid
-    2. use 0x44
-       1. send transaction up to outputs replacing tins by the trusted inputs
-          1. (p1, p2) = (00, 05) then (80, 80)
-       2. add prev pubscripts (should be our wallet addresses) + sequence
-    3. use 0x4a
-       1. set change output, p1 = FF
-       2. set other outputs too
-    4. send e04800000b 0000000000000100000000
-    5. use 0x44 again but with 1 input at a time
-    6. sign with 0x48 + path
-
-    todo!()
+    let mut first = header.to_vec();
+    write_compact_size(&mut first, inputs.len())?;
+    send(ledger, INS_HASH_INPUT_START, P1_FIRST, p2, first).await?;
+    for input in inputs {
+        send(ledger, INS_HASH_INPUT_START, P1_NEXT, p2, input.head.clone()).await?;
+        send(ledger, INS_HASH_INPUT_START, P1_NEXT, p2, input.tail.clone()).await?;
+    }
+    Ok(())
 }
-    */
+
+/// HASH SIGN. Lock time and expiry go big-endian. An empty path only records
+/// them for the first pass and returns no signature.
+async fn hash_sign<D: Device>(
+    ledger: &D,
+    path: &[u32],
+    lock_time: u32,
+    expiry_height: u32,
+) -> Result<Vec<u8>> {
+    let mut data = vec![];
+    write_bip32_path(&mut data, path)?;
+    data.write_u8(0x00)?; // no user validation code
+    data.write_u32::<BE>(lock_time)?;
+    data.write_u8(SIGHASH_ALL)?;
+    data.write_u32::<BE>(expiry_height)?;
+    send(ledger, INS_HASH_SIGN, 0x00, 0x00, data).await
+}
+
+fn parse_signature(res: &[u8]) -> Result<secp256k1::ecdsa::Signature> {
+    let (sighash_type, der) = res
+        .split_last()
+        .ok_or_else(|| anyhow!("empty transparent signature response"))?;
+    if *sighash_type != SIGHASH_ALL {
+        anyhow::bail!("unexpected transparent sighash type {sighash_type:#x}");
+    }
+    // The app folds the y-parity into the LSB of the DER SEQUENCE tag.
+    let mut der = der.to_vec();
+    der[0] &= !0x01;
+    let mut sig = secp256k1::ecdsa::Signature::from_der(&der)
+        .map_err(|e| anyhow!("invalid DER transparent signature: {e} ({})", hex::encode(&der)))?;
+    // The app does not always produce a low-S signature; consensus requires one.
+    sig.normalize_s();
+    Ok(sig)
+}
+
+pub async fn sign_transaction<D: Device + Sync, S>(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    account: u32,
+    package: &PcztPackage,
+    sink: Option<&S>,
+    ledger: &D,
+) -> Result<PcztPackage>
+where
+    S: Sink<SigningEvent> + Sync,
+{
+    use pczt::Pczt;
+
+    let progress = |msg: String| async move {
+        if let Some(sink) = sink {
+            sink.send(SigningEvent::Progress(msg)).await;
+        }
+    };
+
+    progress("Preparing transaction".to_string()).await;
+
+    let pczt = Pczt::parse(&package.pczt)
+        .map_err(|error| anyhow!("failed to parse PCZT: {error:?}"))?;
+    crate::pay::sign::validate_package(package, &pczt)?;
+
+    if [PoolType::SAPLING, PoolType::ORCHARD, PoolType::IRONWOOD]
+        .into_iter()
+        .any(|pool| pczt.has_data_in_pool(pool))
+    {
+        anyhow::bail!("the Zcash 2.x Ledger app can only send to transparent addresses");
+    }
+    if *pczt.global().tx_version() != 5 {
+        anyhow::bail!("only v5 transactions are supported by the Zcash 2.x Ledger app");
+    }
+
+    check_app(ledger).await?;
+
+    let coin_type = network.coin_type();
+    let aindex = get_account_aindex(connection, account).await?;
+    let pks: HashMap<String, Vec<u8>> = sqlx::query(
+        "SELECT address, pk FROM transparent_address_accounts WHERE account = ?",
+    )
+    .bind(account)
+    .map(|row: sqlx::sqlite::SqliteRow| (row.get::<String, _>(0), row.get::<Vec<u8>, _>(1)))
+    .fetch_all(&mut *connection)
+    .await?
+    .into_iter()
+    .collect();
+
+    let g = pczt.global();
+    let lock_time = g.fallback_lock_time().unwrap_or(0);
+    let expiry_height = *g.expiry_height();
+    let mut header = vec![];
+    header.write_u32::<LE>(TX_VERSION_V5)?;
+    header.write_u32::<LE>(VERSION_GROUP_V5)?;
+    // The app takes the consensus branch id from the host.
+    header.write_u32::<LE>(*g.consensus_branch_id())?;
+
+    let mut inputs = vec![];
+    for input in pczt.transparent().inputs() {
+        let script = input.script_pubkey();
+        // The app's first pass assumes P2PKH scripts (ending in OP_CHECKSIG).
+        if script.len() != 25 || script[..3] != [0x76, 0xA9, 0x14] || script[23..] != [0x88, 0xAC] {
+            anyhow::bail!("the Zcash 2.x Ledger app can only spend P2PKH inputs");
+        }
+        let mut head = vec![INPUT_UNTRUSTED_AMOUNT];
+        head.write_all(input.prevout_txid())?;
+        head.write_u32::<LE>(*input.prevout_index())?;
+        head.write_u64::<LE>(*input.value())?;
+        write_compact_size(&mut head, script.len())?;
+        let mut tail = script.to_vec();
+        tail.write_u32::<LE>(input.sequence().unwrap_or(0xFFFF_FFFF))?;
+
+        let proprietary = |key: &str| {
+            input
+                .proprietary()
+                .get(key)
+                .ok_or_else(|| anyhow!("transparent input has no {key}"))
+        };
+        let address = String::from_utf8(proprietary("address")?.clone())
+            .map_err(|_| anyhow!("invalid transparent input address"))?;
+        let pk = pks
+            .get(&address)
+            .ok_or_else(|| anyhow!("no pubkey for transparent input {address}"))?
+            .clone();
+        let le_u32 = |key: &str| -> Result<u32> {
+            Ok(u32::from_le_bytes(
+                proprietary(key)?
+                    .clone()
+                    .try_into()
+                    .map_err(|_| anyhow!("invalid {key}"))?,
+            ))
+        };
+        let [purpose, coin, acct] = account_path(coin_type, aindex);
+        inputs.push(LegacyInput {
+            head,
+            tail,
+            path: [purpose, coin, acct, le_u32("scope")?, le_u32("dindex")?],
+            pk,
+        });
+    }
+
+    let mut outputs = vec![];
+    write_compact_size(&mut outputs, pczt.transparent().outputs().len())?;
+    for output in pczt.transparent().outputs() {
+        outputs.write_u64::<LE>(*output.value())?;
+        write_compact_size(&mut outputs, output.script_pubkey().len())?;
+        outputs.write_all(output.script_pubkey())?;
+    }
+
+    // First pass: every input, then the outputs, which the device shows for
+    // review. Untrusted inputs make the app show a one-time warning first.
+    progress("Confirm on your Ledger".to_string()).await;
+    let all: Vec<&LegacyInput> = inputs.iter().collect();
+    hash_input_start(ledger, P2_NEW_SAPLING, &header, &all).await?;
+    let chunks: Vec<&[u8]> = outputs.chunks(OUTPUT_CHUNK).collect();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let p1 = if i + 1 == chunks.len() {
+            P1_FINALIZE_LAST
+        } else {
+            P1_FINALIZE_MORE
+        };
+        send(ledger, INS_HASH_INPUT_FINALIZE_FULL, p1, 0x00, chunk.to_vec()).await?;
+    }
+    hash_sign(ledger, &[], lock_time, expiry_height).await?;
+
+    // Second pass: one input at a time, signed with its own key.
+    let mut tsigs = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        progress(format!(
+            "Signing transparent input {}/{}",
+            index + 1,
+            inputs.len()
+        ))
+        .await;
+        hash_input_start(ledger, P2_CONTINUE, &header, &[input]).await?;
+        let res = hash_sign(ledger, &input.path, lock_time, expiry_height).await?;
+        tsigs.push(parse_signature(&res)?);
+    }
+
+    // Apply the signatures. The Signer checks each against the ZIP-244 sighash
+    // of the PCZT and refuses one that does not verify.
+    progress("Finalizing transaction".to_string()).await;
+    let pczt = Updater::new(pczt)
+        .update_transparent_with(|mut u| {
+            for (i, input) in inputs.iter().enumerate() {
+                u.update_input_with(i, |mut u| {
+                    u.set_hash160_preimage(input.pk.clone());
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(|error| anyhow!("failed to update the transparent inputs: {error:?}"))?
+        .finish();
+    let mut signer = Signer::new(pczt).map_err(|error| anyhow!("signer: {error:?}"))?;
+    for (index, sig) in tsigs.iter().enumerate() {
+        signer
+            .append_transparent_signature(index, *sig)
+            .map_err(|error| anyhow!("transparent signature {index}: {error:?}"))?;
+    }
+    let pczt = SpendFinalizer::new(signer.finish())
+        .finalize_spends()
+        .map_err(|error| anyhow!("failed to finalize spends: {error:?}"))?;
+
+    Ok(PcztPackage {
+        pczt: pczt
+            .serialize()
+            .map_err(|error| anyhow!("failed to serialize PCZT: {error:?}"))?,
+        ..package.clone()
+    })
+}
+
+impl LegacyApp {
+    pub async fn sign_pczt<S>(
+        &self,
+        network: Network,
+        sink: &S,
+        connection: &mut SqliteConnection,
+        account: u32,
+        package: PcztPackage,
+    ) -> Result<PcztPackage>
+    where
+        S: Sink<SigningEvent> + Sync,
+    {
+        let ledger = connect_ledger().await?;
+        sign_transaction(&network, connection, account, &package, Some(sink), &ledger).await
+    }
+}
 
 #[cfg(test)]
 mod tests {
-    use crate::ledger::transport::{APDUCommand, LEDGER_ZEMU};
-
     use super::*;
 
-    #[tokio::test]
-    pub async fn test_raw() -> Result<()> {
-        let ledger = LEDGER_ZEMU.lock().await.clone().unwrap();
+    #[test]
+    fn the_signature_parity_bit_and_high_s_are_normalized() {
+        // DER of (r = 1, s = n - 1) with the app's parity bit set on the tag.
+        let mut der = hex::decode(
+            "3126020101022100fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140",
+        )
+        .unwrap();
+        der.push(SIGHASH_ALL);
+        let sig = parse_signature(&der).unwrap();
+        assert_eq!(hex::encode(sig.serialize_der()), "3006020101020101");
+    }
 
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0,
-            p2: 0,
-            data: hex::decode("00000000050000800a27a726b4d0d6c201").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode(
-                "98cd6cd9559cd98109ad0622f899bc38805f11648e4f985ebe344b8238f87b13010000006b",
-            )
-            .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("48304502210095104ae9d53a95105be4ba5a31caddff2ae83ced24b21ab4aec6d735d568fad102206e054b158047529bb736").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("c810902ea7fc8d92f3f604c1b2a8bb0b92f0e6c016a8012102010a560c7325827df0212bca20f5cf6556b1345991b6b64b46").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("9c616e758230a5ffffffff").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("02").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode(
-                "1595dd04000000001976a914ca3ba17907dde979bf4e88f5c1be0ddf0847b25d88ac",
-            )
-            .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode(
-                "a245117c140000001976a914c8b56e00740e62449a053c15bdd4809f720b5cb588ac",
-            )
-            .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("000000").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x42,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode("0000000004f9081a00").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let txid = hex::encode(&res.data);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x0,
-            p2: 5,
-            data: hex::decode("050000800a27a726b4d0d6c201").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x80,
-            p2: 5,
-            data: hex::decode(format!("0138{txid}19")).unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x80,
-            p2: 0x80,
-            data: hex::decode("76a914ca3ba17907dde979bf4e88f5c1be0ddf0847b25d88ac00000000")
-                .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x80,
-            p2: 0x80,
-            data: hex::decode("00000000").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x4A,
-            p1: 0x80,
-            p2: 0,
-            data: hex::decode(
-                "01958ddd04000000001976a91431352ad6f20315d1233d6e6da7ec1d6958f2bf1988ac",
-            )
-            .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x48,
-            p1: 0,
-            p2: 0,
-            data: hex::decode("0000000000000100000000").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0,
-            p2: 0x80,
-            data: hex::decode("050000800a27a726b4d0d6c201").unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x80,
-            p2: 0x80,
-            data: hex::decode(format!("0138{txid}19")).unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x44,
-            p1: 0x80,
-            p2: 0x80,
-            data: hex::decode("76a914ca3ba17907dde979bf4e88f5c1be0ddf0847b25d88ac00000000")
-                .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        let cmd = APDUCommand {
-            cla: 0xE0,
-            ins: 0x48,
-            p1: 0,
-            p2: 0,
-            data: hex::decode("058000002c8000008580000000000000000000000200000000000100000000")
-                .unwrap(),
-        };
-        let res = ledger.execute(cmd).await?;
-        assert_eq!(res.retcode, 0x9000);
-
-        println!("SIG = {}", hex::encode(&res.data));
-        // 304402202b22627d88f9ecebf2ab586ffa970232cddad6eabb3289fa1359b2bc9f5554bc02207cfba5db7c01b89c5d540dcb1ada67d485ab1638c2151eaa78b4d368059c007801
-        Ok(())
+    #[test]
+    fn a_non_sighash_all_response_is_refused() {
+        assert!(parse_signature(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01, 0x03]).is_err());
     }
 }
