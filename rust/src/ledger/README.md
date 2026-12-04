@@ -26,16 +26,21 @@ The app under emulation is the Rust rewrite of
 [LedgerHQ/app-zcash](https://github.com/LedgerHQ/app-zcash) (v3.9.3+). It
 speaks CLA `0xE0` (Bitcoin-app style) with Zcash extensions (INS `0x50` VK,
 `0x51` shielded address, `0x52`-`0x59` PCZT/Ironwood). zkool's app-layer code
-speaks `0xE0` for GET_VK (`official.rs`, used by hw=2 accounts); the Zondax
-`0x85` protocol remains for hw=1. The transport layer is protocol-agnostic.
+speaks `0xE0` for GET_VK (`official.rs`, used by hw=2 accounts). The transport
+layer is protocol-agnostic.
 
 ## Account types (`accounts.hw`)
 
 | hw | App | Pools | Device protocol |
 | --- | --- | --- | --- |
 | 0 | software | all | n/a |
-| 1 | Zondax | transparent + sapling | CLA `0x85` |
-| 2 | Official | transparent + ironwood | CLA `0xE0`: GET_VK (`0x50`) implemented, PCZT signing not yet |
+| 2 | Official | transparent + ironwood | CLA `0xE0`: GET_VK (`0x50`) and PCZT signing |
+
+hw=1 was the Zondax app (CLA `0x85`). It was removed once the network stopped
+accepting the v4 transactions it signs: stored hw=1 accounts are converted to
+view-only software accounts at startup (`db::create_schema`). A Zondax seed
+phrase can still be restored as a software account (`NewAccount::hw = 1` with
+the phrase as the key, `account::ZONDAX_SEED_HW`).
 
 Official accounts (hw=2): `new_account` accepts an empty key, in which case
 the UFVK is imported from the device (GET_VK, user-approved on screen) and

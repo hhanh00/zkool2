@@ -61,11 +61,10 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
 
   @override
   Widget build(BuildContext context) {
-    if (this.account == null) return blank(context);
+    if (account == null) return blank(context);
     final pinlock = ref.watch(lifecycleProvider);
     if (pinlock.value ?? false) return PinLock();
 
-    final account = this.account!;
     final addresses = this.addresses!;
     // Unknown (loading or offline) counts as not active.
     final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
@@ -137,7 +136,6 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
                 ListTile(
                   title: Text("Sapling Address"),
                   subtitle: CopyableText(addresses.saddr!),
-                  leading: account.hw != 0 ? IconButton(onPressed: onCheckSapling, icon: Icon(Icons.check)) : null,
                   trailing: IconButton(
                     icon: Icon(Icons.qr_code),
                     onPressed: () => onShowQR("Sapling", addresses.saddr!),
@@ -147,7 +145,6 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
                 ListTile(
                   title: Text("Transparent Address"),
                   subtitle: CopyableText(addresses.taddr!),
-                  leading: account.hw != 0 ? IconButton(onPressed: onCheckTransparent, icon: Icon(Icons.check)) : null,
                   trailing: IconButton(
                     icon: Icon(Icons.qr_code),
                     onPressed: () => onShowQR("Transparent", addresses.taddr!),
@@ -158,24 +155,6 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
         ),
       ),
     );
-  }
-
-  void onCheckSapling() async {
-    showSnackbar("Check address on the device");
-    try {
-      await showLedgerSaplingAddress(account: widget.account, c: c);
-    } on AnyhowException catch (e) {
-      await showException(context, e.message);
-    }
-  }
-
-  void onCheckTransparent() async {
-    showSnackbar("Check address on the device");
-    try {
-      await showLedgerTransparentAddress(account: widget.account, c: c);
-    } on AnyhowException catch (e) {
-      await showException(context, e.message);
-    }
   }
 
   /// Fetches the address for a selection and applies selection and address
@@ -209,7 +188,7 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
       final dialog = showLoadingDialog(context, "Please wait for the address generation\nCheck your Ledger");
       setState(() => loading = true);
       try {
-        await generateNextDindex(account: widget.account, c: c); // This takes a while on the Ledger
+        await generateNextDindex(account: widget.account, c: c);
         addresses = await getAddresses(uaPools: uaPools, account: widget.account, c: c);
       } finally {
         if (mounted) setState(() => loading = false);
