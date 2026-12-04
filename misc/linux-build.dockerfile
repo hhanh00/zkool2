@@ -16,6 +16,18 @@ RUN wget -q -O /usr/local/lib/appimagetool \
 
 # fastforge calls appimagetool with ARCH=x86_64 on every architecture, which
 # gives aarch64 AppImages an x86_64 runtime that cannot start.
-RUN printf '#!/bin/sh\nARCH="$(uname -m)" exec /usr/local/lib/appimagetool "$@"\n' \
+# It also copies the dependencies of the app's own libraries into the AppDir's
+# usr/lib, which its AppRun puts ahead of the system's. The libstdc++ and
+# libgcc_s it copies from this image are the oldest the app supports (see
+# check-bundle-abi.sh), so the system's always suffice; ahead of them, they
+# break system libraries that need newer ones: Mesa's EGL driver on Ubuntu
+# 26.04 (through LLVM and libz3) fails to load and the app cannot start. The
+# wrapper deletes them from the AppDir before packaging it.
+RUN printf '%s\n' \
+    '#!/bin/sh' \
+    'for arg in "$@"; do' \
+    '  if [ -d "$arg/usr/lib" ]; then rm -f "$arg/usr/lib/libstdc++.so.6" "$arg/usr/lib/libgcc_s.so.1"; fi' \
+    'done' \
+    'ARCH="$(uname -m)" exec /usr/local/lib/appimagetool "$@"' \
     > /usr/local/bin/appimagetool \
   && chmod +x /usr/local/bin/appimagetool

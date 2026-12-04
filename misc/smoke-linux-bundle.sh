@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Launches a Linux bundle and its AppImage on another distro under Xvfb. Each
 # passes if it is still running when the timeout stops it, since a loader failure
-# exits at once. The AppImage is tested separately because it ships its own
-# libstdc++ and puts it ahead of the system's, which can break on newer distros.
+# exits at once. The AppImage is tested separately because its AppRun puts its
+# bundled libraries ahead of the system's, which can break on newer distros.
 # Usage: smoke-linux-bundle.sh <bundle-dir> <appimage> <docker-image>
 set -euo pipefail
 
