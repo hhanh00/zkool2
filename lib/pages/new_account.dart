@@ -37,14 +37,17 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
   var restore = false;
   var key = "";
   var isSeed = false;
+  /// An Official Ledger app account: its viewing key comes from the device.
   var ledger = false;
-  var ledgerApp = 1; // 0 = Zondax (Sapling), 1 = Official (Ironwood)
+  /// A seed phrase of the (removed) Zondax Ledger app: restored as a regular
+  /// account with the Sapling key that app derives, so its funds can move.
+  var zondaxSeed = false;
 
   int getPools() => ledger
-      ? (ledgerApp == 0
+      ? Pool.transparent.bit | Pool.ironwood.bit // T+I
+      : zondaxSeed && isSeed
           ? Pool.transparent.bit | Pool.sapling.bit // T+S
-          : Pool.transparent.bit | Pool.ironwood.bit) // T+I
-      : getKeyPools(key: key, c: c);
+          : getKeyPools(key: key, c: c);
   var isFvk = false;
   // A zkfrost member backup string: restored with the group's viewing key
   // into the legacy account, the ZIP 2005 one, or both (a bit mask, see
@@ -287,11 +290,9 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                           Gap(12),
                           if (ledger)
                             Tooltip(
-                              message: ledgerApp == 1
-                                  ? "Official Ledger accounts always use an internal address for the change"
-                                  : "Zondax Ledger accounts never use an internal address for the change",
+                              message: "Ledger accounts always use an internal address for the change",
                               child: SwitchListTile(
-                                value: ledgerApp == 1,
+                                value: true,
                                 onChanged: null,
                                 contentPadding: EdgeInsets.zero,
                                 title: const Text("Use Internal Change"),
@@ -308,7 +309,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                             ),
                           if (restore) ...[
                             Gap(12),
-                            if (isSeed && !ledger)
+                            if (isSeed && !ledger && !zondaxSeed)
                               Tooltip(
                                 message: "An optional extra word/phrase added to the seed phrase (like in Trezor)",
                                 child: FormBuilderTextField(
@@ -355,49 +356,47 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                   ),
                                 ),
                               ),
-                            Gap(12),
-                            FormBuilderSwitch(
-                              name: "ledger",
-                              title: Row(
-                                children: [
-                                  SizedBox(width: 38, child: Icon(Icons.usb, size: 20)),
-                                  Gap(8),
-                                  const Text("H/W Ledger"),
-                                ],
+                            if (isSeed && !ledger) ...[
+                              Gap(12),
+                              Tooltip(
+                                message: "The seed phrase of the Zondax Ledger app, which is no longer supported. "
+                                    "Restores the Sapling key that app derives into a regular account, so its funds can be moved",
+                                child: FormBuilderSwitch(
+                                  name: "zondaxSeed",
+                                  title: const Text("Zondax Ledger Seed (Sapling)"),
+                                  initialValue: zondaxSeed,
+                                  onChanged: (v) {
+                                    setState(() => zondaxSeed = v ?? false);
+                                    formKey.currentState?.fields["pools"]?.didChange(getPools());
+                                  },
+                                ),
                               ),
-                              initialValue: ledger,
-                              onChanged: (v) {
-                                setState(() {
-                                  ledger = v ?? false;
-                                });
-                                final pools = getPools();
-                                if (pools != 0) {
-                                  formKey.currentState?.fields["pools"]?.didChange(pools);
-                                }
-                              },
-                            ),
-                            if (ledger) ...[
-                              Gap(8),
-                              SegmentedButton<int>(
-                                segments: const [
-                                  ButtonSegment(
-                                    value: 1,
-                                    label: Text("Official (Ironwood)"),
-                                  ),
-                                  ButtonSegment(
-                                    value: 0,
-                                    label: Text("Zondax (Sapling)"),
-                                  ),
-                                ],
-                                selected: {ledgerApp},
-                                onSelectionChanged: (s) {
+                            ],
+                            if (!(isSeed && zondaxSeed)) ...[
+                              Gap(12),
+                              FormBuilderSwitch(
+                                name: "ledger",
+                                title: Row(
+                                  children: [
+                                    SizedBox(width: 38, child: Icon(Icons.usb, size: 20)),
+                                    Gap(8),
+                                    const Text("H/W Ledger"),
+                                  ],
+                                ),
+                                initialValue: ledger,
+                                onChanged: (v) {
                                   setState(() {
-                                    ledgerApp = s.first;
+                                    ledger = v ?? false;
                                   });
-                                  formKey.currentState?.fields["pools"]?.didChange(getPools());
+                                  final pools = getPools();
+                                  if (pools != 0) {
+                                    formKey.currentState?.fields["pools"]?.didChange(pools);
+                                  }
                                 },
                               ),
-                              if (isSeed && ledgerApp == 1) ...[
+                            ],
+                            if (ledger) ...[
+                              if (isSeed) ...[
                                 Gap(8),
                                 Row(
                                   children: [
@@ -450,7 +449,9 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
       final String? name = formData?["name"];
       final bool? restore = formData?["restore"];
       final bool ledger = formData?["ledger"] as bool? ?? false;
-      final hw = ledger ? ledgerApp + 1 : 0;
+      // 2 is the Official Ledger app; 1 restores a Zondax Ledger seed as a
+      // regular account (the Zondax device itself is no longer supported).
+      final hw = ledger ? 2 : (zondaxSeed && isSeed ? 1 : 0);
       final String? passphrase = formData?["passphrase"];
       final String? aindex = formData?["aindex"];
       final String? birth = formData?["birth"];
@@ -462,7 +463,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
       // pasted does not count.
       final bool showsToggle = isSeed || key.isEmpty;
       final bool? toggled = formData?["useInternal"];
-      final bool? useInternal = ledger ? ledgerApp == 1 : (showsToggle ? toggled ?? true : null);
+      final bool? useInternal = ledger ? true : (showsToggle ? toggled ?? true : null);
       final int? pools = formData!["pools"];
 
       final icon = iconBytes;

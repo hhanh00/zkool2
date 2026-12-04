@@ -357,13 +357,12 @@ void main() {
       await pumpUntil(tester, () => switchNamed("ledger").evaluate().isNotEmpty, timeout: shortTimeout, what: "the Ledger switch");
       await tester.ensureVisible(switchNamed("ledger").first);
       await tester.tap(switchNamed("ledger"));
-      await waitForText("Official (Ironwood)", what: "the Ledger app selector");
-      await tester.ensureVisible(find.text("Official (Ironwood)"));
+      await pumpFor(tester, const Duration(milliseconds: 500));
+      await tester.ensureVisible(find.text("H/W Ledger"));
       await tester.pump();
       await shots.take("recipe/images/32.import", annots: () => [
         besides(find.text("H/W Ledger"), 2),
-        besides(find.text("Zondax (Sapling)"), 3),
-        shots.badge(fieldNamed("aindex"), 4),
+        shots.badge(fieldNamed("aindex"), 3),
       ]);
       appRouter.go(accountRoute("/", a));
       await waitForAccountView(tester, _main);
