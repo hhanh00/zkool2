@@ -8,7 +8,7 @@ set -euo pipefail
 
 # Built from misc/linux-build.dockerfile by the Linux build image workflow, which
 # prints the digest. Pinned so each release builds from a known set of packages.
-IMAGE=ghcr.io/hhanh00/zkool-linux-build@sha256:713c252256346625eb7d0fb8b87160de1b3f91e17073b824dd4c2cd8d957d635
+IMAGE=ghcr.io/hhanh00/zkool-linux-build@sha256:354ea7e3fcccef87a07ebaf539d363c6c9b27b7529eafb857c7fb56910ea46bc
 
 # Build as the runner user, so later steps on the host own the output.
 docker run --rm \
