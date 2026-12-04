@@ -6,7 +6,7 @@ import pytest
 from gql import GraphQLRequest, gql
 from gql.transport.exceptions import TransportQueryError
 
-from dkg import DkgParticipant, poll_with_block_mining
+from dkg import DkgParticipant, poll_with_block_mining, wait_ready
 from utils import mine_blocks
 
 
@@ -70,9 +70,7 @@ async def test_frost_sign_4_of_4(graphql_url, rpc_url, seed, zkool_binary, gql_c
         default_db = "/tmp/regtest_dkg_default.db"
         default_participant = DkgParticipant(DEFAULT_PORT, default_db, LWD_URL)
         default_participant.start(zkool_binary)
-        import asyncio
-
-        await asyncio.sleep(2)
+        await wait_ready(default_participant)
 
         print("\n=== Step 1: Start participant instances ===")
         for i in range(1, N + 1):
@@ -82,7 +80,7 @@ async def test_frost_sign_4_of_4(graphql_url, rpc_url, seed, zkool_binary, gql_c
             participant.start(zkool_binary, remove_db=False)
             participants.append(participant)
             print(f"Started participant {i} on port {port}")
-            await asyncio.sleep(2)
+            await wait_ready(participant)
 
         print("\n=== Step 2: Find shared account IDs ===")
         frost_account_ids = {}
