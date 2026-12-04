@@ -672,26 +672,6 @@ pub async fn max_spendable(account: u32, c: &Coin) -> Result<u64> {
     crate::db::max_spendable(&mut connection, account, crate::pay::pool::ALL_POOLS, dust).await
 }
 
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn show_ledger_sapling_address(account: u32, c: &Coin) -> Result<String> {
-    let mut connection = c.get_connection().await?;
-    let ledger = get_ledger(&mut connection, account).await?;
-    let r = ledger
-        .show_sapling_address(&c.network(), &mut connection, account)
-        .await?;
-    Ok(r)
-}
-
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn show_ledger_transparent_address(account: u32, c: &Coin) -> Result<String> {
-    let mut connection = c.get_connection().await?;
-    let ledger = get_ledger(&mut connection, account).await?;
-    let r = ledger
-        .show_transparent_address(&c.network(), &mut connection, account)
-        .await?;
-    Ok(r)
-}
-
 #[derive(Default, Debug)]
 pub struct TxAccount {
     pub id: u32,

@@ -1,10 +1,12 @@
 //! Where an account's transparent addresses come from.
 //!
-//! An account derives transparent addresses either from its extended public
-//! key (and signs with its extended private key when it has one) or by asking
-//! a Ledger device. Every place that needs an address at a `(scope, dindex)`
-//! goes through [`TransparentKeySource::derive`], so the software-or-device
-//! decision is made once, here, and the callers (the address sweep, change
+//! An account derives transparent addresses from its extended public key (and
+//! signs with its extended private key when it has one) or, when it can only
+//! receive, from the external chain's incoming key. A Ledger account holds the
+//! device's extended public key, so it derives in software too. Every place
+//! that needs an address at a `(scope, dindex)` goes through
+//! [`TransparentKeySource::derive`], so the choice is made once, here, and
+//! the callers (the address sweep, change
 //! address pairing, next-address generation, account creation) only speak in
 //! scopes and indexes.
 //!
@@ -22,8 +24,7 @@ use crate::account::{
 };
 use crate::api::coin::Network;
 use crate::keys::{invalid_key, key_bytes};
-use crate::db::{get_account_aindex, get_account_hw, store_account_transparent_addr};
-use crate::ledger::LedgerHandle;
+use crate::db::store_account_transparent_addr;
 
 /// A derived transparent address and the keys the wallet holds for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,8 +45,6 @@ pub enum TransparentKeySource {
     /// The external chain's incoming key of an incoming-only account:
     /// receiving addresses only, no change chain, no signing.
     Incoming { ivk: ExternalIvk },
-    /// A Ledger device deriving for ZIP-32 account `aindex`.
-    Ledger { handle: LedgerHandle, aindex: u32 },
 }
 
 impl TransparentKeySource {
@@ -54,7 +53,7 @@ impl TransparentKeySource {
     }
 
     /// The account's key source, or `None` when the account has no
-    /// transparent key and is not on a device.
+    /// transparent key.
     pub async fn try_load(conn: &mut SqliteConnection, account: u32) -> Result<Option<Self>> {
         let (xsk, xvk) = get_transparent_keys(conn, account).await?;
         if let Some(xvk) = xvk {
@@ -70,15 +69,7 @@ impl TransparentKeySource {
                 .map_err(|_| invalid_key(account, "transparent ivk"))?;
             return Ok(Some(TransparentKeySource::Incoming { ivk }));
         }
-        let hw = get_account_hw(conn, account).await?;
-        if hw == 0 {
-            return Ok(None);
-        }
-        let aindex = get_account_aindex(conn, account).await?;
-        Ok(Some(TransparentKeySource::Ledger {
-            handle: LedgerHandle::from_hw(hw),
-            aindex,
-        }))
+        Ok(None)
     }
 
     /// The account's key source; an account without one is an error.
@@ -92,7 +83,7 @@ impl TransparentKeySource {
         matches!(self, TransparentKeySource::Software { .. })
     }
 
-    /// The address at `(scope, dindex)`. A device may be slow or refuse.
+    /// The address at `(scope, dindex)`.
     pub async fn derive(
         &self,
         network: &Network,
@@ -119,16 +110,6 @@ impl TransparentKeySource {
                     ));
                 }
                 let (pk, address) = derive_transparent_address_from_ivk(ivk, dindex)?;
-                Ok(DerivedTransparentAddr {
-                    sk: None,
-                    pk,
-                    address: address.encode(network),
-                })
-            }
-            TransparentKeySource::Ledger { handle, aindex } => {
-                let (pk, address) = handle
-                    .get_transparent_pubkey(network, *aindex, scope, dindex)
-                    .await?;
                 Ok(DerivedTransparentAddr {
                     sk: None,
                     pk,
@@ -179,7 +160,6 @@ pub async fn ensure_transparent_address(
 pub(crate) mod tests {
     use super::*;
     use crate::db::create_schema;
-    use crate::ledger::mock::StubLedger;
     use sqlx::Connection;
     use zcash_keys::keys::UnifiedSpendingKey;
     use zip32::AccountId;
@@ -256,16 +236,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn ledger_source_reports_the_device_error() {
-        let source = TransparentKeySource::Ledger {
-            handle: LedgerHandle::Stub(StubLedger::no_support()),
-            aindex: 0,
-        };
-        let err = source.derive(&Network::Main, 0, 0).await.unwrap_err();
-        assert!(err.to_string().contains("no Ledger support"), "{err}");
-    }
-
-    #[tokio::test]
     async fn ensure_stores_a_missing_address_once() -> Result<()> {
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         create_schema(&mut db).await?;
@@ -288,15 +258,14 @@ pub(crate) mod tests {
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         create_schema(&mut db).await?;
         sqlx::query("INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth, position, use_internal, hidden, saved, hw)
-            VALUES (1, 'a', 0, 0, 0, 1, 1, FALSE, FALSE, FALSE, 0), (2, 'b', 3, 0, 0, 1, 2, FALSE, FALSE, FALSE, 1)")
+            VALUES (1, 'a', 0, 0, 0, 1, 1, FALSE, FALSE, FALSE, 0), (2, 'b', 3, 0, 0, 1, 2, FALSE, FALSE, FALSE, 2)")
             .execute(&mut db)
             .await?;
         assert!(TransparentKeySource::try_load(&mut db, 1).await?.is_none());
         assert!(TransparentKeySource::load(&mut db, 1).await.is_err());
-        match TransparentKeySource::try_load(&mut db, 2).await? {
-            Some(TransparentKeySource::Ledger { aindex, .. }) => assert_eq!(aindex, 3),
-            _ => panic!("hardware account should load a Ledger source"),
-        }
+        // A Ledger account derives from the stored device key like any
+        // other: without one it has no source.
+        assert!(TransparentKeySource::try_load(&mut db, 2).await?.is_none());
         let (xvk, _) = software_keys();
         crate::db::init_account_transparent(&mut db, 1, 1).await?;
         crate::db::store_account_transparent_vk(&mut db, 1, &xvk).await?;

@@ -28,7 +28,9 @@ pub struct NewAccount {
     pub birth: Option<i32>,
     pub pools: Option<i32>,
     pub use_internal: Option<bool>,
-    /// Hardware wallet kind: 1 for the legacy Zondax app, 2 for the Official app.
+    /// Hardware wallet kind: 2 for the Official Ledger app. 1 restores the
+    /// seed phrase of a Zondax Ledger app in `key` as a software account;
+    /// without a key it is refused, as the Zondax app is no longer supported.
     pub hw: Option<i32>,
 }
 

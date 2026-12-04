@@ -666,7 +666,9 @@ pub async fn import_account(
         .bind(io_account.saved)
         .bind(io_account.enabled)
         .bind(io_account.internal)
-        .bind(io_account.hw)
+        // A backup of a Zondax Ledger account (hw = 1) imports view-only,
+        // as `create_schema` converts the stored ones.
+        .bind(crate::ledger::HwKind::from_hw(io_account.hw) as u8)
         .execute(&mut *tx)
         .await?;
     let new_id_account = r.last_insert_rowid() as u32;

@@ -29,7 +29,7 @@ use zcash_note_encryption::Domain;
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, default_tx_expiry_delta},
     txid::{to_txid, TxIdDigester},
-    TxId, TxVersion,
+    TxId,
 };
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::{
@@ -49,7 +49,6 @@ use zip321::{Payment, TransactionRequest};
 use crate::{
     api::{coin::Network, issuance::IssuanceInfo, pay::PcztPackage},
     keys::SaplingFullViewingKey,
-    ledger::HwKind,
     pay::{
         fee::{fee_rule, resolve_cost_per_action},
         material::{SpendMaterial, TreeEdges},
@@ -880,7 +879,6 @@ pub(crate) fn assemble_pczt(
         change_address,
         transparent_change_address,
         dindex,
-        hw,
         anchors,
         asset_names,
         ..
@@ -916,19 +914,6 @@ pub(crate) fn assemble_pczt(
     };
     let mut builder = Builder::new(network, BlockHeight::from_u32(target_height), build_config)
         .with_expiry_height(BlockHeight::from_u32(target_height.saturating_add(expiry_delta)));
-
-    // Hardware (Ledger) wallets only support v5 (ZIP-244) transaction signing.
-    // The Zondax "Zcash Shielded" app predates NU6.3 and cannot sign v6/Ironwood
-    // transactions, so force a v5 tx while keeping consensus_branch_id = Nu6_3
-    // (V5 is valid in Nu6_3 per TxVersion::valid_in_branch). A v5 tx carrying the
-    // current Nu6_3 branch id is valid on the network. The official Ledger app
-    // supports v6/Ironwood signing and must not be forced to v5, otherwise any
-    // tx carrying Ironwood spends fails to build.
-    if *hw == HwKind::Zondax as u8 {
-        builder
-            .propose_version::<()>(TxVersion::V5)
-            .map_err(|e| anyhow!("failed to force v5 for hardware signing: {e:?}"))?;
-    }
 
     event!(Level::INFO, "Adding Inputs");
 
@@ -1705,7 +1690,7 @@ pub(crate) mod tests {
             plan
         }
 
-        fn material(network: &Network, can_sign: bool, hw: u8) -> SpendMaterial {
+        fn material(network: &Network, can_sign: bool) -> SpendMaterial {
             SpendMaterial {
                 transparent: vec![utxo(network)],
                 sapling: vec![],
@@ -1717,7 +1702,6 @@ pub(crate) mod tests {
                 change_address: change_address(network),
                 transparent_change_address: Some(change_address(network)),
                 dindex: 3,
-                hw,
                 anchors: Anchors {
                     sapling: [0u8; 32],
                     orchard: [0u8; 32],
@@ -1732,7 +1716,7 @@ pub(crate) mod tests {
         pub(crate) fn transparent_package() -> PcztPackage {
             let n = regtest();
             let plan = transparent_plan(&n, 300);
-            let m = material(&n, true, HwKind::Software as u8);
+            let m = material(&n, true);
             assemble_pczt(&n, 300, plan, &m, None, Some(4), BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
                 .unwrap()
         }
@@ -1742,7 +1726,7 @@ pub(crate) mod tests {
             let n = regtest();
             let plan = transparent_plan(&n, 300);
             let change = plan.change;
-            let m = material(&n, true, HwKind::Software as u8);
+            let m = material(&n, true);
             let package = assemble_pczt(
                 &n,
                 300,
@@ -1793,7 +1777,7 @@ pub(crate) mod tests {
         fn a_watch_only_spend_yields_an_unsignable_package() {
             let n = regtest();
             let plan = transparent_plan(&n, 300);
-            let m = material(&n, false, HwKind::Software as u8);
+            let m = material(&n, false);
             let package = assemble_pczt(
                 &n,
                 300,
@@ -1808,33 +1792,11 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn zondax_ledger_forces_a_v5_transaction_after_ironwood() {
-            let n = regtest();
-            let version = |hw: u8| {
-                let plan = transparent_plan(&n, 300);
-                let package = assemble_pczt(
-                    &n,
-                    300,
-                    plan,
-                    &material(&n, true, hw),
-                    None,
-                    None,
-                    BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
-                )
-                .unwrap();
-                *Pczt::parse(&package.pczt).unwrap().global().tx_version()
-            };
-            assert_eq!(version(HwKind::Software as u8), 6);
-            assert_eq!(version(HwKind::Official as u8), 6);
-            assert_eq!(version(HwKind::Zondax as u8), 5);
-        }
-
-        #[test]
         fn the_expiry_sits_the_requested_delta_past_the_target_height() {
             let n = regtest();
             let expiry = |delta: u32| {
                 let plan = transparent_plan(&n, 300);
-                let m = material(&n, true, HwKind::Software as u8);
+                let m = material(&n, true);
                 let package = assemble_pczt(&n, 300, plan, &m, None, None, delta).unwrap();
                 *Pczt::parse(&package.pczt).unwrap().global().expiry_height()
             };

@@ -177,7 +177,6 @@ pub struct SpendMaterial {
     /// pool 0 and the account has a transparent key.
     pub transparent_change_address: Option<String>,
     pub dindex: u32,
-    pub hw: u8,
     pub anchors: Anchors,
     /// Names of the assets the wallet knows, attached to orchard outputs.
     pub asset_names: HashMap<[u8; 32], String>,
@@ -233,7 +232,6 @@ impl SpendMaterial {
             change_address,
             transparent_change_address,
             dindex,
-            hw,
             anchors: edges.anchors(),
             asset_names: HashMap::new(),
         };
@@ -483,7 +481,7 @@ mod tests {
         assert!(m.can_sign);
         assert_eq!(m.change_address, T_ADDR);
         assert_eq!(m.transparent_change_address.as_deref(), Some(T_ADDR));
-        assert_eq!((m.dindex, m.hw), (3, 0));
+        assert_eq!(m.dindex, 3);
         assert!(m.sapling_vk.is_none() && m.orchard_vk.is_none());
         assert!(m.asset_names.is_empty());
         Ok(())

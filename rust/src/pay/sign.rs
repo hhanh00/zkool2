@@ -539,7 +539,8 @@ mod tests {
     #[test]
     fn the_hardware_kind_picks_the_signer() {
         assert_eq!(kind(HwKind::Software as u8), "software");
-        assert_eq!(kind(HwKind::Zondax as u8), "ledger");
+        // 1 was the Zondax app: no Ledger signs for it any more.
+        assert_eq!(kind(1), "software");
         assert_eq!(kind(HwKind::Official as u8), "ledger");
     }
 
@@ -587,9 +588,6 @@ mod tests {
     #[cfg(not(feature = "ledger"))]
     #[tokio::test]
     async fn a_ledger_account_signs_on_the_device() {
-        assert!(failure(HwKind::Zondax as u8)
-            .await
-            .contains("signing not supported"));
         assert!(failure(HwKind::Official as u8)
             .await
             .contains("signing not supported"));

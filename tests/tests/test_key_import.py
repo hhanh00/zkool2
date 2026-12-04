@@ -95,7 +95,9 @@ ZONDAX_SAPLING_ADDRESS = (
     "g"
 )
 
-HW_ZONDAX = 1
+# hw 1 restores the seed phrase of the (removed) Zondax Ledger app as a
+# software account; without a key it is refused.
+HW_ZONDAX_SEED = 1
 # The imports that all show external transparent address 0 and share its coins.
 TRANSPARENT_T0 = {
     "xprv", "xpub", "xpub-exported", "xpub-external", "xpub-external-exported", "wif", "zpk",
@@ -133,9 +135,11 @@ async def create(wallet: DkgParticipant, name: str, key: str, hw: int | None = N
     return int(result["createAccount"])
 
 
-async def refuse(wallet: DkgParticipant, name: str, key: str, message: str):
+async def refuse(
+    wallet: DkgParticipant, name: str, key: str, message: str, hw: int | None = None
+):
     with pytest.raises(TransportQueryError, match=message):
-        await create(wallet, name, key)
+        await create(wallet, name, key, hw)
 
 
 def pools_of(addrs: dict) -> set[str]:
@@ -204,7 +208,7 @@ async def test_import_every_key_type(rpc_url, seed, zkool_binary):
             "sapling-vk": await create(wallet, "S-vk", SAPLING_VK),
             "ufvk": await create(wallet, "U-fvk", ufvk),
             "uivk": await create(wallet, "U-ivk", uivk),
-            "zondax": await create(wallet, "Zondax", MNEMONIC, hw=HW_ZONDAX),
+            "zondax": await create(wallet, "Zondax", MNEMONIC, hw=HW_ZONDAX_SEED),
         }
         flags = await incoming_only(wallet)
         for kind, account in imports.items():
@@ -233,6 +237,7 @@ async def test_import_every_key_type(rpc_url, seed, zkool_binary):
         await refuse(wallet, "Bad-xpub", XPUB_CHANGE, "Unsupported xpub at depth 4, child 1")
         await refuse(wallet, "Bad-sapling", SAPLING_SK_MAINNET, "Unsupported key")
         await refuse(wallet, "Bad-garbage", "garbage", "Unsupported key")
+        await refuse(wallet, "Zondax-device", "", "no longer supported", hw=HW_ZONDAX_SEED)
 
         print("\n=== Step 4: Fund every pool the full account has ===")
         await pay(wallet, rpc_url, main, full_addresses["ua"], FUND_IRONWOOD)

@@ -673,6 +673,13 @@ pub async fn create_schema(connection: &mut SqliteConnection) -> Result<()> {
             .await?;
     }
 
+    // The Zondax Ledger app (hw = 1) is gone: the network no longer accepts
+    // the v4 transactions it signs. Its accounts hold viewing keys only, so
+    // they become view-only software accounts. Idempotent, no DB_VERSION bump.
+    sqlx::query("UPDATE accounts SET hw = 0 WHERE hw = 1")
+        .execute(&mut *connection)
+        .await?;
+
     let version = get_prop(connection, "version").await?;
     match version {
         Some(version) if version.parse::<u16>()? > DB_VERSION => {
@@ -1741,7 +1748,6 @@ pub async fn fixed_use_internal(
 ) -> Result<Option<bool>> {
     Ok(match HwKind::from_hw(get_account_hw(connection, account).await?) {
         HwKind::Official => Some(true),
-        HwKind::Zondax => Some(false),
         HwKind::Software => {
             let (single,): (bool,) = sqlx::query_as(
                 "SELECT EXISTS(SELECT 1 FROM transparent_accounts
@@ -3002,6 +3008,32 @@ mod key_blob_tests {
         assert_eq!(err, "account 1: invalid orchard xvk");
         let err = message(orchard_viewing_keys(&mut db, 1).await);
         assert_eq!(err, "account 1: invalid orchard xvk");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod zondax_conversion_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn startup_turns_zondax_accounts_into_view_only_accounts() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        sqlx::query("INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth, position, use_internal, hidden, saved, hw)
+            VALUES (1, 'software', 0, 0, 0, 1, 1, TRUE, FALSE, FALSE, 0),
+                   (2, 'zondax', 0, 0, 0, 1, 2, FALSE, FALSE, FALSE, 1),
+                   (3, 'official', 0, 0, 0, 1, 3, TRUE, FALSE, FALSE, 2)")
+            .execute(&mut db)
+            .await?;
+        for _ in 0..2 {
+            create_schema(&mut db).await?;
+            let hw: Vec<(u32, u8)> =
+                sqlx::query_as("SELECT id_account, hw FROM accounts ORDER BY id_account")
+                    .fetch_all(&mut db)
+                    .await?;
+            assert_eq!(hw, vec![(1, 0), (2, 0), (3, 2)]);
+        }
         Ok(())
     }
 }

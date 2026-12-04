@@ -23,7 +23,6 @@ use crate::{
     keys::{sapling_dfvk_to_fvk, SaplingAddressDerivation, ScopeExt},
     ledger::{HwKind, LedgerHandle},
     pay::pool::PoolMask,
-    tiu,
 };
 use crate::{
     api::{
@@ -33,8 +32,7 @@ use crate::{
         key::generate_seed,
     },
     db::{
-        begin_immediate, get_account_dindex, get_account_hw, store_account_hw,
-        store_account_metadata,
+        begin_immediate, get_account_dindex, store_account_hw, store_account_metadata,
     },
     pay::pool::{ALL_POOLS, POOL_IRONWOOD, POOL_ORCHARD, POOL_SAPLING, POOL_TRANSPARENT},
 };
@@ -81,6 +79,13 @@ use crate::{
     warp::{AuthPath, Witness, MERKLE_DEPTH},
 };
 
+/// `NewAccount::hw` value that restores the seed phrase of a Zondax Ledger
+/// app as a software account. It was the Zondax device kind until that app
+/// was removed (the network no longer accepts the v4 transactions it signs):
+/// the account keeps hw = 0 and holds the Sapling spending key the Zondax app
+/// derives, so its funds can still be spent.
+pub const ZONDAX_SEED_HW: u8 = 1;
+
 pub async fn new_account(
     network: &Network,
     connection: &mut SqliteConnection,
@@ -97,12 +102,21 @@ pub async fn new_account(
     });
 
     let ledger_kind = HwKind::from_hw(na.hw);
+    let zondax_seed = na.hw == ZONDAX_SEED_HW;
     let mut key = na.key.clone();
+    if zondax_seed && key.is_empty() {
+        anyhow::bail!(
+            "The Zondax Ledger app is no longer supported: restore the account from its seed phrase"
+        );
+    }
     if key.is_empty() && !ledger_kind.is_ledger() {
         key = generate_seed()?;
     }
-    let pools = resolve_pools(ledger_kind, na.pools)?;
-    let source = classify_key(network, ledger_kind, &key)?;
+    let (pools, source) = if zondax_seed {
+        (resolve_zondax_seed_pools(na.pools)?, KeySource::ZondaxSeed(key.clone()))
+    } else {
+        (resolve_pools(ledger_kind, na.pools)?, classify_key(network, ledger_kind, &key)?)
+    };
     let passphrase = na.passphrase.clone().unwrap_or_default();
 
     let use_internal = resolve_use_internal(ledger_kind, &source, na.use_internal)?;
@@ -121,11 +135,6 @@ pub async fn new_account(
     let keys = match source {
         KeySource::ZondaxSeed(mnemonic) => {
             derive_zondax_seed_keys(network, &mnemonic, na.aindex, pools).await?
-        }
-        KeySource::ZondaxDevice => {
-            store_account_hw(&mut db_tx, account, HwKind::Zondax as u8, na.aindex).await?;
-            let ledger = get_ledger(&mut db_tx, account).await?;
-            derive_zondax_device_keys(network, &ledger, na.aindex, pools).await?
         }
         KeySource::OfficialDevice => {
             store_account_hw(&mut db_tx, account, HwKind::Official as u8, na.aindex).await?;
@@ -154,19 +163,26 @@ fn resolve_pools(hw: HwKind, requested: Option<u8>) -> Result<u8> {
                 anyhow::bail!("Official Ledger accounts support transparent and ironwood pools only");
             }
         }
-        HwKind::Zondax => {
-            if pools & !(POOL_TRANSPARENT | POOL_SAPLING) != 0 {
-                anyhow::bail!("Zondax Ledger accounts support transparent and sapling pools only");
-            }
-        }
         HwKind::Software => {}
+    }
+    Ok(pools)
+}
+
+/// The pools of a Zondax seed restore: the ones the Zondax app supported.
+/// Only the Sapling spending key is recovered.
+fn resolve_zondax_seed_pools(requested: Option<u8>) -> Result<u8> {
+    let pools = requested.unwrap_or(POOL_TRANSPARENT | POOL_SAPLING);
+    if pools == 0 {
+        anyhow::bail!("an account must support at least one pool");
+    }
+    if pools & !(POOL_TRANSPARENT | POOL_SAPLING) != 0 {
+        anyhow::bail!("A Zondax Ledger seed restores transparent and sapling pools only");
     }
     Ok(pools)
 }
 
 fn default_pools(hw: HwKind) -> u8 {
     match hw {
-        HwKind::Zondax => POOL_TRANSPARENT | POOL_SAPLING,
         HwKind::Official => POOL_TRANSPARENT | POOL_IRONWOOD,
         HwKind::Software => ALL_POOLS,
     }
@@ -196,10 +212,9 @@ enum KeySource {
     Ufvk(Box<UnifiedFullViewingKey>),
     /// Unified incoming viewing key: payments received and nothing else.
     Uivk(Box<UnifiedIncomingViewingKey>),
-    /// Zondax Ledger account recovered from its seed phrase (no device).
+    /// Seed phrase of a Zondax Ledger app, restored as a software account
+    /// holding the Sapling spending key the app derives.
     ZondaxSeed(String),
-    /// Zondax Ledger account whose keys are read from the device.
-    ZondaxDevice,
     /// Official Ledger account whose viewing key is read from the device.
     OfficialDevice,
 }
@@ -225,7 +240,6 @@ fn resolve_use_internal(hw: HwKind, source: &KeySource, requested: Option<bool>)
     // requires to verify it as change.
     let fixed = match hw {
         HwKind::Official => Some(true),
-        HwKind::Zondax => Some(false),
         HwKind::Software if source.has_no_change_chain() => Some(false),
         HwKind::Software => None,
     };
@@ -268,13 +282,6 @@ fn fixed_use_internal_error(fixed: bool) -> String {
 
 fn classify_key(network: &Network, hw: HwKind, key: &str) -> Result<KeySource> {
     match hw {
-        HwKind::Zondax => {
-            return Ok(if key.is_empty() {
-                KeySource::ZondaxDevice
-            } else {
-                KeySource::ZondaxSeed(key.to_string())
-            });
-        }
         HwKind::Official => {
             if key.is_empty() {
                 return Ok(KeySource::OfficialDevice);
@@ -680,14 +687,14 @@ async fn derive_account_keys(
                 });
             }
         }
-        KeySource::ZondaxSeed(_) | KeySource::ZondaxDevice | KeySource::OfficialDevice => {
+        KeySource::ZondaxSeed(_) | KeySource::OfficialDevice => {
             anyhow::bail!("Ledger accounts are derived with the device helpers");
         }
     }
     Ok(keys)
 }
 
-/// Zondax Ledger account recovered from its seed phrase: only the sapling
+/// Account restored from a Zondax Ledger seed phrase: only the sapling
 /// spending key is recoverable, there is no device and no transparent key.
 async fn derive_zondax_seed_keys(
     network: &Network,
@@ -708,48 +715,6 @@ async fn derive_zondax_seed_keys(
             vk: Some(sxvk),
             ivk: None,
             address,
-        });
-    }
-    Ok(keys)
-}
-
-/// Zondax Ledger account: the sapling viewing key and the transparent address
-/// are read from the device.
-async fn derive_zondax_device_keys(
-    network: &Network,
-    ledger: &LedgerHandle,
-    aindex: u32,
-    pools: u8,
-) -> Result<AccountKeys> {
-    let mut keys = AccountKeys::default();
-    // we must do sapling derivation first to know a valid dindex
-    // because in sapling some indices are invalid
-    if pools & POOL_SAPLING != 0 {
-        let fvk = ledger.import_sapling_fvk(network, aindex).await?;
-        let mut dfvk = fvk.to_bytes().to_vec();
-        dfvk.extend_from_slice(&[0u8; 32]); // add a dummy dk because we cannot get the one from the Ledger
-        let xvk = DiversifiableFullViewingKey::from_bytes(&tiu!(dfvk)).unwrap();
-        // We should get the default address dindex by using the get_div_list
-        // api but it is currently not working
-        // instead, we "assume" the dindex = 0 is the default sapling address
-        let address = ledger.get_sapling_address(network, aindex).await?;
-        keys.sapling = Some(SaplingKeys {
-            sk: None,
-            vk: Some(xvk),
-            ivk: None,
-            address,
-        });
-    }
-    if pools & POOL_TRANSPARENT != 0 {
-        // Zondax accounts only ever register the transparent address at index
-        // 0, regardless of the sapling default diversifier index.
-        let source = TransparentKeySource::Ledger {
-            handle: LedgerHandle::from_hw(HwKind::Zondax as u8),
-            aindex,
-        };
-        keys.transparent = Some(TransparentKeys {
-            addresses: vec![transparent_addr(network, &source, 0).await?],
-            ..Default::default()
         });
     }
     Ok(keys)
@@ -901,7 +866,7 @@ mod new_account_tests {
     fn account_pool_defaults_match_wallet_kind() {
         assert_eq!(resolve_pools(HwKind::Software, None).unwrap(), ALL_POOLS);
         assert_eq!(
-            resolve_pools(HwKind::Zondax, None).unwrap(),
+            resolve_zondax_seed_pools(None).unwrap(),
             POOL_TRANSPARENT | POOL_SAPLING
         );
         assert_eq!(
@@ -913,7 +878,8 @@ mod new_account_tests {
     #[test]
     fn resolve_pools_rejects_unsupported_requests() {
         assert!(resolve_pools(HwKind::Software, Some(0)).is_err());
-        assert!(resolve_pools(HwKind::Zondax, Some(POOL_ORCHARD)).is_err());
+        assert!(resolve_zondax_seed_pools(Some(POOL_ORCHARD)).is_err());
+        assert!(resolve_zondax_seed_pools(Some(0)).is_err());
         assert!(resolve_pools(HwKind::Official, Some(POOL_SAPLING)).is_err());
         assert_eq!(
             resolve_pools(HwKind::Software, Some(POOL_SAPLING)).unwrap(),
@@ -927,14 +893,6 @@ mod new_account_tests {
 
     #[test]
     fn classify_ledger_keys() {
-        assert!(matches!(
-            classify_key(&NETWORK, HwKind::Zondax, "").unwrap(),
-            KeySource::ZondaxDevice
-        ));
-        assert!(matches!(
-            classify_key(&NETWORK, HwKind::Zondax, MNEMONIC).unwrap(),
-            KeySource::ZondaxSeed(_)
-        ));
         assert!(matches!(
             classify_key(&NETWORK, HwKind::Official, "").unwrap(),
             KeySource::OfficialDevice
@@ -1466,7 +1424,7 @@ mod new_account_tests {
     #[tokio::test]
     async fn ledger_sources_are_not_software_derivable() {
         assert!(
-            derive_account_keys(&NETWORK, KeySource::ZondaxDevice, "", 0, ALL_POOLS)
+            derive_account_keys(&NETWORK, KeySource::OfficialDevice, "", 0, ALL_POOLS)
                 .await
                 .is_err()
         );
@@ -1914,8 +1872,8 @@ pub async fn get_account_full_address(
     hw: u8,
 ) -> Result<String> {
     // The receiver of the requested scope. An account with no row at that
-    // scope (a Zondax account registers index 0 of the external chain and
-    // nothing else) falls back to the external one (#1486).
+    // scope (an account converted from a Zondax Ledger device registers
+    // index 0 of the external chain and nothing else) falls back to the external one (#1486).
     let taddress = sqlx::query(
         "SELECT ta.address FROM transparent_address_accounts ta
         JOIN accounts a ON ta.account = a.id_account AND ta.dindex = a.dindex
@@ -2014,29 +1972,19 @@ pub async fn generate_next_dindex(
     // Reads the keys and dindex before it updates them: taken for writing,
     // so a sync holding the write lock is waited out, not failed on (#1458).
     let mut db_tx = begin_immediate(connection).await?;
-    let ledger = get_ledger(&mut db_tx, account).await?;
-    let (aindex, mut dindex): (u32, u32) =
-        sqlx::query_as("SELECT aindex, dindex FROM accounts WHERE id_account = ?")
+    let (mut dindex,): (u32,) =
+        sqlx::query_as("SELECT dindex FROM accounts WHERE id_account = ?")
             .bind(account)
             .fetch_one(&mut *db_tx)
             .await?;
-    let hw = get_account_hw(&mut db_tx, account).await?;
     // Next Sapling address. Some dindex must be skipped because they do not
     // correspond to a valid sapling address
     let svk = get_sapling_vk(&mut db_tx, account).await?;
     if let Some(svk) = svk.as_ref() {
         dindex += 1;
-        let address = if hw != 0 {
-            let (di, address) = ledger
-                .next_diversifier_address(network, aindex, dindex)
-                .await?;
-            dindex = di;
-            address
-        } else {
-            let (di, address) = svk.find_address(dindex.into()).unwrap();
-            dindex = di.try_into()?;
-            address.encode(network)
-        };
+        let (di, address) = svk.find_address(dindex.into()).unwrap();
+        dindex = di.try_into()?;
+        let address = address.encode(network);
         sqlx::query("UPDATE sapling_accounts SET address = ?2 WHERE account = ?1")
             .bind(account)
             .bind(&address)
@@ -3059,15 +3007,10 @@ mod use_internal_tests {
     #[test]
     fn a_ledger_fixes_internal_change_by_app() {
         let official = || KeySource::OfficialDevice;
-        let zondax = || KeySource::ZondaxDevice;
         assert!(resolve_use_internal(HwKind::Official, &official(), None).unwrap());
         assert!(resolve_use_internal(HwKind::Official, &official(), Some(true)).unwrap());
         let err = resolve_use_internal(HwKind::Official, &official(), Some(false)).unwrap_err();
         assert_eq!(err.to_string(), "Use Internal Change must be on for this type of key");
-        assert!(!resolve_use_internal(HwKind::Zondax, &zondax(), None).unwrap());
-        assert!(!resolve_use_internal(HwKind::Zondax, &zondax(), Some(false)).unwrap());
-        let err = resolve_use_internal(HwKind::Zondax, &zondax(), Some(true)).unwrap_err();
-        assert_eq!(err.to_string(), "Use Internal Change must be off for this type of key");
     }
 
     #[tokio::test]
@@ -3081,11 +3024,9 @@ mod use_internal_tests {
             let account = new_account(&NETWORK, &mut db, &new(&key, None)).await.unwrap();
             assert!(!listed_fixed(&mut db, account).await, "{key}");
         }
-        for hw in [HwKind::Zondax, HwKind::Official] {
-            let account = new_account(&NETWORK, &mut db, &new(MNEMONIC, None)).await.unwrap();
-            crate::db::store_account_hw(&mut db, account, hw as u8, 0).await.unwrap();
-            assert!(listed_fixed(&mut db, account).await);
-        }
+        let account = new_account(&NETWORK, &mut db, &new(MNEMONIC, None)).await.unwrap();
+        crate::db::store_account_hw(&mut db, account, HwKind::Official as u8, 0).await.unwrap();
+        assert!(listed_fixed(&mut db, account).await);
     }
 
     #[tokio::test]
@@ -3102,10 +3043,6 @@ mod use_internal_tests {
         crate::db::store_account_hw(&mut db, official, HwKind::Official as u8, 0).await.unwrap();
         assert!(set_use_internal(&NETWORK, &mut db, official, false).await.is_err());
         set_use_internal(&NETWORK, &mut db, official, true).await.unwrap();
-        let zondax = new_account(&NETWORK, &mut db, &new(MNEMONIC, Some(false))).await.unwrap();
-        crate::db::store_account_hw(&mut db, zondax, HwKind::Zondax as u8, 0).await.unwrap();
-        assert!(set_use_internal(&NETWORK, &mut db, zondax, true).await.is_err());
-        set_use_internal(&NETWORK, &mut db, zondax, false).await.unwrap();
     }
 
     #[tokio::test]
@@ -3157,6 +3094,7 @@ mod use_internal_tests {
 #[cfg(test)]
 mod ledger_account_tests {
     use crate::{
+        account::ZONDAX_SEED_HW,
         api::{
             account::{get_account_pools, list_accounts, new_account, NewAccount},
             coin::Coin,
@@ -3212,13 +3150,12 @@ mod ledger_account_tests {
     #[tokio::test]
     async fn zondax_restore_with_seed_stays_software() {
         let coin = temp_coin("zondax_seed").await;
-        let id = new_account(&na("zondax", SEED_PHRASE, HwKind::Zondax as u8, Some(3)), &coin)
+        let id = new_account(&na("zondax", SEED_PHRASE, ZONDAX_SEED_HW, Some(3)), &coin)
             .await
-            .expect("create Zondax Ledger account from seed");
+            .expect("restore a Zondax Ledger seed");
 
-        // A Zondax account restored from seed keeps the Zondax-derived sapling
-        // sk in software and is NOT flagged as hardware. Only keyless
-        // (device-only) Zondax accounts are flagged hw=1.
+        // A Zondax seed restore keeps the Zondax-derived sapling sk in
+        // software and is NOT flagged as hardware.
         assert_eq!(created_hw(&coin, "zondax").await, HwKind::Software as u8);
         let pools = get_account_pools(id, &coin).await.unwrap();
         assert_ne!(pools & 2, 0, "sapling must be present");
@@ -3226,11 +3163,20 @@ mod ledger_account_tests {
     }
 
     #[tokio::test]
-    async fn zondax_ledger_rejects_orchard_pools() {
+    async fn zondax_seed_rejects_orchard_pools() {
         let coin = temp_coin("zondax_orchard").await;
-        let r = new_account(&na("zondax", SEED_PHRASE, HwKind::Zondax as u8, Some(7)), &coin).await;
+        let r = new_account(&na("zondax", SEED_PHRASE, ZONDAX_SEED_HW, Some(7)), &coin).await;
         let err = r.err().expect("orchard pools must be rejected for Zondax");
         assert!(err.to_string().contains("transparent and sapling"), "unexpected error: {err:#}");
+    }
+
+    #[tokio::test]
+    async fn zondax_device_import_is_refused() {
+        let coin = temp_coin("zondax_device").await;
+        let r = new_account(&na("zondax", "", ZONDAX_SEED_HW, None), &coin).await;
+        let err = r.err().expect("a keyless Zondax account must be refused");
+        assert!(err.to_string().contains("no longer supported"), "unexpected error: {err:#}");
+        assert!(list_accounts(&coin).await.unwrap().is_empty());
     }
 
     #[tokio::test]

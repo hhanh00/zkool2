@@ -198,16 +198,6 @@ Future<void> toggleAllNotes({required int account, required Coin c}) =>
 Future<BigInt> maxSpendable({required int account, required Coin c}) =>
     RustLib.instance.api.crateApiAccountMaxSpendable(account: account, c: c);
 
-Future<String> showLedgerSaplingAddress(
-        {required int account, required Coin c}) =>
-    RustLib.instance.api
-        .crateApiAccountShowLedgerSaplingAddress(account: account, c: c);
-
-Future<String> showLedgerTransparentAddress(
-        {required int account, required Coin c}) =>
-    RustLib.instance.api
-        .crateApiAccountShowLedgerTransparentAddress(account: account, c: c);
-
 Future<void> dummyExport({required SigningEvent a}) =>
     RustLib.instance.api.crateApiAccountDummyExport(a: a);
 
