@@ -59,17 +59,17 @@ zcash_spec = { git = "https://github.com/zcash-shielded-assets/zcash_spec", rev 
 halo2_gadgets = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
 halo2_proofs = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
 halo2_poseidon = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
-# 0.12.1 release source + the ZSA-orchard note API shim (from_parts asset
-# arg), matching the chain's verifier. Branch feat/zsa-orchard-0.12: a merge
-# of upstream v0.12.1 into the 0.10 shim line, so 44033690 stays reachable.
-# zcash_voting 5.1.0 pins voting-circuits =0.12.1, which the 0.10 patch no
-# longer satisfied -- cargo silently dropped it and resolved stock 0.12.1.
-voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "f117ad8eb502385aec46d94585aae55be059c342" }
-# 0.12.x routes Orchard through this facade, which voting-circuits depends on
+# 0.15.0 release source + the ZSA-orchard note API shim (from_parts asset
+# arg, V3ZSA note version). Branch feat/zsa-orchard-0.15: a merge of upstream
+# 0.15.0 into the 0.12 shim line. zcash_voting 5.4.1 pins voting-circuits
+# =0.15.0; a patch at another version is silently dropped by cargo, which
+# then resolves the stock crate.
+voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "ebb6747aaebae9baf5aff363f96a7739fa2ba24b" }
+# Since 0.12.x voting-circuits routes Orchard through this facade, which voting-circuits depends on
 # by path. It must resolve to the same source here, or zcash_voting's
 # crates.io copy and voting-circuits' path copy become two distinct crates and
 # the Orchard types stop unifying across the boundary.
-voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "f117ad8eb502385aec46d94585aae55be059c342" }
+voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "ebb6747aaebae9baf5aff363f96a7739fa2ba24b" }
 
 # -- Ledger emulator transport --
 # Branch feat/zemu-timeout off 8e3e28f (last commit carrying the crate,

@@ -1122,7 +1122,7 @@ checksum = "90dbd31c98227229239363921e60fcf5e558e43ec69094d46fc4996f08d1d5bc"
 dependencies = [
  "bitcoin_hashes",
  "rand 0.8.7",
- "rand_core 0.6.4",
+ "rand_core 0.4.2",
  "serde",
  "unicode-normalization",
  "zeroize",
@@ -4980,9 +4980,9 @@ dependencies = [
 
 [[package]]
 name = "imt-tree"
-version = "0.5.3"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f92c99eb90cebfcd9697072e01c55eb7313297405dd59890556ba808ecea03c8"
+checksum = "dd31c8ba24d4f87449291d2028d5bf41bf8cb06cdd65db4253d508c8d92d096c"
 dependencies = [
  "anyhow",
  "hex",
@@ -8620,9 +8620,9 @@ dependencies = [
 
 [[package]]
 name = "pir-client"
-version = "0.7.3"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e828f60bc83396d8e5791d41a423fa3406d26344e6dc31a48afbca52829308d6"
+checksum = "72fdeca3e8004cd0ad28c77d5003749023ed9bb77496d0eecdb6df5a11888ddd"
 dependencies = [
  "anyhow",
  "futures",
@@ -8638,9 +8638,9 @@ dependencies = [
 
 [[package]]
 name = "pir-types"
-version = "0.6.3"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "555365eac794205a9d4b28f5515f5e3e93c6e1e1f61cac4976a8a48ffba3227f"
+checksum = "8f0e1d80c6073c5774bbb3220974cde5c4454cf482d3bfe08cc6e788635d1000"
 dependencies = [
  "anyhow",
  "imt-tree",
@@ -11555,7 +11555,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.3",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",
@@ -13556,9 +13556,9 @@ dependencies = [
 
 [[package]]
 name = "valar-spiral-rs"
-version = "0.5.2"
+version = "0.5.3-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "208d4b69c6a9b7b0c7d856133009a514e10236cdc698ad0b6b87f2e3c4e6d9cb"
+checksum = "25241fdd53c5952c5c80557c6d248a2835cf9e722de52e16bbbba794009b80b9"
 dependencies = [
  "fastrand",
  "getrandom 0.2.17",
@@ -13571,9 +13571,9 @@ dependencies = [
 
 [[package]]
 name = "valar-ypir"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06a0e6155d97d9e2df44a7f552383a311fbcb5528dfc93e9b3236c98184eb840"
+checksum = "7154e4ee01f132c54ca282542dba1b453742c85af63b4f954103928396a25852"
 dependencies = [
  "cc",
  "fastrand",
@@ -13666,22 +13666,19 @@ checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
 
 [[package]]
 name = "vote-commitment-tree"
-version = "0.6.2"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=f9927db71ca4b53bd041fbfdb9c7a491d5ce158d#f9927db71ca4b53bd041fbfdb9c7a491d5ce158d"
+version = "0.9.0"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=d636ca4366d93d4800ff78a3d549f7232482c2f0#d636ca4366d93d4800ff78a3d549f7232482c2f0"
 dependencies = [
- "anyhow",
  "imt-tree",
  "incrementalmerkletree 0.8.2",
- "lazy_static",
- "libc",
  "shardtree 0.7.1",
  "voting-crypto-deps",
 ]
 
 [[package]]
 name = "vote-commitment-tree-client"
-version = "0.8.2"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=f9927db71ca4b53bd041fbfdb9c7a491d5ce158d#f9927db71ca4b53bd041fbfdb9c7a491d5ce158d"
+version = "0.11.0"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=d636ca4366d93d4800ff78a3d549f7232482c2f0#d636ca4366d93d4800ff78a3d549f7232482c2f0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -13694,11 +13691,10 @@ dependencies = [
 
 [[package]]
 name = "voting-circuits"
-version = "0.12.1"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=f117ad8eb502385aec46d94585aae55be059c342#f117ad8eb502385aec46d94585aae55be059c342"
+version = "0.15.0"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=ebb6747aaebae9baf5aff363f96a7739fa2ba24b#ebb6747aaebae9baf5aff363f96a7739fa2ba24b"
 dependencies = [
  "blake2b_simd",
- "incrementalmerkletree 0.9.0",
  "itertools 0.14.0",
  "lazy_static",
  "voting-crypto-deps",
@@ -13706,16 +13702,19 @@ dependencies = [
 
 [[package]]
 name = "voting-crypto-deps"
-version = "0.2.3"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=f117ad8eb502385aec46d94585aae55be059c342#f117ad8eb502385aec46d94585aae55be059c342"
+version = "0.5.0"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=ebb6747aaebae9baf5aff363f96a7739fa2ba24b#ebb6747aaebae9baf5aff363f96a7739fa2ba24b"
 dependencies = [
  "halo2_gadgets",
  "halo2_poseidon",
  "halo2_proofs",
+ "incrementalmerkletree 0.9.0",
  "orchard",
  "pasta_curves 0.6.0",
  "rand 0.10.2",
  "sinsemilla",
+ "zcash_note_encryption",
+ "zip32",
 ]
 
 [[package]]
@@ -14969,8 +14968,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_voting"
-version = "5.1.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=f9927db71ca4b53bd041fbfdb9c7a491d5ce158d#f9927db71ca4b53bd041fbfdb9c7a491d5ce158d"
+version = "5.4.1"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=d636ca4366d93d4800ff78a3d549f7232482c2f0#d636ca4366d93d4800ff78a3d549f7232482c2f0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -14984,9 +14983,6 @@ dependencies = [
  "hyper 1.11.0",
  "hyper-rustls 0.27.9",
  "hyper-util",
- "imt-tree",
- "incrementalmerkletree 0.8.2",
- "incrementalmerkletree 0.9.0",
  "nonempty",
  "orchard",
  "pczt",
@@ -15007,7 +15003,6 @@ dependencies = [
  "tower-service",
  "url",
  "uuid",
- "valar-spiral-rs",
  "valar-ypir",
  "vote-commitment-tree",
  "vote-commitment-tree-client",

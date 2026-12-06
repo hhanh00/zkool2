@@ -13,13 +13,14 @@ required-features = ["graphql"]
 
 [dependencies]
 zcash-trees = { git = "https://github.com/hhanh00/zcash-trees.git", rev = "dbae0a20aac5c88105c920da9fc4dcece35b58f0" }
-# Fork of upstream 67edd7eb (branch sidecar-valar-v5.1.0): the zakura-wallet-lib
-# facade is dropped and the ZSA Orchard adaptations live there. Kept in the
+# Fork of upstream v5.4.1 (branch merge/upstream-v5.4.1): the zakura-wallet-lib
+# facade is dropped and the ZSA Orchard adaptations live there. 5.4.1 accepts
+# a round snapshotted on the NU7 branch; 5.1.0 accepted NU6.3 only. Kept in the
 # build although zkool's voting modules are cut out, so dependency breakage
 # surfaces now rather than at re-enable time.
-zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "f9927db71ca4b53bd041fbfdb9c7a491d5ce158d", default-features = false, features = ["lrz"] }
+zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "d636ca4366d93d4800ff78a3d549f7232482c2f0", default-features = false, features = ["lrz"] }
 # Tree-sync HTTP transport from the same pinned revision as zcash_voting.
-vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "f9927db71ca4b53bd041fbfdb9c7a491d5ce158d", default-features = false }
+vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "d636ca4366d93d4800ff78a3d549f7232482c2f0", default-features = false }
 # Round binding hotkey secrets are zeroized on drop.
 zeroize = "1"
 flutter_rust_bridge = { version = "=2.12.0", optional = true }
