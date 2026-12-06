@@ -184,7 +184,8 @@ discard the transparent pool.
 ### Hardware Wallet
 
 The "H/W Ledger" switch creates an account whose keys are
-on a Ledger device. See the [Ledger](../recipe/ledger.md) recipe.
+on a Ledger device. See the [Ledger](../recipe/ledger.md) recipe,
+which also explains how to restore the seed phrase of the old Zondax app.
 
 Press the Save button once you are finished.
 

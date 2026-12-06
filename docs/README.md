@@ -59,8 +59,8 @@ or better.
 - wallets and accounts are [interoperable](recipe/database) between mobile and desktop versions
 - syncs faster than any other wallet app[^6] with Warp Sync 2
 - [encrypts communication](recipe/tor) over TOR[^7], the Nym mixnet, or an external proxy
-- interfaces with the [Ledger](recipe/ledger) apps for Zcash, the official app
-  and the Zondax app (for Nano S+, NanoX, etc), and can be setup as a [Cold Wallet](recipe/cold)
+- interfaces with the official [Ledger](recipe/ledger) app for Zcash (for Nano S+, NanoX, etc),
+  and can be setup as a [Cold Wallet](recipe/cold)
 - helps you [organize your finances](report/overview) by categories, and generates reports and charts
 - shows the [market price chart](guide/other)
 
