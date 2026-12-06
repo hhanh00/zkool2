@@ -1,6 +1,30 @@
 # Changelog
 
 
+## [6.39.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.38.0...zkool-v6.39.0) (2026-12-06)
+
+
+### Features
+
+* **account:** restore a Zondax Ledger seed from the New Account form ([df5c341](https://github.com/hhanh00/zkool2/commit/df5c3410bd5bba976929e3a39db844fd766a871b)), closes [#1712](https://github.com/hhanh00/zkool2/issues/1712)
+* **migrate:** denominate with the 1-2-5 series ([7a959a3](https://github.com/hhanh00/zkool2/commit/7a959a367c691b926aa770648fddfeb495946b3f)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **migrate:** estimate what a migration will cost ([8ccb482](https://github.com/hhanh00/zkool2/commit/8ccb4822de5f748a289f107440893585282ffb1d)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **migrate:** plan migrations between any two shielded pools ([4552173](https://github.com/hhanh00/zkool2/commit/4552173330b73bf65fb188e9711095140bb35ea5)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **migrate:** sync the account while the run waits ([616370d](https://github.com/hhanh00/zkool2/commit/616370d9fe7ecb90a4448772eeb8e5874a6f8c07)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **migrate:** take the pool pair in the Flutter run and stepMigration ([b8b62ee](https://github.com/hhanh00/zkool2/commit/b8b62ee888c67d84fc1066331698d1de50484b80)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **tx:** show the transacted amount in fiat ([fa1e827](https://github.com/hhanh00/zkool2/commit/fa1e8276cbf20649102134b9428921aaddf73da2)), closes [#1705](https://github.com/hhanh00/zkool2/issues/1705)
+* **ui:** choose the pools a note migration moves between ([8ede3f9](https://github.com/hhanh00/zkool2/commit/8ede3f9c8d492787702b56887635eebe302eaeb6)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+
+
+### Bug Fixes
+
+* **account:** reload the account after fetching transaction prices ([c48f0bd](https://github.com/hhanh00/zkool2/commit/c48f0bdbc4138324ab6f007b37f9635d19b386e6)), closes [#1705](https://github.com/hhanh00/zkool2/issues/1705)
+* **linux:** keep the build image's libstdc++ out of the AppImage ([#1708](https://github.com/hhanh00/zkool2/issues/1708)) ([d40cbc0](https://github.com/hhanh00/zkool2/commit/d40cbc05d15cf9978f4ed8db98c246f1031cdf4f)), closes [#1707](https://github.com/hhanh00/zkool2/issues/1707)
+* **migrate:** wait for the run's own broadcast before finishing ([de92452](https://github.com/hhanh00/zkool2/commit/de924525d0cbb1ead458d7fff544cde0c185d7b3)), closes [#1703](https://github.com/hhanh00/zkool2/issues/1703)
+* **tx:** reload the account after edits on the transaction page ([d710982](https://github.com/hhanh00/zkool2/commit/d710982ffa7527e7c46c565cdedae3f865a5961f)), closes [#1705](https://github.com/hhanh00/zkool2/issues/1705)
+* **ui:** stop naming Orchard once Ironwood is active ([#1701](https://github.com/hhanh00/zkool2/issues/1701)) ([1ca3a67](https://github.com/hhanh00/zkool2/commit/1ca3a6766e182c36b2fb92f7f5239cb5bfe7f5a5)), closes [#1700](https://github.com/hhanh00/zkool2/issues/1700)
+* **voting:** accept rounds snapshotted after NU7 activation ([#1715](https://github.com/hhanh00/zkool2/issues/1715)) ([08c701f](https://github.com/hhanh00/zkool2/commit/08c701ff989995ac22349855957c3bce484ff82f)), closes [#1714](https://github.com/hhanh00/zkool2/issues/1714)
+
 ## [6.38.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.37.0...zkool-v6.38.0) (2026-11-24)
 
 
