@@ -1,6 +1,15 @@
 # Changelog
 
 
+## [6.39.1-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.0...zkool-v6.39.1-rc) (2026-12-07)
+
+
+### Bug Fixes
+
+* **android:** initialize rustls-platform-verifier for the Nym client ([5d039c1](https://github.com/hhanh00/zkool2/commit/5d039c1f9b1822212b94a3d65accd8c253e214d8))
+* hide the wallet from the Android recents and iOS app-switcher previews ([#1721](https://github.com/hhanh00/zkool2/issues/1721)) ([6df4830](https://github.com/hhanh00/zkool2/commit/6df4830454c84d8931cde204ee82c947c9924093))
+* **nym:** run nym:// sessions over in-memory pipes, not a localhost listener ([0c6393d](https://github.com/hhanh00/zkool2/commit/0c6393d385ac1170e555211bc21f899831362a4b))
+
 ## [6.39.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.38.0...zkool-v6.39.0) (2026-12-06)
 
 
