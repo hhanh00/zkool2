@@ -8,10 +8,12 @@
 //! `UPSTREAM:host:port\n` hint; public nym-rpc servers pin their upstream
 //! and ignore it.
 //!
-//! Integration mirrors nym-rpc's `TcpProxyClient`: a localhost forwarder
-//! accepts plain TCP (tonic connects to it with h2c — Sphinx already
-//! provides end-to-end encryption) and each accepted connection becomes an
-//! ordered mixnet session.
+//! Each connection tonic opens is an in-memory pipe whose other end is an
+//! ordered mixnet session, as in nym-rpc's `TcpProxyClient` but without its
+//! localhost listener: a sandboxed macOS app may not accept connections
+//! without the `network.server` entitlement, which release builds lack.
+//! tonic speaks h2c on the pipe; Sphinx already provides end-to-end
+//! encryption.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,18 +21,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
+use hyper_util::rt::TokioIo;
 use nym_sdk::client_pool::ClientPool;
 use nym_sdk::mixnet::{
     IncludedSurbs, MixnetClient, MixnetClientBuilder, MixnetMessageSender, NymNetworkDetails,
     Recipient,
 };
 use nym_sdk::tcp_proxy::utils::{Payload, ProxiedMessage};
-use tokio::io::AsyncWriteExt;
-use tokio::net::{tcp::OwnedWriteHalf, TcpListener, TcpStream};
+use tokio::io::{AsyncWrite, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 use tokio::sync::{oneshot, Mutex, OnceCell};
 use tokio_stream::StreamExt;
 use tokio_util::codec::{BytesCodec, FramedRead};
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::{Channel, Endpoint, Uri};
+use tower::service_fn;
 
 pub const NYM_URL_SCHEME: &str = "nym://";
 /// Upstream hint sent in the first message of a session (nym-rpc `--zcash`
@@ -49,6 +52,10 @@ const POOL_SIZE: usize = 2;
 /// broadcast whose reply the mixnet dropped — into an error the app can
 /// surface instead of hanging forever.
 const STALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Bytes either direction of a session's pipe holds before its writer
+/// waits, about what a loopback socket buffered when the session sat
+/// behind a localhost listener.
+const PIPE_CAPACITY: usize = 1 << 20;
 
 /// Parse a `nym://<identity>.<encryption>@<gateway>` URL into a Recipient.
 pub fn parse_nym_url(url: &str) -> Option<Recipient> {
@@ -56,16 +63,14 @@ pub fn parse_nym_url(url: &str) -> Option<Recipient> {
     Recipient::try_from_base58_string(rest.trim_end_matches('/')).ok()
 }
 
-/// One localhost forwarder per recipient, started on first use.
-static FORWARDERS: Mutex<Option<HashMap<String, u16>>> = Mutex::const_new(None);
 /// One shared gRPC channel per recipient: every RPC (sync, mempool,
 /// block-height poll, broadcast) multiplexes over one warm mixnet session
 /// instead of paying a client bootstrap per connection.
 static CHANNELS: Mutex<Option<HashMap<String, Channel>>> = Mutex::const_new(None);
 static POOL: OnceCell<Arc<ClientPool>> = OnceCell::const_new();
 
-/// Shared gRPC channel to `recipient`. Lazy: tonic (re)connects through the
-/// local forwarder on demand, so a dead session heals on the next RPC.
+/// Shared gRPC channel to `recipient`. Lazy: tonic opens a new session on
+/// demand, so a dead session heals on the next RPC.
 pub async fn grpc_channel(recipient: Recipient) -> Result<Channel> {
     let mut channels = CHANNELS.lock().await;
     let channels = channels.get_or_insert_with(HashMap::new);
@@ -73,47 +78,22 @@ pub async fn grpc_channel(recipient: Recipient) -> Result<Channel> {
     if let Some(channel) = channels.get(&key) {
         return Ok(channel.clone());
     }
-    let port = local_forwarder_port(recipient).await?;
-    let endpoint = Endpoint::from_shared(format!("http://127.0.0.1:{port}"))?
-        .connect_timeout(Duration::from_secs(30));
-    let channel = endpoint.connect_lazy();
+    // Each connection is a fresh pipe with a session on its far end. The
+    // URI only names the h2c scheme and authority: nothing dials it.
+    let connector = service_fn(move |_: Uri| async move {
+        let (local, remote) = tokio::io::duplex(PIPE_CAPACITY);
+        tokio::spawn(async move {
+            if let Err(e) = run_session(remote, recipient).await {
+                tracing::warn!("nym-rpc session failed: {e:#}");
+            }
+        });
+        Ok::<_, std::io::Error>(TokioIo::new(local))
+    });
+    let channel = Endpoint::from_static("http://127.0.0.1")
+        .connect_timeout(Duration::from_secs(30))
+        .connect_with_connector_lazy(connector);
     channels.insert(key, channel.clone());
     Ok(channel)
-}
-
-/// Local TCP port forwarding to `recipient` through the mixnet, binding a
-/// listener for it on first use.
-pub async fn local_forwarder_port(recipient: Recipient) -> Result<u16> {
-    let mut forwarders = FORWARDERS.lock().await;
-    let forwarders = forwarders.get_or_insert_with(HashMap::new);
-    let key = recipient.to_string();
-    if let Some(port) = forwarders.get(&key) {
-        return Ok(*port);
-    }
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-    let port = listener.local_addr()?.port();
-    tracing::info!("nym-rpc forwarder for {key} listening on 127.0.0.1:{port}");
-    tokio::spawn(accept_loop(listener, recipient));
-    forwarders.insert(key, port);
-    Ok(port)
-}
-
-async fn accept_loop(listener: TcpListener, recipient: Recipient) {
-    loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                tokio::spawn(async move {
-                    if let Err(e) = run_session(stream, recipient).await {
-                        tracing::warn!("nym-rpc session failed: {e:#}");
-                    }
-                });
-            }
-            Err(e) => {
-                tracing::warn!("nym-rpc forwarder accept failed: {e}");
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        }
-    }
 }
 
 /// A mixnet client from the shared pool, or an ephemeral one if the pool
@@ -184,9 +164,9 @@ impl OrderedMessageBuffer {
         }
     }
 
-    /// Write every consecutive payload to the local socket. Returns `true`
+    /// Write every consecutive payload to the local pipe. Returns `true`
     /// when the session's Close message has been reached.
-    async fn flush(&mut self, write: &mut OwnedWriteHalf) -> Result<bool> {
+    async fn flush<W: AsyncWrite + Unpin>(&mut self, write: &mut W) -> Result<bool> {
         while let Some(payload) = self.pending.remove(&self.next_id) {
             self.next_id += 1;
             self.blocked_since = None;
@@ -207,15 +187,28 @@ impl OrderedMessageBuffer {
     }
 }
 
-/// One ordered mixnet session per local TCP connection, mirroring nym-rpc's
+/// One ordered mixnet session per pipe tonic opens, mirroring nym-rpc's
 /// `TcpProxyClient::handle_incoming`.
-async fn run_session(stream: TcpStream, recipient: Recipient) -> Result<()> {
+async fn run_session(stream: DuplexStream, recipient: Recipient) -> Result<()> {
+    let (read, mut write) = tokio::io::split(stream);
+    let result = relay(read, &mut write, recipient).await;
+    // The outgoing task keeps the read half until tonic closes its end, so
+    // the pipe outlives this session: shut its write side to give tonic the
+    // EOF a closed socket used to, on every way the session ends.
+    let _ = write.shutdown().await;
+    result
+}
+
+async fn relay(
+    read: ReadHalf<DuplexStream>,
+    write: &mut WriteHalf<DuplexStream>,
+    recipient: Recipient,
+) -> Result<()> {
     let session_id = uuid::Uuid::new_v4();
     let mut client = get_client().await?;
     tracing::debug!("nym-rpc session {session_id} started");
 
     let (tx, mut rx) = oneshot::channel();
-    let (read, mut write) = stream.into_split();
     let mut framed_read = FramedRead::new(read, BytesCodec::new());
     let sender = client.split_sender();
 
@@ -265,7 +258,7 @@ async fn run_session(stream: TcpStream, recipient: Recipient) -> Result<()> {
             Some(message) = client.next() => {
                 let message = bincode1::deserialize::<ProxiedMessage>(&message.message)?;
                 msg_buffer.push(message);
-                if msg_buffer.flush(&mut write).await? {
+                if msg_buffer.flush(write).await? {
                     tracing::debug!("nym-rpc session {session_id}: Close received");
                     client.disconnect().await;
                     return Ok(());
@@ -302,7 +295,7 @@ async fn run_session(stream: TcpStream, recipient: Recipient) -> Result<()> {
             Some(message) = client.next() => {
                 let message = bincode1::deserialize::<ProxiedMessage>(&message.message)?;
                 msg_buffer.push(message);
-                if msg_buffer.flush(&mut write).await? {
+                if msg_buffer.flush(write).await? {
                     tracing::debug!("nym-rpc session {session_id}: Close received");
                     client.disconnect().await;
                     return Ok(());
