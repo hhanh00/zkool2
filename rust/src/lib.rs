@@ -8,6 +8,8 @@ use crate::{lwd::CompactBlock, net::LwdServer};
 use frb_generated::StreamSink;
 
 pub mod account;
+#[cfg(target_os = "android")]
+mod android;
 pub mod api;
 pub mod bip38;
 pub mod budget;
