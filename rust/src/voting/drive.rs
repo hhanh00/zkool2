@@ -491,6 +491,10 @@ impl Drop for RoundDrive {
 
 /// Casts the ballot, then confirms the helper shares. Returns the final
 /// quiescence label.
+///
+/// The driver runs again while a run stops only on incomplete helper
+/// delivery, up to [`HELPER_DELIVERY_DRIVES`] runs, so that every share it
+/// owes is posted before the shares are tracked.
 async fn run_round(
     db: Arc<VotingDb>,
     binding: RoundBinding,
@@ -514,9 +518,30 @@ async fn run_round(
     let recorder = DriveRunRecorder {
         status: Arc::clone(status),
     };
-    let report = zcash_voting::RoundDriver::new(&executor)
-        .run(&host, control, &recorder)
-        .await;
+    // Progress counts the ballot's selected choices, as its label says, so
+    // a run that drives the round again still reports every proposal.
+    let driver =
+        zcash_voting::RoundDriver::new(&executor).with_policy(zcash_voting::RoundDrivePolicy {
+            progress_baseline: zcash_voting::ProgressBaseline::SelectedChoices,
+            ..Default::default()
+        });
+    let mut drives = 1;
+    let report = loop {
+        let report = driver.run(&host, control, &recorder).await;
+        let redrive = needs_helper_redrive(
+            &report.quiescence,
+            report.failures.iter().map(|failure| failure.failure.kind),
+        );
+        if !redrive || drives == HELPER_DELIVERY_DRIVES || control.is_cancelled() {
+            break report;
+        }
+        tracing::info!(
+            "voting round {round_id}: helper delivery incomplete, driving again ({drives}/{HELPER_DELIVERY_DRIVES})"
+        );
+        // The next run executes the delivery these failures left owed.
+        status.send_modify(|status| status.failures.clear());
+        drives += 1;
+    };
     let label = quiescence_label(&report.quiescence);
     status.send_modify(|status| {
         status.completed_proposals = report.tally.completed_proposals;
@@ -585,6 +610,26 @@ async fn run_round(
         TrackingOutcome::Unrecoverable { count } => format!("unrecoverable({count})"),
         TrackingOutcome::Cancelled => "cancelled".to_owned(),
     }
+}
+
+/// Runs of the round driver a run makes while helper delivery stays
+/// incomplete, the bound zcash_voting's own recovery host uses.
+const HELPER_DELIVERY_DRIVES: usize = 6;
+
+/// Whether a run stopped only because helper delivery is incomplete.
+///
+/// A run need not post every share of the votes it cast: it stops with
+/// `HelperDeliveryIncomplete` and leaves the rest owed, for another run of
+/// the driver to post. Any other failure among them is not repaired by
+/// driving again.
+fn needs_helper_redrive(
+    quiescence: &zcash_voting::RoundQuiescence,
+    kinds: impl IntoIterator<Item = zcash_voting::RoundStepFailureKind>,
+) -> bool {
+    let mut kinds = kinds.into_iter().peekable();
+    matches!(quiescence, zcash_voting::RoundQuiescence::Failures)
+        && kinds.peek().is_some()
+        && kinds.all(|kind| kind == zcash_voting::RoundStepFailureKind::HelperDeliveryIncomplete)
 }
 
 /// `(confirmed, total)` helper shares of a round, from the sidecar.
@@ -759,6 +804,22 @@ async fn track_shares_until_done(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_incomplete_helper_delivery_drives_the_round_again() {
+        use zcash_voting::RoundQuiescence as Q;
+        use zcash_voting::RoundStepFailureKind as K;
+        let incomplete = K::HelperDeliveryIncomplete;
+        assert!(needs_helper_redrive(&Q::Failures, [incomplete]));
+        assert!(needs_helper_redrive(&Q::Failures, [incomplete, incomplete]));
+        assert!(!needs_helper_redrive(
+            &Q::Failures,
+            [incomplete, K::Transport]
+        ));
+        assert!(!needs_helper_redrive(&Q::Failures, []));
+        assert!(!needs_helper_redrive(&Q::NoWorkLeft, [incomplete]));
+        assert!(!needs_helper_redrive(&Q::Cancelled, [incomplete]));
+    }
 
     #[test]
     fn binding_rejects_an_empty_roster() {
