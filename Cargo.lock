@@ -1122,7 +1122,7 @@ checksum = "90dbd31c98227229239363921e60fcf5e558e43ec69094d46fc4996f08d1d5bc"
 dependencies = [
  "bitcoin_hashes",
  "rand 0.8.7",
- "rand_core 0.6.4",
+ "rand_core 0.4.2",
  "serde",
  "unicode-normalization",
  "zeroize",
@@ -2684,7 +2684,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ea41269bd490d251b9eca50ccb43117e641cc68b129849757c15ece88fe0574"
 dependencies = [
  "heck 0.5.0",
- "indexmap 2.14.0",
+ "indexmap 1.9.3",
  "itertools 0.15.0",
  "proc-macro-crate",
  "proc-macro2",
@@ -8979,7 +8979,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck 0.5.0",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "log",
  "multimap",
  "petgraph",
@@ -8998,7 +8998,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -9011,7 +9011,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -9108,7 +9108,7 @@ dependencies = [
  "derive-deftly",
  "libc",
  "paste",
- "thiserror 2.0.20",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -11596,7 +11596,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.3",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",
@@ -13733,7 +13733,7 @@ dependencies = [
 [[package]]
 name = "voting-circuits"
 version = "0.15.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb#c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=bb85dbf664f1a8ee31be3d9f35965702e1088e91#bb85dbf664f1a8ee31be3d9f35965702e1088e91"
 dependencies = [
  "blake2b_simd",
  "itertools 0.14.0",
@@ -13744,7 +13744,7 @@ dependencies = [
 [[package]]
 name = "voting-crypto-deps"
 version = "0.5.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb#c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=bb85dbf664f1a8ee31be3d9f35965702e1088e91#bb85dbf664f1a8ee31be3d9f35965702e1088e91"
 dependencies = [
  "halo2_gadgets",
  "halo2_poseidon",
