@@ -55,6 +55,23 @@ Future<List<VotingDelegationRequest>> votingDelegationRequests(
         account: account,
         c: c);
 
+/// Starts the FROST signing of a group's voting delegation for one round,
+/// from the requests `voting_delegation_requests` recorded: the session of
+/// the first bundle not signed yet, with this wallet coordinating and
+/// `funding_account` paying for the messages. Each session starts the next
+/// when it ends. Returns the bundle whose session started, or none when the
+/// delegation is signed (#1341).
+Future<int?> votingSignDelegation(
+        {required String roundId,
+        required int fundingAccount,
+        required int account,
+        required Coin c}) =>
+    RustLib.instance.api.crateApiVotingDriveVotingSignDelegation(
+        roundId: roundId,
+        fundingAccount: fundingAccount,
+        account: account,
+        c: c);
+
 /// Reads the round's standing from the sidecar. `proposal_ids` is the
 /// authenticated roster, which the plan needs to tell a complete ballot.
 Future<VotingRoundStanding> votingRoundStanding(

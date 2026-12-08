@@ -2372,6 +2372,7 @@ extension SigningStatusPatterns on SigningStatus {
     TResult Function(SigningStatus_SendingTransaction value)?
         sendingTransaction,
     TResult Function(SigningStatus_TransactionSent value)? transactionSent,
+    TResult Function(SigningStatus_SignatureReady value)? signatureReady,
     required TResult orElse(),
   }) {
     final _that = this;
@@ -2418,6 +2419,8 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction(_that);
       case SigningStatus_TransactionSent() when transactionSent != null:
         return transactionSent(_that);
+      case SigningStatus_SignatureReady() when signatureReady != null:
+        return signatureReady(_that);
       case _:
         return orElse();
     }
@@ -2469,6 +2472,8 @@ extension SigningStatusPatterns on SigningStatus {
         sendingTransaction,
     required TResult Function(SigningStatus_TransactionSent value)
         transactionSent,
+    required TResult Function(SigningStatus_SignatureReady value)
+        signatureReady,
   }) {
     final _that = this;
     switch (_that) {
@@ -2506,6 +2511,8 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction(_that);
       case SigningStatus_TransactionSent():
         return transactionSent(_that);
+      case SigningStatus_SignatureReady():
+        return signatureReady(_that);
     }
   }
 
@@ -2549,6 +2556,7 @@ extension SigningStatusPatterns on SigningStatus {
     TResult? Function(SigningStatus_SendingTransaction value)?
         sendingTransaction,
     TResult? Function(SigningStatus_TransactionSent value)? transactionSent,
+    TResult? Function(SigningStatus_SignatureReady value)? signatureReady,
   }) {
     final _that = this;
     switch (_that) {
@@ -2594,6 +2602,8 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction(_that);
       case SigningStatus_TransactionSent() when transactionSent != null:
         return transactionSent(_that);
+      case SigningStatus_SignatureReady() when signatureReady != null:
+        return signatureReady(_that);
       case _:
         return null;
     }
@@ -2630,6 +2640,9 @@ extension SigningStatusPatterns on SigningStatus {
     TResult Function()? preparingTransaction,
     TResult Function()? sendingTransaction,
     TResult Function(String field0)? transactionSent,
+    TResult Function(
+            int account, String roundId, int bundleIndex, int bundlesLeft)?
+        signatureReady,
     required TResult orElse(),
   }) {
     final _that = this;
@@ -2676,6 +2689,9 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction();
       case SigningStatus_TransactionSent() when transactionSent != null:
         return transactionSent(_that.field0);
+      case SigningStatus_SignatureReady() when signatureReady != null:
+        return signatureReady(
+            _that.account, _that.roundId, _that.bundleIndex, _that.bundlesLeft);
       case _:
         return orElse();
     }
@@ -2713,6 +2729,9 @@ extension SigningStatusPatterns on SigningStatus {
     required TResult Function() preparingTransaction,
     required TResult Function() sendingTransaction,
     required TResult Function(String field0) transactionSent,
+    required TResult Function(
+            int account, String roundId, int bundleIndex, int bundlesLeft)
+        signatureReady,
   }) {
     final _that = this;
     switch (_that) {
@@ -2750,6 +2769,9 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction();
       case SigningStatus_TransactionSent():
         return transactionSent(_that.field0);
+      case SigningStatus_SignatureReady():
+        return signatureReady(
+            _that.account, _that.roundId, _that.bundleIndex, _that.bundlesLeft);
     }
   }
 
@@ -2784,6 +2806,9 @@ extension SigningStatusPatterns on SigningStatus {
     TResult? Function()? preparingTransaction,
     TResult? Function()? sendingTransaction,
     TResult? Function(String field0)? transactionSent,
+    TResult? Function(
+            int account, String roundId, int bundleIndex, int bundlesLeft)?
+        signatureReady,
   }) {
     final _that = this;
     switch (_that) {
@@ -2829,6 +2854,9 @@ extension SigningStatusPatterns on SigningStatus {
         return sendingTransaction();
       case SigningStatus_TransactionSent() when transactionSent != null:
         return transactionSent(_that.field0);
+      case SigningStatus_SignatureReady() when signatureReady != null:
+        return signatureReady(
+            _that.account, _that.roundId, _that.bundleIndex, _that.bundlesLeft);
       case _:
         return null;
     }
@@ -3339,6 +3367,101 @@ class _$SigningStatus_TransactionSentCopyWithImpl<$Res>
           ? _self.field0
           : field0 // ignore: cast_nullable_to_non_nullable
               as String,
+    ));
+  }
+}
+
+/// @nodoc
+
+class SigningStatus_SignatureReady extends SigningStatus {
+  const SigningStatus_SignatureReady(
+      {required this.account,
+      required this.roundId,
+      required this.bundleIndex,
+      required this.bundlesLeft})
+      : super._();
+
+  final int account;
+  final String roundId;
+  final int bundleIndex;
+  final int bundlesLeft;
+
+  /// Create a copy of SigningStatus
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  $SigningStatus_SignatureReadyCopyWith<SigningStatus_SignatureReady>
+      get copyWith => _$SigningStatus_SignatureReadyCopyWithImpl<
+          SigningStatus_SignatureReady>(this, _$identity);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is SigningStatus_SignatureReady &&
+            (identical(other.account, account) || other.account == account) &&
+            (identical(other.roundId, roundId) || other.roundId == roundId) &&
+            (identical(other.bundleIndex, bundleIndex) ||
+                other.bundleIndex == bundleIndex) &&
+            (identical(other.bundlesLeft, bundlesLeft) ||
+                other.bundlesLeft == bundlesLeft));
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(runtimeType, account, roundId, bundleIndex, bundlesLeft);
+
+  @override
+  String toString() {
+    return 'SigningStatus.signatureReady(account: $account, roundId: $roundId, bundleIndex: $bundleIndex, bundlesLeft: $bundlesLeft)';
+  }
+}
+
+/// @nodoc
+abstract mixin class $SigningStatus_SignatureReadyCopyWith<$Res>
+    implements $SigningStatusCopyWith<$Res> {
+  factory $SigningStatus_SignatureReadyCopyWith(
+          SigningStatus_SignatureReady value,
+          $Res Function(SigningStatus_SignatureReady) _then) =
+      _$SigningStatus_SignatureReadyCopyWithImpl;
+  @useResult
+  $Res call({int account, String roundId, int bundleIndex, int bundlesLeft});
+}
+
+/// @nodoc
+class _$SigningStatus_SignatureReadyCopyWithImpl<$Res>
+    implements $SigningStatus_SignatureReadyCopyWith<$Res> {
+  _$SigningStatus_SignatureReadyCopyWithImpl(this._self, this._then);
+
+  final SigningStatus_SignatureReady _self;
+  final $Res Function(SigningStatus_SignatureReady) _then;
+
+  /// Create a copy of SigningStatus
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  $Res call({
+    Object? account = null,
+    Object? roundId = null,
+    Object? bundleIndex = null,
+    Object? bundlesLeft = null,
+  }) {
+    return _then(SigningStatus_SignatureReady(
+      account: null == account
+          ? _self.account
+          : account // ignore: cast_nullable_to_non_nullable
+              as int,
+      roundId: null == roundId
+          ? _self.roundId
+          : roundId // ignore: cast_nullable_to_non_nullable
+              as String,
+      bundleIndex: null == bundleIndex
+          ? _self.bundleIndex
+          : bundleIndex // ignore: cast_nullable_to_non_nullable
+              as int,
+      bundlesLeft: null == bundlesLeft
+          ? _self.bundlesLeft
+          : bundlesLeft // ignore: cast_nullable_to_non_nullable
+              as int,
     ));
   }
 }

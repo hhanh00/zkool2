@@ -578,6 +578,212 @@ fn decode_package(packed: &[u8]) -> Result<PcztPackage> {
     Ok(bincode::decode_from_slice(packed, pczt_config())?.0)
 }
 
+/// The coordinator's bundle whose request is the delegation `pczt`.
+struct RequestedBundle {
+    session: u32,
+    round_id: String,
+    bundle_index: u32,
+    signing_state: BundleSigningState,
+}
+
+/// Finds the bundle of `account` that asks the group to sign `pczt`, among
+/// the coordinator's requests of every round.
+async fn requested_bundle(
+    connection: &mut SqliteConnection,
+    account: u32,
+    pczt: &[u8],
+) -> Result<Option<RequestedBundle>> {
+    let rows = sqlx::query(
+        "SELECT b.session, s.round_id, b.bundle_index, b.signing_state, b.request
+        FROM voting_session_bundles b
+        JOIN voting_sessions s ON s.id_session = b.session
+        WHERE s.account = ? AND s.role = ? AND b.request IS NOT NULL",
+    )
+    .bind(account)
+    .bind(SessionRole::Coordinator.to_db())
+    .fetch_all(&mut *connection)
+    .await?;
+    for row in rows {
+        if decode_package(&row.get::<Vec<u8>, _>(4))?.pczt == pczt {
+            return Ok(Some(RequestedBundle {
+                session: row.get(0),
+                round_id: row.get(1),
+                bundle_index: row.get(2),
+                signing_state: BundleSigningState::from_db(row.get(3))?,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Called as a FROST signing session for a voting delegation starts. On the
+/// wallet that prepared the delegation, the bundle is marked as signing; that
+/// wallet has to coordinate the session, as the aggregated signature goes to
+/// its sidecar. Anywhere else this is a member's session, and only a member
+/// may sign a delegation it did not prepare (#1341).
+pub async fn begin_bundle_signing(
+    connection: &mut SqliteConnection,
+    account: u32,
+    pczt: &[u8],
+    coordinates: bool,
+) -> Result<()> {
+    let Some(bundle) = requested_bundle(&mut *connection, account, pczt).await? else {
+        ensure!(
+            !coordinates,
+            "Only the wallet that prepared this voting delegation can coordinate its signing"
+        );
+        return Ok(());
+    };
+    ensure!(
+        coordinates,
+        "This wallet prepared the voting delegation: it has to coordinate the signing"
+    );
+    ensure!(
+        bundle.signing_state != BundleSigningState::Signed,
+        "Bundle {} of this round's delegation is already signed",
+        bundle.bundle_index
+    );
+    set_signing_state(
+        connection,
+        bundle.session,
+        bundle.bundle_index,
+        BundleSigningState::Signing,
+    )
+    .await
+}
+
+async fn set_signing_state(
+    connection: &mut SqliteConnection,
+    session: u32,
+    bundle_index: u32,
+    state: BundleSigningState,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE voting_session_bundles SET signing_state = ?
+        WHERE session = ? AND bundle_index = ?",
+    )
+    .bind(state.to_db())
+    .bind(session)
+    .bind(bundle_index)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Starts the FROST signing session of the first bundle of `round_id` that
+/// is not signed yet, with this wallet as the coordinator. Returns its
+/// index, or none when every bundle is signed.
+pub async fn start_bundle_signing(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+    funding_account: u32,
+) -> Result<Option<u32>> {
+    let next = bundle_requests(&mut *connection, account, round_id)
+        .await?
+        .into_iter()
+        .find(|(bundle, _)| bundle.signing_state != BundleSigningState::Signed);
+    let Some((bundle, package)) = next else {
+        return Ok(None);
+    };
+    let package = package.ok_or_else(|| {
+        anyhow!(
+            "bundle {} has no signing request; prepare the delegation again",
+            bundle.bundle_index
+        )
+    })?;
+    let coordinator = crate::frost::dkg::get_dkg_params(&mut *connection, account)
+        .await?
+        .id;
+    crate::frost::sign::init_sign(connection, account, funding_account, coordinator, &package)
+        .await?;
+    Ok(Some(bundle.bundle_index))
+}
+
+/// A delegation bundle the group has signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegationSigned {
+    pub round_id: String,
+    pub bundle_index: u32,
+    /// The bundles of the round still to sign; the round run can go on when
+    /// none is left.
+    pub bundles_left: u32,
+}
+
+/// The group's aggregated signature of a voting delegation, on the
+/// coordinator: it goes to the sidecar, where the round run reads it, in
+/// place of a broadcast. The bundle is marked signed, the signing session
+/// ends, and the session of the next bundle starts (#1341).
+#[allow(clippy::too_many_arguments)]
+pub async fn finish_bundle_signing(
+    connection: &mut SqliteConnection,
+    wallet_db_path: &std::path::Path,
+    account: u32,
+    funding_account: u32,
+    pczt: &[u8],
+    sighash: &[u8],
+    rk: [u8; 32],
+    signature: [u8; 64],
+) -> Result<DelegationSigned> {
+    let bundle = requested_bundle(&mut *connection, account, pczt)
+        .await?
+        .ok_or_else(|| {
+            anyhow!("This voting delegation is not one this wallet prepared: its signature has nowhere to go")
+        })?;
+    let fvk = crate::account::get_orchard_vk(&mut *connection, account)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} has no Orchard viewing key"))?;
+    let sidecar = crate::voting::sidecar::VotingSidecar::open(
+        wallet_db_path.to_path_buf(),
+        group_wallet_id(&fvk),
+    )
+    .await?;
+    let (round_id, bundle_index, sighash) = (
+        bundle.round_id.clone(),
+        bundle.bundle_index,
+        sighash.to_vec(),
+    );
+    sidecar
+        .run(move |db| {
+            db.store_keystone_signature(&round_id, bundle_index, &signature, &sighash, &rk)
+        })
+        .await?;
+
+    let mut tx = crate::db::begin_immediate(&mut *connection).await?;
+    set_signing_state(
+        &mut tx,
+        bundle.session,
+        bundle.bundle_index,
+        BundleSigningState::Signed,
+    )
+    .await?;
+    crate::frost::dkg::delete_frost_state(&mut tx).await?;
+    tx.commit().await?;
+
+    // The signature is stored whatever happens next; a session that cannot
+    // start is started again with `voting_sign_delegation`.
+    if let Err(error) =
+        start_bundle_signing(&mut *connection, account, &bundle.round_id, funding_account).await
+    {
+        tracing::warn!(
+            "the signing of the next bundle of round {} did not start: {error:#}",
+            bundle.round_id
+        );
+    }
+    let (bundles_left,): (u32,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM voting_session_bundles WHERE session = ? AND signing_state != ?",
+    )
+    .bind(bundle.session)
+    .bind(BundleSigningState::Signed.to_db())
+    .fetch_one(&mut *connection)
+    .await?;
+    Ok(DelegationSigned {
+        round_id: bundle.round_id,
+        bundle_index: bundle.bundle_index,
+        bundles_left,
+    })
+}
+
 /// Personalization of the digest that stands in for a seed fingerprint for
 /// a FROST group account.
 const GROUP_ID_PERSONALIZATION: &[u8; 16] = b"ZkoolFrostVoteId";

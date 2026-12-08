@@ -250,6 +250,21 @@ impl Mutation {
         crate::graphql::voting::prepare_delegation(id_account, round_id, context).await
     }
 
+    /// Starts the FROST signing of the group's voting delegation, with this
+    /// wallet coordinating and `message_account` paying for the messages.
+    /// The members sign the PCZTs of `votingDelegationRequests` with
+    /// `frostSign`. Returns the bundle whose session started, or null when
+    /// the delegation is signed.
+    async fn sign_voting_delegation(
+        id_account: i32,
+        round_id: String,
+        message_account: i32,
+        context: &Context,
+    ) -> FieldResult<Option<i32>> {
+        crate::graphql::voting::sign_delegation(id_account, round_id, message_account, context)
+            .await
+    }
+
     async fn create_account(new_account: NewAccount, context: &Context) -> FieldResult<i32> {
         check_admin_auth(context)?;
         // GraphQL integers are signed; a negative one is refused here

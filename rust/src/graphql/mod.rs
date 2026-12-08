@@ -44,13 +44,18 @@ impl Context {
     /// Needs a tokio runtime.
     pub fn new(coin: Coin) -> Self {
         let pool = coin.get_pool().unwrap();
-        let driver = Driver::start(coin.clone(), Duration::from_secs(10), ());
+        let voting_drives = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        let resume = voting::ResumeOnSignature {
+            coin: coin.clone(),
+            drives: Arc::clone(&voting_drives),
+        };
+        let driver = Driver::start(coin.clone(), Duration::from_secs(10), resume);
         Self {
             coin,
             tx_loader: new_tx_loader(pool),
             auth: None,
             driver,
-            voting_drives: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            voting_drives,
             frost_enabled: true,
         }
     }

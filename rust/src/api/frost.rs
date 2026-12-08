@@ -466,6 +466,16 @@ pub enum SigningStatus {
     PreparingTransaction,
     SendingTransaction,
     TransactionSent(String),
+    /// Terminal, on the coordinator: the group signed bundle [bundle_index]
+    /// of its voting delegation for [round_id], and the signature is stored
+    /// for the round run. When [bundles_left] is not zero, the session of
+    /// the next bundle has started; when it is, the run can go on (#1341).
+    SignatureReady {
+        account: u32,
+        round_id: String,
+        bundle_index: u32,
+        bundles_left: u32,
+    },
 }
 
 /// What the protocol driver reports: a DKG status or a signing status,

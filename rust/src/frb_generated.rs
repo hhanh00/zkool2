@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 985088568;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1234344809;
 
 // Section: executor
 
@@ -11174,6 +11174,67 @@ fn wire__crate__api__voting__voting_save_selection_impl(
         },
     )
 }
+fn wire__crate__api__voting_drive__voting_sign_delegation_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "voting_sign_delegation",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_round_id = <String>::sse_decode(&mut deserializer);
+            let api_funding_account = <u32>::sse_decode(&mut deserializer);
+            let api_account = <u32>::sse_decode(&mut deserializer);
+            let api_c = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_c_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_c, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_c_guard = Some(api_c.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_c_guard = api_c_guard.unwrap();
+                        let output_ok = crate::api::voting_drive::voting_sign_delegation(
+                            &api_round_id,
+                            api_funding_account,
+                            api_account,
+                            &*api_c_guard,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -13276,6 +13337,18 @@ impl SseDecode for crate::api::frost::SigningStatus {
                 let mut var_field0 = <String>::sse_decode(deserializer);
                 return crate::api::frost::SigningStatus::TransactionSent(var_field0);
             }
+            17 => {
+                let mut var_account = <u32>::sse_decode(deserializer);
+                let mut var_roundId = <String>::sse_decode(deserializer);
+                let mut var_bundleIndex = <u32>::sse_decode(deserializer);
+                let mut var_bundlesLeft = <u32>::sse_decode(deserializer);
+                return crate::api::frost::SigningStatus::SignatureReady {
+                    account: var_account,
+                    round_id: var_roundId,
+                    bundle_index: var_bundleIndex,
+                    bundles_left: var_bundlesLeft,
+                };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -14378,6 +14451,12 @@ fn pde_ffi_dispatcher_primary_impl(
         215 => {
             wire__crate__api__voting__voting_save_selection_impl(port, ptr, rust_vec_len, data_len)
         }
+        216 => wire__crate__api__voting_drive__voting_sign_delegation_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         _ => unreachable!(),
     }
 }
@@ -15699,6 +15778,19 @@ impl flutter_rust_bridge::IntoDart for crate::api::frost::SigningStatus {
             crate::api::frost::SigningStatus::TransactionSent(field0) => {
                 [16.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::frost::SigningStatus::SignatureReady {
+                account,
+                round_id,
+                bundle_index,
+                bundles_left,
+            } => [
+                17.into_dart(),
+                account.into_into_dart().into_dart(),
+                round_id.into_into_dart().into_dart(),
+                bundle_index.into_into_dart().into_dart(),
+                bundles_left.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -17975,6 +18067,18 @@ impl SseEncode for crate::api::frost::SigningStatus {
             crate::api::frost::SigningStatus::TransactionSent(field0) => {
                 <i32>::sse_encode(16, serializer);
                 <String>::sse_encode(field0, serializer);
+            }
+            crate::api::frost::SigningStatus::SignatureReady {
+                account,
+                round_id,
+                bundle_index,
+                bundles_left,
+            } => {
+                <i32>::sse_encode(17, serializer);
+                <u32>::sse_encode(account, serializer);
+                <String>::sse_encode(round_id, serializer);
+                <u32>::sse_encode(bundle_index, serializer);
+                <u32>::sse_encode(bundles_left, serializer);
             }
             _ => {
                 unimplemented!("");
