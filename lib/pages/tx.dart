@@ -36,6 +36,8 @@ class TxPageState extends ConsumerState<TxPage> {
   late final c = coinContext.coin;
   String? txId;
   late final TxPlan txPlan = toPlan(package: widget.pczt, c: c);
+  /// Set when the file is a voting delegation (#1341) for the group to sign.
+  late final VotingDelegationSummary? delegation = votingDelegationSummary(pczt: widget.pczt);
   bool canBroadcast = false;
   Account? account;
   bool _sending = false;
@@ -66,6 +68,39 @@ class TxPageState extends ConsumerState<TxPage> {
 
     final canSend = (txPlan.canSign || account!.hw != 0) && canBroadcast;
     final hasFrost = account!.frost;
+
+    final delegation = this.delegation;
+    if (delegation != null) {
+      // A loaded file is signable; only a group signs a delegation.
+      final canCosign = hasFrost && txPlan.canSign;
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text("Voting Delegation"),
+          actions: [
+            IconButton(onPressed: onCancel, tooltip: "Cancel, do NOT sign", icon: const Icon(Icons.cancel)),
+          ],
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: VotingDelegationView(summary: delegation, accountName: account!.name, canCosign: canCosign),
+        ),
+        bottomNavigationBar: canCosign
+            ? SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: onFrost,
+                      icon: const Icon(Icons.draw),
+                      label: const Text("Co-sign"),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+      );
+    }
 
     final success = txId != null;
 
@@ -335,6 +370,56 @@ class TxPageState extends ConsumerState<TxPage> {
 
   void onCancel() {
     GoRouter.of(context).go(accountRoute("/", widget.account));
+  }
+}
+
+/// What a voting delegation asks the group to authorize: the round and the
+/// weight its memo states, and that it is no payment.
+class VotingDelegationView extends StatelessWidget {
+  final VotingDelegationSummary summary;
+  final String accountName;
+  /// False when this account cannot sign it: only a FROST group does.
+  final bool canCosign;
+  const VotingDelegationView({super.key, required this.summary, required this.accountName, required this.canCosign});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final weight = summary.weight;
+    final stated = summary.roundName != null && weight != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(contentPadding: EdgeInsets.zero, title: const Text("Group account"), subtitle: Text(accountName)),
+        if (stated) ...[
+          ListTile(contentPadding: EdgeInsets.zero, title: const Text("Round"), subtitle: Text(summary.roundName!)),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text("Voting weight"),
+            subtitle: Text("${zatToString(weight)} ZEC"),
+          ),
+        ] else
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text("Memo"),
+            subtitle: Text(summary.memo ?? "This request does not say which round it is for."),
+          ),
+        Gap(8),
+        Text(
+          "Co-signing lets the group's voting key for this round vote with the weight above. "
+          "It authorizes no payment: this transaction cannot be broadcast, and the signature only goes to the voting servers. "
+          "The coordinator's wallet casts the ballot.",
+          style: t.bodyMedium,
+        ),
+        if (!canCosign) ...[
+          Gap(12),
+          Text(
+            "Only a FROST group account signs a voting delegation.",
+            style: t.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
+    );
   }
 }
 
