@@ -114,10 +114,6 @@ FROST_SIGN = gql(
 )
 
 
-class SharesUndelivered(Exception):
-    """The run stopped with shares the helpers never received (#1726)."""
-
-
 def stack_env() -> dict[str, str]:
     """What tests/tools/voting_stack.sh wrote for its clients."""
     values = {}
@@ -172,11 +168,6 @@ async def sign_every_bundle(member: DkgParticipant, bundles: list[dict]):
         print(f"Member #{member.id} signs bundle {bundle['bundleIndex']}")
 
 
-@pytest.mark.xfail(
-    reason="#1726: the run stops with HelperDeliveryIncomplete and never sends the remaining shares",
-    raises=SharesUndelivered,
-    strict=True,
-)
 @pytest.mark.asyncio
 async def test_frost_group_votes(rpc_url, seed, zkool_binary):
     if not seed:
@@ -339,8 +330,6 @@ async def test_frost_group_votes(rpc_url, seed, zkool_binary):
         async def cast():
             s = await status()
             print(f"Run: {s}")
-            if s["failures"] and all(f.startswith("HelperDeliveryIncomplete") for f in s["failures"]):
-                raise SharesUndelivered(s)
             assert s["failures"] == [], s
             return (
                 not s["running"]
