@@ -102,7 +102,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => 794948511;
+  int get rustContentHash => 13304048;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -838,6 +838,12 @@ abstract class RustLibApi extends BaseApi {
       required int proposalId,
       required Decision decision,
       required int numOptions,
+      required int account,
+      required Coin c});
+
+  Future<int?> crateApiVotingDriveVotingSignDelegation(
+      {required String roundId,
+      required int fundingAccount,
       required int account,
       required Coin c});
 
@@ -7216,6 +7222,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         ],
       );
 
+  @override
+  Future<int?> crateApiVotingDriveVotingSignDelegation(
+      {required String roundId,
+      required int fundingAccount,
+      required int account,
+      required Coin c}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(roundId, serializer);
+        sse_encode_u_32(fundingAccount, serializer);
+        sse_encode_u_32(account, serializer);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 224, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiVotingDriveVotingSignDelegationConstMeta,
+      argValues: [roundId, fundingAccount, account, c],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiVotingDriveVotingSignDelegationConstMeta =>
+      const TaskConstMeta(
+        debugName: "voting_sign_delegation",
+        argNames: ["roundId", "fundingAccount", "account", "c"],
+      );
+
   Future<void> Function(int, dynamic)
       encode_DartFn_Inputs_list_prim_u_8_strict_Output_unit_AnyhowException(
           FutureOr<void> Function(Uint8List) raw) {
@@ -9035,6 +9074,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 16:
         return SigningStatus_TransactionSent(
           dco_decode_String(raw[1]),
+        );
+      case 17:
+        return SigningStatus_SignatureReady(
+          account: dco_decode_u_32(raw[1]),
+          roundId: dco_decode_String(raw[2]),
+          bundleIndex: dco_decode_u_32(raw[3]),
+          bundlesLeft: dco_decode_u_32(raw[4]),
         );
       default:
         throw Exception("unreachable");
@@ -11681,6 +11727,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 16:
         var var_field0 = sse_decode_String(deserializer);
         return SigningStatus_TransactionSent(var_field0);
+      case 17:
+        var var_account = sse_decode_u_32(deserializer);
+        var var_roundId = sse_decode_String(deserializer);
+        var var_bundleIndex = sse_decode_u_32(deserializer);
+        var var_bundlesLeft = sse_decode_u_32(deserializer);
+        return SigningStatus_SignatureReady(
+            account: var_account,
+            roundId: var_roundId,
+            bundleIndex: var_bundleIndex,
+            bundlesLeft: var_bundlesLeft);
       default:
         throw UnimplementedError('');
     }
@@ -14112,6 +14168,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case SigningStatus_TransactionSent(field0: final field0):
         sse_encode_i_32(16, serializer);
         sse_encode_String(field0, serializer);
+      case SigningStatus_SignatureReady(
+          account: final account,
+          roundId: final roundId,
+          bundleIndex: final bundleIndex,
+          bundlesLeft: final bundlesLeft
+        ):
+        sse_encode_i_32(17, serializer);
+        sse_encode_u_32(account, serializer);
+        sse_encode_String(roundId, serializer);
+        sse_encode_u_32(bundleIndex, serializer);
+        sse_encode_u_32(bundlesLeft, serializer);
     }
   }
 

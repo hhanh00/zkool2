@@ -345,6 +345,7 @@ where
             &mut connection,
             &mut client,
             height,
+            std::path::Path::new(&coin.db_filepath),
             SignStatus(status.clone()),
             stopping,
         )

@@ -322,4 +322,15 @@ sealed class SigningStatus with _$SigningStatus {
   const factory SigningStatus.transactionSent(
     String field0,
   ) = SigningStatus_TransactionSent;
+
+  /// Terminal, on the coordinator: the group signed bundle [bundle_index]
+  /// of its voting delegation for [round_id], and the signature is stored
+  /// for the round run. When [bundles_left] is not zero, the session of
+  /// the next bundle has started; when it is, the run can go on (#1341).
+  const factory SigningStatus.signatureReady({
+    required int account,
+    required String roundId,
+    required int bundleIndex,
+    required int bundlesLeft,
+  }) = SigningStatus_SignatureReady;
 }

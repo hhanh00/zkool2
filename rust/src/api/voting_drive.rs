@@ -546,6 +546,24 @@ pub async fn voting_delegation_requests(
     Ok(requests)
 }
 
+/// Starts the FROST signing of a group's voting delegation for one round,
+/// from the requests `voting_delegation_requests` recorded: the session of
+/// the first bundle not signed yet, with this wallet coordinating and
+/// `funding_account` paying for the messages. Each session starts the next
+/// when it ends. Returns the bundle whose session started, or none when the
+/// delegation is signed (#1341).
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn voting_sign_delegation(
+    round_id: &str,
+    funding_account: u32,
+    account: u32,
+    c: &Coin,
+) -> Result<Option<u32>> {
+    let mut connection = c.get_connection().await?;
+    crate::voting::group::start_bundle_signing(&mut connection, account, round_id, funding_account)
+        .await
+}
+
 /// Gathers one round's inputs and starts its run, with status to `sink`.
 async fn start_round_drive<S>(
     round_id: &str,

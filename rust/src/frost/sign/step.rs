@@ -8,7 +8,9 @@ use anyhow::{bail, Result};
 use sqlx::SqliteConnection;
 use tracing::info;
 
-use crate::{api::coin::Network, frost::dkg::delete_frost_state, Client};
+use crate::{
+    api::coin::Network, frost::dkg::delete_frost_state, voting::group::DelegationSigned, Client,
+};
 
 use super::{
     exec::{self, SendResult},
@@ -29,6 +31,9 @@ pub struct SignStepOutcome {
     /// When the pass stopped waiting on the others: what is awaited, how
     /// many are in, how many are needed.
     pub progress: Option<(String, u8, u8)>,
+    /// The group account and the voting delegation bundle whose signature
+    /// the pass stored, in place of a transaction (#1341).
+    pub delegation: Option<(u32, DelegationSigned)>,
 }
 
 /// Run one signing pass for the account stored in `frost_sign_params`.
@@ -37,6 +42,7 @@ pub async fn sign_step(
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,
+    wallet_db_path: &std::path::Path,
     stopping: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<Option<SignStepOutcome>> {
     let Some(_state) = observe_sign(network, connection).await? else {
@@ -94,6 +100,7 @@ pub async fn sign_step(
                 waiting_for_funds: false,
                 txid: None,
                 progress,
+                delegation: None,
             }));
         }
 
@@ -126,6 +133,7 @@ pub async fn sign_step(
                             waiting_for_funds: true,
                             txid: None,
                         progress: None,
+                        delegation: None,
                         }));
                     }
                 }
@@ -140,6 +148,7 @@ pub async fn sign_step(
                             waiting_for_funds: true,
                             txid: None,
                         progress: None,
+                        delegation: None,
                         }));
                     }
                 }
@@ -154,6 +163,7 @@ pub async fn sign_step(
                             waiting_for_funds: true,
                             txid: None,
                         progress: None,
+                        delegation: None,
                         }));
                     }
                 }
@@ -168,20 +178,27 @@ pub async fn sign_step(
                             waiting_for_funds: true,
                             txid: None,
                         progress: None,
+                        delegation: None,
                         }));
                     }
                 }
             }
 
             SignTask::Aggregate => {
-                let txid =
-                    exec::aggregate_and_send(network, connection, client, &fresh).await?;
+                let aggregated =
+                    exec::aggregate_and_send(network, connection, client, &fresh, wallet_db_path)
+                        .await?;
                 executed.push(task);
+                let (txid, delegation) = match aggregated {
+                    exec::Aggregated::Sent(txid) => (Some(txid), None),
+                    exec::Aggregated::Delegation(signed) => (None, Some((fresh.account, signed))),
+                };
                 return Ok(Some(SignStepOutcome {
                     executed,
                     waiting_for_funds: false,
-                    txid: Some(txid),
-                progress: None,
+                    txid,
+                    progress: None,
+                    delegation,
                 }));
             }
 
@@ -196,6 +213,7 @@ pub async fn sign_step(
                     waiting_for_funds: false,
                     txid: None,
                     progress: None,
+                    delegation: None,
                 }));
             }
 
