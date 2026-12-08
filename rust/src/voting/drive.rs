@@ -27,7 +27,9 @@ use zcash_voting::vote_work::{
     DelegationStepInputs, ProposalRosterEntry, RoundBinding, RoundExecutor, RoundHostContext,
 };
 use zcash_voting::{
-    delegation_pipeline::{DelegationAccountIdentity, DelegationPipeline, DelegationSigner},
+    delegation_pipeline::{
+        DelegationAccountIdentity, DelegationPipeline, DelegationSigner, KeystoneSignatureSource,
+    },
     ChainAdvancePolicy, ChainSubmissionClientConfig, HelperClient, HelperHealth, Network, PirFleet,
     RoundHostSource,
 };
@@ -166,8 +168,10 @@ pub struct DelegationHostInputs {
     pub pir_endpoints: Vec<String>,
     /// PIR layout from the authenticated config.
     pub pir_layout: zcash_voting::config::PirLayout,
-    /// ZIP-32 seed bytes of the note-owning wallet.
-    pub seed: Vec<u8>,
+    /// ZIP-32 seed bytes of the note-owning wallet, which signs the
+    /// delegation itself. `None` for a FROST group account: its signature
+    /// comes from a group signing session and is stored in the sidecar.
+    pub seed: Option<Vec<u8>>,
 }
 
 /// Assembles the delegation pipeline over zkool's note source and hotkey.
@@ -210,16 +214,26 @@ pub fn build_delegation_step_inputs(
         inputs.pir_layout,
         Arc::new(ZkoolPirTransport::new(routes.transport, &routes.proxy)),
     )?;
-    let seed = std::mem::take(&mut inputs.seed);
+    let signer = delegation_signer(inputs.seed.take());
     let driver = build_pipeline(db, hotkey, inputs)?;
-    let signer = DelegationSigner::Software(Arc::new(move |request| {
-        sign_delegation_request(&seed, request)
-    }));
     Ok(DelegationStepInputs {
         driver: Arc::new(driver),
         signer,
         pir: Arc::new(pir),
     })
+}
+
+/// The delegation signer: the wallet's own seed, or for a FROST group the
+/// signature stored in the sidecar once the group has signed. Without one
+/// the run stops with `needs_delegation_signatures`, listing the bundles
+/// the group still has to sign (#1341).
+fn delegation_signer(seed: Option<Vec<u8>>) -> DelegationSigner {
+    match seed {
+        Some(seed) => DelegationSigner::Software(Arc::new(move |request| {
+            sign_delegation_request(&seed, request)
+        })),
+        None => DelegationSigner::Keystone(KeystoneSignatureSource::Stored),
+    }
 }
 
 /// Per-dispatch host inputs for one round's driver run.
@@ -843,6 +857,20 @@ mod tests {
             binding.hotkey_secret.expect("secret").as_slice(),
             hotkey.stored_secret()
         );
+    }
+
+    /// A seed account signs its delegation itself; a FROST group's comes
+    /// from the sidecar, where the group's signing session stores it.
+    #[test]
+    fn the_signer_is_the_seed_or_the_stored_group_signature() {
+        assert!(matches!(
+            delegation_signer(Some(vec![7u8; 32])),
+            DelegationSigner::Software(_)
+        ));
+        assert!(matches!(
+            delegation_signer(None),
+            DelegationSigner::Keystone(KeystoneSignatureSource::Stored)
+        ));
     }
 
     #[test]

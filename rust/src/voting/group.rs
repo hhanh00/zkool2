@@ -12,7 +12,9 @@
 //! The types double as the account export format (`IOAccount`): a field
 //! change here is an export format change.
 
-use anyhow::{anyhow, Result};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{anyhow, ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_with::{hex::Hex, serde_as};
 use sqlx::{sqlite::SqliteRow, Connection as _, Row, SqliteConnection};
@@ -292,71 +294,191 @@ pub async fn load_sessions(
 
     let mut sessions = Vec::with_capacity(rows.len());
     for row in rows {
-        let id_session: u32 = row.get(0);
-        let bundles = sqlx::query(
-            "SELECT bundle_index, weight, van_comm_rand, signing_state
-            FROM voting_session_bundles WHERE session = ? ORDER BY bundle_index",
-        )
-        .bind(id_session)
-        .fetch_all(&mut *connection)
-        .await?
-        .iter()
-        .map(|row: &SqliteRow| {
-            Ok(SessionBundle {
-                bundle_index: row.get(0),
-                weight: u64::try_from(row.get::<i64, _>(1))?,
-                van_comm_rand: row.get(2),
-                signing_state: BundleSigningState::from_db(row.get(3))?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-        let choices = sqlx::query(
-            "SELECT proposal_id, choice
-            FROM voting_session_choices WHERE session = ? ORDER BY proposal_id",
-        )
-        .bind(id_session)
-        .fetch_all(&mut *connection)
-        .await?
-        .iter()
-        .map(|row: &SqliteRow| AgreedChoice {
-            proposal_id: row.get(0),
-            choice: row.get(1),
-        })
-        .collect();
-        let verdicts = sqlx::query(
-            "SELECT bundle_index, proposal_id, verdict, found_choice, checked_at
-            FROM voting_session_verdicts WHERE session = ?
-            ORDER BY bundle_index, proposal_id",
-        )
-        .bind(id_session)
-        .fetch_all(&mut *connection)
-        .await?
-        .iter()
-        .map(|row: &SqliteRow| {
-            Ok(AuditVerdict {
-                bundle_index: row.get(0),
-                proposal_id: row.get(1),
-                verdict: Verdict::from_db(row.get(2))?,
-                found_choice: row.get(3),
-                checked_at: row.get(4),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-        sessions.push(GroupVotingSession {
-            round_id: row.get(1),
-            role: SessionRole::from_db(row.get(2))?,
-            state: SessionState::from_db(row.get(3))?,
-            hotkey_seed: row.get(4),
-            hotkey_address: row.get(5),
-            created_at: row.get(6),
-            revealed_at: row.get(7),
-            bundles,
-            choices,
-            verdicts,
-        });
+        sessions.push(load_session_rows(connection, &row).await?);
     }
     Ok(sessions)
+}
+
+/// The session of `account` for `round_id`, if the wallet has one.
+pub async fn load_session(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+) -> Result<Option<GroupVotingSession>> {
+    let row = sqlx::query(
+        "SELECT id_session, round_id, role, state, hotkey_seed, hotkey_address,
+        created_at, revealed_at
+        FROM voting_sessions WHERE account = ? AND round_id = ?",
+    )
+    .bind(account)
+    .bind(round_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    match row {
+        Some(row) => Ok(Some(load_session_rows(connection, &row).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Builds a session from its `voting_sessions` row and its child rows.
+async fn load_session_rows(
+    connection: &mut SqliteConnection,
+    row: &SqliteRow,
+) -> Result<GroupVotingSession> {
+    let id_session: u32 = row.get(0);
+    let bundles = sqlx::query(
+        "SELECT bundle_index, weight, van_comm_rand, signing_state
+        FROM voting_session_bundles WHERE session = ? ORDER BY bundle_index",
+    )
+    .bind(id_session)
+    .fetch_all(&mut *connection)
+    .await?
+    .iter()
+    .map(|row: &SqliteRow| {
+        Ok(SessionBundle {
+            bundle_index: row.get(0),
+            weight: u64::try_from(row.get::<i64, _>(1))?,
+            van_comm_rand: row.get(2),
+            signing_state: BundleSigningState::from_db(row.get(3))?,
+        })
+    })
+    .collect::<Result<Vec<_>>>()?;
+    let choices = sqlx::query(
+        "SELECT proposal_id, choice
+        FROM voting_session_choices WHERE session = ? ORDER BY proposal_id",
+    )
+    .bind(id_session)
+    .fetch_all(&mut *connection)
+    .await?
+    .iter()
+    .map(|row: &SqliteRow| AgreedChoice {
+        proposal_id: row.get(0),
+        choice: row.get(1),
+    })
+    .collect();
+    let verdicts = sqlx::query(
+        "SELECT bundle_index, proposal_id, verdict, found_choice, checked_at
+        FROM voting_session_verdicts WHERE session = ?
+        ORDER BY bundle_index, proposal_id",
+    )
+    .bind(id_session)
+    .fetch_all(&mut *connection)
+    .await?
+    .iter()
+    .map(|row: &SqliteRow| {
+        Ok(AuditVerdict {
+            bundle_index: row.get(0),
+            proposal_id: row.get(1),
+            verdict: Verdict::from_db(row.get(2))?,
+            found_choice: row.get(3),
+            checked_at: row.get(4),
+        })
+    })
+    .collect::<Result<Vec<_>>>()?;
+
+    Ok(GroupVotingSession {
+        round_id: row.get(1),
+        role: SessionRole::from_db(row.get(2))?,
+        state: SessionState::from_db(row.get(3))?,
+        hotkey_seed: row.get(4),
+        hotkey_address: row.get(5),
+        created_at: row.get(6),
+        revealed_at: row.get(7),
+        bundles,
+        choices,
+        verdicts,
+    })
+}
+
+/// The hotkey a group coordinator votes with in `round_id`: the one stored
+/// in its session for the round, or a fresh one in a new session the first
+/// time the round is prepared (#1341). Never the per-wallet hotkey of seed
+/// accounts, because the group's is revealed after the round (#1692).
+///
+/// A member's session is refused: only the coordinator wallet votes for the
+/// group.
+pub async fn coordinator_hotkey(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+    network: zcash_voting::Network,
+) -> Result<zcash_voting::prelude::VotingHotkey> {
+    use zcash_voting::prelude::{generate_random_voting_hotkey, VotingHotkey};
+
+    let mut tx = crate::db::begin_immediate(&mut *connection).await?;
+    if let Some(session) = load_session(&mut tx, account, round_id).await? {
+        ensure!(
+            session.role == SessionRole::Coordinator,
+            "this wallet is a member of the group's vote in this round; only the coordinator votes"
+        );
+        let seed = session
+            .hotkey_seed
+            .ok_or_else(|| anyhow!("the group's session for this round has no hotkey"))?;
+        return Ok(VotingHotkey::from_stored_secret(&seed, network)?);
+    }
+    let hotkey = generate_random_voting_hotkey(network)?;
+    let created_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u32::try_from(elapsed.as_secs()).unwrap_or(u32::MAX))
+        .unwrap_or_default();
+    store_session(
+        &mut tx,
+        account,
+        &GroupVotingSession {
+            round_id: round_id.to_owned(),
+            role: SessionRole::Coordinator,
+            state: SessionState::Requested,
+            hotkey_seed: Some(hotkey.stored_secret().to_vec()),
+            hotkey_address: hotkey.raw_orchard_address().to_vec(),
+            created_at,
+            revealed_at: None,
+            bundles: vec![],
+            choices: vec![],
+            verdicts: vec![],
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(hotkey)
+}
+
+/// Personalization of the digest that stands in for a seed fingerprint for
+/// a FROST group account.
+const GROUP_ID_PERSONALIZATION: &[u8; 16] = b"ZkoolFrostVoteId";
+
+/// The 32 bytes that identify a FROST group account to the voting crate in
+/// place of a seed fingerprint: a digest of the group's Orchard full viewing
+/// key. The crate only embeds them in PCZT metadata and keys rows by them;
+/// it never checks them against a key.
+pub fn group_identity_digest(fvk: &orchard::keys::FullViewingKey) -> [u8; 32] {
+    let hash = blake2b_simd::Params::new()
+        .hash_length(32)
+        .personal(GROUP_ID_PERSONALIZATION)
+        .hash(&fvk.to_bytes());
+    let mut digest = [0u8; 32];
+    digest.copy_from_slice(hash.as_bytes());
+    digest
+}
+
+/// The voting sidecar's wallet id for a FROST group account. A seed
+/// account's id is `<fingerprint hex>:<account index>`; the prefix keeps the
+/// two apart.
+pub fn group_wallet_id(fvk: &orchard::keys::FullViewingKey) -> String {
+    format!("frost:{}", hex::encode(group_identity_digest(fvk)))
+}
+
+/// The delegation identity of a FROST group account: the group's Orchard
+/// full viewing key, which the note source stamps on every note and from
+/// which the proof's randomized key is recomputed, with the group digest in
+/// place of a seed fingerprint and account index 0.
+pub fn group_delegation_identity(
+    fvk: &orchard::keys::FullViewingKey,
+) -> zcash_voting::delegation_pipeline::DelegationAccountIdentity {
+    zcash_voting::delegation_pipeline::DelegationAccountIdentity {
+        fvk_bytes: fvk.to_bytes().to_vec(),
+        seed_fingerprint: group_identity_digest(fvk),
+        account_index: 0,
+    }
 }
 
 /// Deletes every session of `account` and their rows, children first. The
@@ -600,6 +722,71 @@ mod tests {
                 .is_err()
         );
         assert_eq!(row_counts(&mut db, account).await?, vec![1, 2, 2, 2]);
+        Ok(())
+    }
+
+    fn group_fvk(byte: u8) -> orchard::keys::FullViewingKey {
+        let sk = orchard::keys::SpendingKey::from_bytes([byte; 32]).unwrap();
+        orchard::keys::FullViewingKey::from(&sk)
+    }
+
+    /// A group's sidecar id and delegation identity come from its viewing
+    /// key alone, are stable, and cannot be mistaken for a seed account's
+    /// `<fingerprint>:<index>` id.
+    #[test]
+    fn a_group_is_identified_by_its_viewing_key() {
+        let fvk = group_fvk(7);
+        let id = group_wallet_id(&fvk);
+        assert_eq!(id, group_wallet_id(&group_fvk(7)));
+        assert_ne!(id, group_wallet_id(&group_fvk(8)));
+        assert_eq!(
+            id,
+            format!("frost:{}", hex::encode(group_identity_digest(&fvk)))
+        );
+
+        let identity = group_delegation_identity(&fvk);
+        assert_eq!(identity.fvk_bytes, fvk.to_bytes().to_vec());
+        assert_eq!(identity.seed_fingerprint, group_identity_digest(&fvk));
+        assert_eq!(identity.account_index, 0);
+    }
+
+    /// The coordinator's first preparation of a round creates its session
+    /// with a fresh hotkey; later ones reuse it; another round gets another.
+    #[tokio::test]
+    async fn the_coordinator_hotkey_is_created_once_per_round() -> Result<()> {
+        let network = zcash_voting::Network::Regtest;
+        let mut db = wallet().await?;
+        let account = account(&mut db, 0).await?;
+
+        let first = coordinator_hotkey(&mut db, account, "aa01", network).await?;
+        let again = coordinator_hotkey(&mut db, account, "aa01", network).await?;
+        let other = coordinator_hotkey(&mut db, account, "bb02", network).await?;
+        assert_eq!(first.stored_secret(), again.stored_secret());
+        assert_ne!(first.stored_secret(), other.stored_secret());
+
+        let session = load_session(&mut db, account, "aa01").await?.unwrap();
+        assert_eq!(session.role, SessionRole::Coordinator);
+        assert_eq!(session.state, SessionState::Requested);
+        assert_eq!(session.hotkey_seed.as_deref(), Some(first.stored_secret()));
+        assert_eq!(session.hotkey_address, first.raw_orchard_address().to_vec());
+        assert_eq!(load_sessions(&mut db, account).await?.len(), 2);
+        Ok(())
+    }
+
+    /// A wallet that is a member of the group's vote in a round cannot
+    /// become its coordinator.
+    #[tokio::test]
+    async fn a_member_session_has_no_coordinator_hotkey() -> Result<()> {
+        let mut db = wallet().await?;
+        let account = account(&mut db, 0).await?;
+        store_session(&mut db, account, &revealed_member_session("aa01")).await?;
+        let err = coordinator_hotkey(&mut db, account, "aa01", zcash_voting::Network::Regtest)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("only the coordinator votes"),
+            "{err}"
+        );
         Ok(())
     }
 

@@ -188,7 +188,8 @@ pub(crate) struct RoundConfig {
 /// Wallet-derived keys and notes needed for delegation and vote casting.
 pub(crate) struct WalletInputs {
     pub(crate) hotkey: zcash_voting::prelude::VotingHotkey,
-    pub(crate) seed: Vec<u8>,
+    /// `None` for a FROST group account, whose delegation the group signs.
+    pub(crate) seed: Option<Vec<u8>>,
     pub(crate) identity: DelegationAccountIdentity,
     pub(crate) note_source: note_source::ZkoolNoteSource,
 }
@@ -269,20 +270,38 @@ async fn resolve_round_config(round_id: &str, account: u32, c: &Coin) -> Result<
 /// The identity's viewing key must be the stored account key the note source
 /// uses, not a fresh seed derivation — see `delegation_identity`.
 /// The signer's ZIP-32 index, never the row id — see `delegation_identity`.
+///
+/// A FROST group account has no seed: its identity comes from the group's
+/// viewing key, its delegation is signed by the group, and it votes with a
+/// hotkey of its own for the round, kept in its group voting session (#1341).
 async fn gather_wallet_inputs(
     account: u32,
     c: &Coin,
     config: &RoundConfig,
 ) -> Result<WalletInputs> {
     let mut connection = c.get_connection().await?;
-    let hotkey = hotkey::load_or_create(&mut connection, config.network).await?;
-    let seed = account_seed(&mut connection, account).await?;
     let orchard_keys = crate::db::select_account_orchard(&mut connection, account).await?;
     let account_fvk = orchard_keys
         .xvk
         .ok_or_else(|| anyhow!("account {} has no orchard viewing key", account))?;
-    let aindex = crate::db::get_account_aindex(&mut connection, account).await?;
-    let identity = delegation_identity(&account_fvk, &seed, aindex)?;
+    let (hotkey, seed, identity) =
+        if crate::frost::is_group_account(&mut connection, account).await? {
+            let hotkey = crate::voting::group::coordinator_hotkey(
+                &mut connection,
+                account,
+                &config.params.vote_round_id,
+                config.network,
+            )
+            .await?;
+            let identity = crate::voting::group::group_delegation_identity(&account_fvk);
+            (hotkey, None, identity)
+        } else {
+            let hotkey = hotkey::load_or_create(&mut connection, config.network).await?;
+            let seed = account_seed(&mut connection, account).await?;
+            let aindex = crate::db::get_account_aindex(&mut connection, account).await?;
+            let identity = delegation_identity(&account_fvk, &seed, aindex)?;
+            (hotkey, Some(seed), identity)
+        };
     let mut client = c.client().await?;
     let note_source = note_source::ZkoolNoteSource::load(
         &c.network(),
