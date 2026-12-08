@@ -61,15 +61,17 @@ halo2_proofs = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev
 halo2_poseidon = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
 # 0.15.0 release source + the ZSA-orchard note API shim (from_parts asset
 # arg, V3ZSA note version). Branch feat/zsa-orchard-0.15: a merge of upstream
-# 0.15.0 into the 0.12 shim line. zcash_voting 5.4.1 pins voting-circuits
+# 0.15.0 into the 0.12 shim line. Branch feat/vote-recompute adds
+# derive_vote_values on top of it, for the FROST voting audit (#1688).
+# zcash_voting 5.4.1 pins voting-circuits
 # =0.15.0; a patch at another version is silently dropped by cargo, which
 # then resolves the stock crate.
-voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "ebb6747aaebae9baf5aff363f96a7739fa2ba24b" }
+voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "cac692bed18420363a9ec60571be903288667cb9" }
 # Since 0.12.x voting-circuits routes Orchard through this facade, which voting-circuits depends on
 # by path. It must resolve to the same source here, or zcash_voting's
 # crates.io copy and voting-circuits' path copy become two distinct crates and
 # the Orchard types stop unifying across the boundary.
-voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "ebb6747aaebae9baf5aff363f96a7739fa2ba24b" }
+voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "cac692bed18420363a9ec60571be903288667cb9" }
 
 # -- Ledger emulator transport --
 # Branch feat/zemu-timeout off 8e3e28f (last commit carrying the crate,

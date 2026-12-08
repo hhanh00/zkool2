@@ -2684,7 +2684,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ea41269bd490d251b9eca50ccb43117e641cc68b129849757c15ece88fe0574"
 dependencies = [
  "heck 0.5.0",
- "indexmap 2.14.0",
+ "indexmap 1.9.3",
  "itertools 0.15.0",
  "proc-macro-crate",
  "proc-macro2",
@@ -8962,7 +8962,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck 0.5.0",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "log",
  "multimap",
  "petgraph",
@@ -8981,7 +8981,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -8994,7 +8994,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -9091,7 +9091,7 @@ dependencies = [
  "derive-deftly",
  "libc",
  "paste",
- "thiserror 2.0.20",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -13694,7 +13694,7 @@ dependencies = [
 [[package]]
 name = "voting-circuits"
 version = "0.15.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=ebb6747aaebae9baf5aff363f96a7739fa2ba24b#ebb6747aaebae9baf5aff363f96a7739fa2ba24b"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=cac692bed18420363a9ec60571be903288667cb9#cac692bed18420363a9ec60571be903288667cb9"
 dependencies = [
  "blake2b_simd",
  "itertools 0.14.0",
@@ -13705,7 +13705,7 @@ dependencies = [
 [[package]]
 name = "voting-crypto-deps"
 version = "0.5.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=ebb6747aaebae9baf5aff363f96a7739fa2ba24b#ebb6747aaebae9baf5aff363f96a7739fa2ba24b"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=cac692bed18420363a9ec60571be903288667cb9#cac692bed18420363a9ec60571be903288667cb9"
 dependencies = [
  "halo2_gadgets",
  "halo2_poseidon",
