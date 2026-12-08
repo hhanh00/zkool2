@@ -508,6 +508,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TxSpend> dco_decode_list_tx_spend(dynamic raw);
 
   @protected
+  List<VotingDelegationRequest> dco_decode_list_voting_delegation_request(
+      dynamic raw);
+
+  @protected
   List<VotingProposalListItem> dco_decode_list_voting_proposal_list_item(
       dynamic raw);
 
@@ -760,6 +764,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UsizeArray4 dco_decode_usize_array_4(dynamic raw);
+
+  @protected
+  VotingDelegationRequest dco_decode_voting_delegation_request(dynamic raw);
 
   @protected
   VotingDriveStatus dco_decode_voting_drive_status(dynamic raw);
@@ -1232,6 +1239,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TxSpend> sse_decode_list_tx_spend(SseDeserializer deserializer);
 
   @protected
+  List<VotingDelegationRequest> sse_decode_list_voting_delegation_request(
+      SseDeserializer deserializer);
+
+  @protected
   List<VotingProposalListItem> sse_decode_list_voting_proposal_list_item(
       SseDeserializer deserializer);
 
@@ -1494,6 +1505,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UsizeArray4 sse_decode_usize_array_4(SseDeserializer deserializer);
+
+  @protected
+  VotingDelegationRequest sse_decode_voting_delegation_request(
+      SseDeserializer deserializer);
 
   @protected
   VotingDriveStatus sse_decode_voting_drive_status(
@@ -2001,6 +2016,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_tx_spend(List<TxSpend> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_voting_delegation_request(
+      List<VotingDelegationRequest> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_voting_proposal_list_item(
       List<VotingProposalListItem> self, SseSerializer serializer);
 
@@ -2278,6 +2297,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize_array_4(UsizeArray4 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_voting_delegation_request(
+      VotingDelegationRequest self, SseSerializer serializer);
 
   @protected
   void sse_encode_voting_drive_status(
