@@ -645,6 +645,67 @@ pub async fn create_schema(connection: &mut SqliteConnection) -> Result<()> {
         .execute(&mut *connection)
         .await;
 
+    // Group voting sessions (#1686, #1689): one row per FROST group account
+    // and round, with its delegation bundles, the choices the group agreed
+    // and the audit verdicts. Kept here rather than in the `.voting` sidecar
+    // because the account export carries them: a restored coordinator can
+    // still vote and reveal, a restored member can still audit. New tables,
+    // so no DB_VERSION bump. The cascades remove a deleted account's rows;
+    // `delete_account` also removes them itself, for a connection that does
+    // not enforce foreign keys.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS voting_sessions (
+        id_session INTEGER PRIMARY KEY,
+        account INTEGER NOT NULL REFERENCES accounts(id_account) ON DELETE CASCADE,
+        round_id TEXT NOT NULL,
+        role INTEGER NOT NULL,
+        state INTEGER NOT NULL,
+        hotkey_seed BLOB,
+        hotkey_address BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        revealed_at INTEGER,
+        UNIQUE (account, round_id))",
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS voting_session_bundles (
+        session INTEGER NOT NULL REFERENCES voting_sessions(id_session) ON DELETE CASCADE,
+        bundle_index INTEGER NOT NULL,
+        weight INTEGER NOT NULL,
+        van_comm_rand BLOB,
+        signing_state INTEGER NOT NULL,
+        PRIMARY KEY (session, bundle_index))",
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS voting_session_choices (
+        session INTEGER NOT NULL REFERENCES voting_sessions(id_session) ON DELETE CASCADE,
+        proposal_id INTEGER NOT NULL,
+        choice INTEGER,
+        PRIMARY KEY (session, proposal_id))",
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS voting_session_verdicts (
+        session INTEGER NOT NULL,
+        bundle_index INTEGER NOT NULL,
+        proposal_id INTEGER NOT NULL,
+        verdict INTEGER NOT NULL,
+        found_choice INTEGER,
+        checked_at INTEGER NOT NULL,
+        PRIMARY KEY (session, bundle_index, proposal_id),
+        FOREIGN KEY (session, bundle_index)
+            REFERENCES voting_session_bundles(session, bundle_index) ON DELETE CASCADE)",
+    )
+    .execute(&mut *connection)
+    .await?;
+
     // Stale voting schema. These tables belong to the election implementation
     // that predates ZIP 262; nothing in the tree reads them any more, and the
     // redesign on zcash_voting 5.1.0 keeps its state in a sidecar database
@@ -1811,6 +1872,7 @@ pub async fn delete_account(connection: &mut SqliteConnection, account: u32) -> 
         .bind(account)
         .execute(&mut *tx)
         .await?;
+    crate::voting::group::delete_account_sessions(&mut tx, account).await?;
 
     crate::sync::chain_log::delete_account_data(&mut tx, account).await?;
     sqlx::query("DELETE FROM transparent_accounts WHERE account = ?")

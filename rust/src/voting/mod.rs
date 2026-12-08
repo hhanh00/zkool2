@@ -6,6 +6,7 @@
 
 pub mod chain;
 pub mod drive;
+pub mod group;
 pub mod hotkey;
 pub mod net;
 pub mod sidecar;

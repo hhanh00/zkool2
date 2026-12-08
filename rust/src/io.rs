@@ -23,6 +23,7 @@ use crate::sync::chain_log::{
     self, AssetRow, MemoRow, NoteKey, NoteRow, OutputRow, SpendRow, TransactionRow,
 };
 use crate::sync::BlockHeader;
+use crate::voting::group::GroupVotingSession;
 
 pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> Result<Vec<u8>> {
     info!("Exporting account {}", account);
@@ -504,6 +505,7 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
         .fetch_all(&mut *connection)
         .await?;
     io_account.dkg_addresses = dkg_addresses;
+    io_account.voting_sessions = crate::voting::group::load_sessions(connection, account).await?;
     io_account.categories = categories;
 
     let io_account = serde_json::to_string(&io_account)?;
@@ -1052,6 +1054,9 @@ pub async fn import_account(
     // has both.
     import_legacy_dkg_packages(&mut tx, new_id_account, participants, &io_account.dkg_packages)
         .await?;
+    for session in io_account.voting_sessions.iter() {
+        crate::voting::group::store_session(&mut tx, new_id_account, session).await?;
+    }
     tx.commit().await?;
 
     Ok(())
@@ -1174,6 +1179,10 @@ pub struct IOAccount {
     pub dkg_peers: Vec<DKGPeer>,
     #[serde(default)]
     pub dkg_addresses: Vec<DKGAddress>,
+    /// Group voting sessions (#1689), hotkey seeds included. Absent from
+    /// files written before them; an older build ignores the field.
+    #[serde(default)]
+    pub voting_sessions: Vec<GroupVotingSession>,
     pub categories: Vec<IOCategory>,
     pub assets: Vec<IOAsset>,
     pub user_memos: Vec<IOUserMemo>,
