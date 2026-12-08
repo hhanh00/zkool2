@@ -74,7 +74,8 @@ STATUS = gql(
     """
     query ($account: Int!, $round: String!) {
         votingSubmissionStatus(idAccount: $account, roundId: $round) {
-            phase running completedProposals totalProposals quiescence failures
+            phase running completedProposals totalProposals sharesConfirmed sharesTotal
+            quiescence failures
         }
     }
     """
@@ -111,6 +112,10 @@ FROST_SIGN = gql(
     }
     """
 )
+
+
+class SharesUndelivered(Exception):
+    """The run stopped with shares the helpers never received (#1726)."""
 
 
 def stack_env() -> dict[str, str]:
@@ -167,6 +172,11 @@ async def sign_every_bundle(member: DkgParticipant, bundles: list[dict]):
         print(f"Member #{member.id} signs bundle {bundle['bundleIndex']}")
 
 
+@pytest.mark.xfail(
+    reason="#1726: the run stops with HelperDeliveryIncomplete and never sends the remaining shares",
+    raises=SharesUndelivered,
+    strict=True,
+)
 @pytest.mark.asyncio
 async def test_frost_group_votes(rpc_url, seed, zkool_binary):
     if not seed:
@@ -329,13 +339,19 @@ async def test_frost_group_votes(rpc_url, seed, zkool_binary):
         async def cast():
             s = await status()
             print(f"Run: {s}")
-            # Shares the helpers still owe end a run as HelperDeliveryIncomplete,
-            # which a later drive resumes; the ballot is cast by then.
-            assert all(f.startswith("HelperDeliveryIncomplete") for f in s["failures"]), s
-            return s["totalProposals"] > 0 and s["completedProposals"] == s["totalProposals"]
+            if s["failures"] and all(f.startswith("HelperDeliveryIncomplete") for f in s["failures"]):
+                raise SharesUndelivered(s)
+            assert s["failures"] == [], s
+            return (
+                not s["running"]
+                and s["totalProposals"] > 0
+                and s["completedProposals"] == s["totalProposals"]
+                and s["sharesTotal"] > 0
+                and s["sharesConfirmed"] == s["sharesTotal"]
+            )
 
-        await until(cast, "the ballot to be cast", interval=10)
-        print("\n=== ✅ The group's delegation is signed and its ballot cast ===")
+        await until(cast, "the ballot to be cast and its shares confirmed", interval=10)
+        print("\n=== ✅ The group's delegation is signed, its ballot cast, its shares confirmed ===")
     finally:
         if miner is not None:
             miner.cancel()
