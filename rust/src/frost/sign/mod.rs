@@ -120,6 +120,71 @@ pub fn is_voting_delegation(pczt: &Pczt) -> bool {
         && *action.output().value() == Some(0)
 }
 
+/// The memo of a voting delegation's output: the text the voting crate
+/// writes for a signer to show, naming the round and the delegated weight.
+///
+/// The output pays the voting hotkey with no outgoing viewing key, so the
+/// memo is recovered from the note the PCZT describes: its recipient and
+/// seed give the key the ciphertext was encrypted under. The ciphertext is
+/// part of what the group signs, so the text is the one the signature
+/// covers. `None` for any other PCZT, or an output that does not decrypt.
+pub fn delegation_memo(pczt: &Pczt) -> Option<String> {
+    use orchard::note_encryption::IronwoodDomain;
+    use zcash_note_encryption::{try_output_recovery_with_pkd_esk, Domain as _};
+
+    if !is_voting_delegation(pczt) {
+        return None;
+    }
+    let mut memo = None;
+    let _ = Verifier::new(pczt.clone()).with_ironwood(|bundle| {
+        if let [action] = bundle.actions().as_slice() {
+            let output = action.output();
+            let rho = orchard::note::Rho::from_bytes(&action.spend().nullifier().to_bytes());
+            let note = rho.into_option().and_then(|rho| {
+                orchard::note::Note::from_parts(
+                    (*output.recipient())?,
+                    (*output.value())?,
+                    orchard::note::AssetBase::zatoshi(),
+                    rho,
+                    (*output.rseed())?,
+                    *output.note_version(),
+                )
+                .into_option()
+            });
+            memo = note.and_then(|note| {
+                let domain = IronwoodDomain::for_pczt_action(action);
+                let esk = IronwoodDomain::derive_esk(&note)?;
+                let pk_d = IronwoodDomain::get_pk_d(&note);
+                try_output_recovery_with_pkd_esk(&domain, pk_d, esk, action)
+                    .map(|(_, _, memo)| memo)
+            });
+        }
+        Ok::<_, pczt::roles::verifier::OrchardError<()>>(())
+    });
+    let memo = memo?;
+    let end = memo.iter().position(|b| *b == 0).unwrap_or(memo.len());
+    String::from_utf8(memo[..end].to_vec()).ok()
+}
+
+/// The round name and the delegated weight in zatoshis that a delegation
+/// memo states, as `zcash_voting::delegate::display_memo` writes them.
+/// `None` for text in any other form.
+pub fn parse_delegation_memo(memo: &str) -> Option<(String, u64)> {
+    let rest =
+        memo.strip_prefix("I am authorizing this hotkey managed by my wallet to vote on ")?;
+    let (round, amount) = rest.rsplit_once(".\nAmount: ")?;
+    let (whole, frac) = amount.strip_suffix(" ZEC.")?.split_once('.')?;
+    if frac.len() != 8 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let weight = whole
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(100_000_000)?
+        .checked_add(frac.parse::<u64>().ok()?)?;
+    Some((round.to_owned(), weight))
+}
+
 /// Starts the wallet's signing session. There is one session at a time:
 /// a session already stored is an error, not a silent no-op, so a caller
 /// whose PCZT was not taken learns it (#1546). The session's three props
@@ -652,6 +717,17 @@ mod delegation_tests {
         outputs: &[u64],
         expiry: u32,
     ) -> PcztPackage {
+        transaction_with_memo(fvk, spend, outputs, expiry, MemoBytes::empty())
+    }
+
+    /// [`transaction`] with `memo` on every output.
+    fn transaction_with_memo(
+        fvk: &orchard::keys::FullViewingKey,
+        spend: u64,
+        outputs: &[u64],
+        expiry: u32,
+        memo: MemoBytes,
+    ) -> PcztPackage {
         let recipient = fvk.address_at(0u32, orchard::keys::Scope::External);
         let rho = orchard::note::Rho::from_bytes(&[9u8; 32]).unwrap();
         let rseed = orchard::note::RandomSeed::from_bytes([7u8; 32], &rho).unwrap();
@@ -698,7 +774,7 @@ mod delegation_tests {
                     None,
                     recipient,
                     Zatoshis::const_from_u64(*value),
-                    MemoBytes::empty(),
+                    memo.clone(),
                 )
                 .unwrap();
         }
@@ -730,6 +806,48 @@ mod delegation_tests {
 
     fn delegation(fvk: &orchard::keys::FullViewingKey) -> PcztPackage {
         transaction(fvk, DELEGATION_NOTE_VALUE, &[0], 0)
+    }
+
+    /// A delegation reads back the memo the voting crate writes for a
+    /// signer, round name and weight included; any other transaction has
+    /// none to read.
+    #[tokio::test]
+    async fn a_delegation_states_its_round_and_weight() -> Result<()> {
+        let (_db, _account, fvk) = group().await?;
+        let text = zcash_voting::delegate::display_memo("FROST Group Poll", 150_000_001);
+        let memo = MemoBytes::from_bytes(text.as_bytes()).unwrap();
+        let package = transaction_with_memo(&fvk, DELEGATION_NOTE_VALUE, &[0], 0, memo.clone());
+        let read = delegation_memo(&parsed(&package)).expect("the memo of a delegation");
+        assert_eq!(read, text);
+        assert_eq!(
+            parse_delegation_memo(&read),
+            Some(("FROST Group Poll".to_owned(), 150_000_001))
+        );
+        let summary = crate::api::frost::voting_delegation_summary(&package).unwrap();
+        assert_eq!(summary.round_name.as_deref(), Some("FROST Group Poll"));
+        assert_eq!(summary.weight, Some(150_000_001));
+        // A delegation without the voting memo is still one, with nothing stated.
+        let bare = crate::api::frost::voting_delegation_summary(&delegation(&fvk)).unwrap();
+        assert_eq!((bare.round_name, bare.weight), (None, None));
+        let payment = transaction_with_memo(&fvk, 10_000, &[5_000], 3_600_000, memo);
+        assert_eq!(delegation_memo(&parsed(&payment)), None);
+        assert_eq!(crate::api::frost::voting_delegation_summary(&payment), None);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_voting_crate_memo_form_parses() {
+        let text = zcash_voting::delegate::display_memo("Poll. With dots", 7);
+        assert_eq!(
+            parse_delegation_memo(&text),
+            Some(("Poll. With dots".to_owned(), 7))
+        );
+        assert_eq!(parse_delegation_memo("hello"), None);
+        assert_eq!(parse_delegation_memo(&text.replace(" ZEC.", " ZEC")), None);
+        assert_eq!(
+            parse_delegation_memo(&text.replace(".00000007", ".7")),
+            None
+        );
     }
 
     fn parsed(package: &PcztPackage) -> Pczt {

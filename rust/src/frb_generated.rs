@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1234344809;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1708905753;
 
 // Section: executor
 
@@ -10871,6 +10871,37 @@ fn wire__crate__api__voting_drive__voting_delegation_requests_impl(
         },
     )
 }
+fn wire__crate__api__frost__voting_delegation_summary_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "voting_delegation_summary",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_pczt = <crate::api::pay::PcztPackage>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Result::<_, ()>::Ok(crate::api::frost::voting_delegation_summary(&api_pczt))?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__voting__voting_load_selections_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -12919,6 +12950,19 @@ impl SseDecode for Option<u8> {
     }
 }
 
+impl SseDecode for Option<crate::api::frost::VotingDelegationSummary> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::frost::VotingDelegationSummary>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::voting_drive::VotingDriveStatus> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13875,6 +13919,20 @@ impl SseDecode for crate::api::voting_drive::VotingDelegationRequest {
     }
 }
 
+impl SseDecode for crate::api::frost::VotingDelegationSummary {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_memo = <Option<String>>::sse_decode(deserializer);
+        let mut var_roundName = <Option<String>>::sse_decode(deserializer);
+        let mut var_weight = <Option<u64>>::sse_decode(deserializer);
+        return crate::api::frost::VotingDelegationSummary {
+            memo: var_memo,
+            round_name: var_roundName,
+            weight: var_weight,
+        };
+    }
+}
+
 impl SseDecode for crate::api::voting_drive::VotingDriveStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14432,26 +14490,26 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        211 => {
+        212 => {
             wire__crate__api__voting__voting_load_selections_impl(port, ptr, rust_vec_len, data_len)
         }
-        212 => wire__crate__api__voting_drive__voting_prepare_round_impl(
+        213 => wire__crate__api__voting_drive__voting_prepare_round_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        213 => wire__crate__api__voting__voting_round_list_impl(port, ptr, rust_vec_len, data_len),
-        214 => wire__crate__api__voting_drive__voting_round_standing_impl(
+        214 => wire__crate__api__voting__voting_round_list_impl(port, ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__voting_drive__voting_round_standing_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        215 => {
+        216 => {
             wire__crate__api__voting__voting_save_selection_impl(port, ptr, rust_vec_len, data_len)
         }
-        216 => wire__crate__api__voting_drive__voting_sign_delegation_impl(
+        217 => wire__crate__api__voting_drive__voting_sign_delegation_impl(
             port,
             ptr,
             rust_vec_len,
@@ -14527,6 +14585,7 @@ fn pde_ffi_dispatcher_sync_impl(
         208 => {
             wire__crate__api__openalias__validate_zcash_address_impl(ptr, rust_vec_len, data_len)
         }
+        211 => wire__crate__api__frost__voting_delegation_summary_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -16331,6 +16390,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::voting_drive::VotingDelegatio
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::frost::VotingDelegationSummary {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.memo.into_into_dart().into_dart(),
+            self.round_name.into_into_dart().into_dart(),
+            self.weight.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::frost::VotingDelegationSummary
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::frost::VotingDelegationSummary>
+    for crate::api::frost::VotingDelegationSummary
+{
+    fn into_into_dart(self) -> crate::api::frost::VotingDelegationSummary {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::voting_drive::VotingDriveStatus {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -17763,6 +17844,16 @@ impl SseEncode for Option<u8> {
     }
 }
 
+impl SseEncode for Option<crate::api::frost::VotingDelegationSummary> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::frost::VotingDelegationSummary>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::voting_drive::VotingDriveStatus> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -18445,6 +18536,15 @@ impl SseEncode for crate::api::voting_drive::VotingDelegationRequest {
         <u64>::sse_encode(self.eligible_weight_zatoshi, serializer);
         <String>::sse_encode(self.display_memo, serializer);
         <crate::api::pay::PcztPackage>::sse_encode(self.package, serializer);
+    }
+}
+
+impl SseEncode for crate::api::frost::VotingDelegationSummary {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.memo, serializer);
+        <Option<String>>::sse_encode(self.round_name, serializer);
+        <Option<u64>>::sse_encode(self.weight, serializer);
     }
 }
 

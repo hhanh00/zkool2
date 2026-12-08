@@ -362,6 +362,38 @@ pub async fn check_group_pczt(account: u32, pczt: &PcztPackage, c: &Coin) -> Res
     crate::frost::sign::check_group_pczt(&mut *connection, account, pczt).await
 }
 
+/// What a voting delegation asks the group to sign (#1341), for the page a
+/// member loads it on: the memo of its output, and the round and weight the
+/// memo states when it has the voting crate's form.
+#[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VotingDelegationSummary {
+    /// None when the output does not decrypt.
+    pub memo: Option<String>,
+    pub round_name: Option<String>,
+    /// Zatoshis.
+    pub weight: Option<u64>,
+}
+
+/// The summary of [pczt] when it is a voting delegation, else None.
+#[cfg_attr(feature = "flutter", frb(sync))]
+pub fn voting_delegation_summary(pczt: &PcztPackage) -> Option<VotingDelegationSummary> {
+    let pczt = pczt::Pczt::parse(&pczt.pczt).ok()?;
+    if !crate::frost::sign::is_voting_delegation(&pczt) {
+        return None;
+    }
+    let memo = crate::frost::sign::delegation_memo(&pczt);
+    let (round_name, weight) = memo
+        .as_deref()
+        .and_then(crate::frost::sign::parse_delegation_memo)
+        .unzip();
+    Some(VotingDelegationSummary {
+        memo,
+        round_name,
+        weight,
+    })
+}
+
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn is_signing_in_progress(c: &Coin) -> Result<bool> {
     let mut connection = c.get_connection().await?;
