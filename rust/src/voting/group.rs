@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_with::{hex::Hex, serde_as};
 use sqlx::{sqlite::SqliteRow, Connection as _, Row, SqliteConnection};
 
+use crate::api::pay::{pczt_config, PcztPackage};
+
 /// This wallet's part in a group voting session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionRole {
@@ -442,6 +444,140 @@ pub async fn coordinator_hotkey(
     Ok(hotkey)
 }
 
+/// The signing request of one delegation bundle: what the group signs for
+/// it in a FROST session (#1341).
+#[derive(Clone, Debug)]
+pub struct BundleRequest {
+    pub bundle_index: u32,
+    /// Delegated weight in zatoshis.
+    pub weight: u64,
+    /// The redacted delegation PCZT, packed for the signers.
+    pub package: PcztPackage,
+}
+
+/// The coordinator's session for `round_id`. A member's session, or none,
+/// is an error: only the coordinator delegates.
+async fn coordinator_session_id(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+) -> Result<u32> {
+    let (id_session, role): (u32, u8) = sqlx::query_as(
+        "SELECT id_session, role FROM voting_sessions WHERE account = ? AND round_id = ?",
+    )
+    .bind(account)
+    .bind(round_id)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or_else(|| anyhow!("the group has no voting session for round {round_id}"))?;
+    ensure!(
+        SessionRole::from_db(role)? == SessionRole::Coordinator,
+        "this wallet is a member of the group's vote in this round; only the coordinator delegates"
+    );
+    Ok(id_session)
+}
+
+/// Records the delegation the coordinator asks the group to sign for
+/// `round_id`: `bundle_count` bundles, of which `requests` are still owed a
+/// signature. A bundle missing from `requests` already has its signature in
+/// the sidecar and is marked signed; a bundle past the count no longer
+/// exists and is dropped. A signed bundle keeps its row as it is.
+pub async fn record_bundle_requests(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+    bundle_count: u32,
+    requests: &[BundleRequest],
+) -> Result<()> {
+    let mut tx = crate::db::begin_immediate(&mut *connection).await?;
+    let session = coordinator_session_id(&mut tx, account, round_id).await?;
+    sqlx::query("DELETE FROM voting_session_bundles WHERE session = ? AND bundle_index >= ?")
+        .bind(session)
+        .bind(bundle_count)
+        .execute(&mut *tx)
+        .await?;
+    for bundle_index in 0..bundle_count {
+        if requests.iter().any(|r| r.bundle_index == bundle_index) {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE voting_session_bundles SET signing_state = ?
+            WHERE session = ? AND bundle_index = ?",
+        )
+        .bind(BundleSigningState::Signed.to_db())
+        .bind(session)
+        .bind(bundle_index)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for request in requests {
+        ensure!(
+            request.bundle_index < bundle_count,
+            "bundle {} is past the round's {bundle_count} bundles",
+            request.bundle_index
+        );
+        let packed = bincode::encode_to_vec(&request.package, pczt_config())?;
+        sqlx::query(
+            "INSERT INTO voting_session_bundles
+            (session, bundle_index, weight, signing_state, request)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (session, bundle_index) DO UPDATE
+            SET weight = excluded.weight, request = excluded.request
+            WHERE signing_state != ?",
+        )
+        .bind(session)
+        .bind(request.bundle_index)
+        .bind(i64::try_from(request.weight)?)
+        .bind(BundleSigningState::Pending.to_db())
+        .bind(packed)
+        .bind(BundleSigningState::Signed.to_db())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The coordinator's delegation bundles for `round_id` with their signing
+/// requests, in bundle order; none when the wallet has no session for it.
+pub async fn bundle_requests(
+    connection: &mut SqliteConnection,
+    account: u32,
+    round_id: &str,
+) -> Result<Vec<(SessionBundle, Option<PcztPackage>)>> {
+    let rows = sqlx::query(
+        "SELECT b.bundle_index, b.weight, b.van_comm_rand, b.signing_state, b.request
+        FROM voting_session_bundles b
+        JOIN voting_sessions s ON s.id_session = b.session
+        WHERE s.account = ? AND s.round_id = ? AND s.role = ?
+        ORDER BY b.bundle_index",
+    )
+    .bind(account)
+    .bind(round_id)
+    .bind(SessionRole::Coordinator.to_db())
+    .fetch_all(&mut *connection)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let bundle = SessionBundle {
+                bundle_index: row.get(0),
+                weight: u64::try_from(row.get::<i64, _>(1))?,
+                van_comm_rand: row.get(2),
+                signing_state: BundleSigningState::from_db(row.get(3))?,
+            };
+            let package = row
+                .get::<Option<Vec<u8>>, _>(4)
+                .map(|packed| decode_package(&packed))
+                .transpose()?;
+            Ok((bundle, package))
+        })
+        .collect()
+}
+
+fn decode_package(packed: &[u8]) -> Result<PcztPackage> {
+    Ok(bincode::decode_from_slice(packed, pczt_config())?.0)
+}
+
 /// Personalization of the digest that stands in for a seed fingerprint for
 /// a FROST group account.
 const GROUP_ID_PERSONALIZATION: &[u8; 16] = b"ZkoolFrostVoteId";
@@ -787,6 +923,122 @@ mod tests {
             err.to_string().contains("only the coordinator votes"),
             "{err}"
         );
+        Ok(())
+    }
+
+    fn package(tag: u8) -> PcztPackage {
+        PcztPackage {
+            pczt: vec![tag; 4],
+            n_spends: [0, 0, 0, 1],
+            sapling_indices: vec![],
+            orchard_indices: vec![],
+            ironwood_indices: vec![0],
+            can_sign: true,
+            can_broadcast: false,
+            price: None,
+            category: None,
+            is_issuance: false,
+        }
+    }
+
+    fn request(bundle_index: u32, tag: u8) -> BundleRequest {
+        BundleRequest {
+            bundle_index,
+            weight: 1_000_000 * (u64::from(bundle_index) + 1),
+            package: package(tag),
+        }
+    }
+
+    async fn states(
+        db: &mut SqliteConnection,
+        account: u32,
+    ) -> Result<Vec<(u32, BundleSigningState, Option<u8>)>> {
+        Ok(bundle_requests(db, account, "aa01")
+            .await?
+            .into_iter()
+            .map(|(bundle, package)| {
+                (
+                    bundle.bundle_index,
+                    bundle.signing_state,
+                    package.map(|p| p.pczt[0]),
+                )
+            })
+            .collect())
+    }
+
+    /// The coordinator keeps a request per owed bundle; a later preparation
+    /// marks the bundles signed in the meantime and drops the ones past the
+    /// round's count, and never touches a signed bundle's row.
+    #[tokio::test]
+    async fn the_coordinator_keeps_a_request_per_owed_bundle() -> Result<()> {
+        use BundleSigningState::*;
+        let mut db = wallet().await?;
+        let account = account(&mut db, 0).await?;
+        coordinator_hotkey(&mut db, account, "aa01", zcash_voting::Network::Regtest).await?;
+
+        record_bundle_requests(
+            &mut db,
+            account,
+            "aa01",
+            3,
+            &[request(0, 1), request(1, 2), request(2, 3)],
+        )
+        .await?;
+        assert_eq!(
+            states(&mut db, account).await?,
+            vec![
+                (0, Pending, Some(1)),
+                (1, Pending, Some(2)),
+                (2, Pending, Some(3))
+            ]
+        );
+        let (bundle, _) = &bundle_requests(&mut db, account, "aa01").await?[1];
+        assert_eq!(bundle.weight, 2_000_000);
+
+        // Bundle 0 got its signature; the layout shrank to two bundles; a
+        // rebuilt request replaces the old one.
+        record_bundle_requests(&mut db, account, "aa01", 2, &[request(1, 9)]).await?;
+        assert_eq!(
+            states(&mut db, account).await?,
+            vec![(0, Signed, Some(1)), (1, Pending, Some(9))]
+        );
+
+        // A signed bundle's row is final.
+        record_bundle_requests(&mut db, account, "aa01", 2, &[request(0, 7), request(1, 9)])
+            .await?;
+        assert_eq!(
+            states(&mut db, account).await?,
+            vec![(0, Signed, Some(1)), (1, Pending, Some(9))]
+        );
+
+        assert!(
+            record_bundle_requests(&mut db, account, "aa01", 1, &[request(1, 9)])
+                .await
+                .is_err()
+        );
+        assert!(bundle_requests(&mut db, account, "bb02").await?.is_empty());
+        Ok(())
+    }
+
+    /// Only the coordinator delegates.
+    #[tokio::test]
+    async fn a_member_or_a_missing_session_keeps_no_request() -> Result<()> {
+        let mut db = wallet().await?;
+        let account = account(&mut db, 0).await?;
+        let err = record_bundle_requests(&mut db, account, "aa01", 1, &[request(0, 1)])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no voting session"), "{err}");
+
+        store_session(&mut db, account, &revealed_member_session("aa01")).await?;
+        let err = record_bundle_requests(&mut db, account, "aa01", 1, &[request(0, 1)])
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("only the coordinator delegates"),
+            "{err}"
+        );
+        assert!(bundle_requests(&mut db, account, "aa01").await?.is_empty());
         Ok(())
     }
 

@@ -676,10 +676,16 @@ pub async fn create_schema(connection: &mut SqliteConnection) -> Result<()> {
         weight INTEGER NOT NULL,
         van_comm_rand BLOB,
         signing_state INTEGER NOT NULL,
+        request BLOB,
         PRIMARY KEY (session, bundle_index))",
     )
     .execute(&mut *connection)
     .await?;
+    // The coordinator's signing request for the bundle (#1341), added after
+    // the table first shipped in development builds.
+    let _ = sqlx::query("ALTER TABLE voting_session_bundles ADD COLUMN request BLOB")
+        .execute(&mut *connection)
+        .await;
 
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS voting_session_choices (

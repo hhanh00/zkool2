@@ -13,6 +13,459 @@ part of 'voting_drive.dart';
 T _$identity<T>(T value) => value;
 
 /// @nodoc
+mixin _$VotingDelegationRequest {
+  int get bundleIndex;
+  int get bundleCount;
+  BigInt get delegatedWeightZatoshi;
+  BigInt get eligibleWeightZatoshi;
+  String get displayMemo;
+  PcztPackage get package;
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  $VotingDelegationRequestCopyWith<VotingDelegationRequest> get copyWith =>
+      _$VotingDelegationRequestCopyWithImpl<VotingDelegationRequest>(
+          this as VotingDelegationRequest, _$identity);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is VotingDelegationRequest &&
+            (identical(other.bundleIndex, bundleIndex) ||
+                other.bundleIndex == bundleIndex) &&
+            (identical(other.bundleCount, bundleCount) ||
+                other.bundleCount == bundleCount) &&
+            (identical(other.delegatedWeightZatoshi, delegatedWeightZatoshi) ||
+                other.delegatedWeightZatoshi == delegatedWeightZatoshi) &&
+            (identical(other.eligibleWeightZatoshi, eligibleWeightZatoshi) ||
+                other.eligibleWeightZatoshi == eligibleWeightZatoshi) &&
+            (identical(other.displayMemo, displayMemo) ||
+                other.displayMemo == displayMemo) &&
+            (identical(other.package, package) || other.package == package));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, bundleIndex, bundleCount,
+      delegatedWeightZatoshi, eligibleWeightZatoshi, displayMemo, package);
+
+  @override
+  String toString() {
+    return 'VotingDelegationRequest(bundleIndex: $bundleIndex, bundleCount: $bundleCount, delegatedWeightZatoshi: $delegatedWeightZatoshi, eligibleWeightZatoshi: $eligibleWeightZatoshi, displayMemo: $displayMemo, package: $package)';
+  }
+}
+
+/// @nodoc
+abstract mixin class $VotingDelegationRequestCopyWith<$Res> {
+  factory $VotingDelegationRequestCopyWith(VotingDelegationRequest value,
+          $Res Function(VotingDelegationRequest) _then) =
+      _$VotingDelegationRequestCopyWithImpl;
+  @useResult
+  $Res call(
+      {int bundleIndex,
+      int bundleCount,
+      BigInt delegatedWeightZatoshi,
+      BigInt eligibleWeightZatoshi,
+      String displayMemo,
+      PcztPackage package});
+
+  $PcztPackageCopyWith<$Res> get package;
+}
+
+/// @nodoc
+class _$VotingDelegationRequestCopyWithImpl<$Res>
+    implements $VotingDelegationRequestCopyWith<$Res> {
+  _$VotingDelegationRequestCopyWithImpl(this._self, this._then);
+
+  final VotingDelegationRequest _self;
+  final $Res Function(VotingDelegationRequest) _then;
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? bundleIndex = null,
+    Object? bundleCount = null,
+    Object? delegatedWeightZatoshi = null,
+    Object? eligibleWeightZatoshi = null,
+    Object? displayMemo = null,
+    Object? package = null,
+  }) {
+    return _then(_self.copyWith(
+      bundleIndex: null == bundleIndex
+          ? _self.bundleIndex
+          : bundleIndex // ignore: cast_nullable_to_non_nullable
+              as int,
+      bundleCount: null == bundleCount
+          ? _self.bundleCount
+          : bundleCount // ignore: cast_nullable_to_non_nullable
+              as int,
+      delegatedWeightZatoshi: null == delegatedWeightZatoshi
+          ? _self.delegatedWeightZatoshi
+          : delegatedWeightZatoshi // ignore: cast_nullable_to_non_nullable
+              as BigInt,
+      eligibleWeightZatoshi: null == eligibleWeightZatoshi
+          ? _self.eligibleWeightZatoshi
+          : eligibleWeightZatoshi // ignore: cast_nullable_to_non_nullable
+              as BigInt,
+      displayMemo: null == displayMemo
+          ? _self.displayMemo
+          : displayMemo // ignore: cast_nullable_to_non_nullable
+              as String,
+      package: null == package
+          ? _self.package
+          : package // ignore: cast_nullable_to_non_nullable
+              as PcztPackage,
+    ));
+  }
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @override
+  @pragma('vm:prefer-inline')
+  $PcztPackageCopyWith<$Res> get package {
+    return $PcztPackageCopyWith<$Res>(_self.package, (value) {
+      return _then(_self.copyWith(package: value));
+    });
+  }
+}
+
+/// Adds pattern-matching-related methods to [VotingDelegationRequest].
+extension VotingDelegationRequestPatterns on VotingDelegationRequest {
+  /// A variant of `map` that fallback to returning `orElse`.
+  ///
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case final Subclass value:
+  ///     return ...;
+  ///   case _:
+  ///     return orElse();
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult maybeMap<TResult extends Object?>(
+    TResult Function(_VotingDelegationRequest value)? $default, {
+    required TResult orElse(),
+  }) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest() when $default != null:
+        return $default(_that);
+      case _:
+        return orElse();
+    }
+  }
+
+  /// A `switch`-like method, using callbacks.
+  ///
+  /// Callbacks receives the raw object, upcasted.
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case final Subclass value:
+  ///     return ...;
+  ///   case final Subclass2 value:
+  ///     return ...;
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult map<TResult extends Object?>(
+    TResult Function(_VotingDelegationRequest value) $default,
+  ) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest():
+        return $default(_that);
+    }
+  }
+
+  /// A variant of `map` that fallback to returning `null`.
+  ///
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case final Subclass value:
+  ///     return ...;
+  ///   case _:
+  ///     return null;
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult? mapOrNull<TResult extends Object?>(
+    TResult? Function(_VotingDelegationRequest value)? $default,
+  ) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest() when $default != null:
+        return $default(_that);
+      case _:
+        return null;
+    }
+  }
+
+  /// A variant of `when` that fallback to an `orElse` callback.
+  ///
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case Subclass(:final field):
+  ///     return ...;
+  ///   case _:
+  ///     return orElse();
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult maybeWhen<TResult extends Object?>(
+    TResult Function(
+            int bundleIndex,
+            int bundleCount,
+            BigInt delegatedWeightZatoshi,
+            BigInt eligibleWeightZatoshi,
+            String displayMemo,
+            PcztPackage package)?
+        $default, {
+    required TResult orElse(),
+  }) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest() when $default != null:
+        return $default(
+            _that.bundleIndex,
+            _that.bundleCount,
+            _that.delegatedWeightZatoshi,
+            _that.eligibleWeightZatoshi,
+            _that.displayMemo,
+            _that.package);
+      case _:
+        return orElse();
+    }
+  }
+
+  /// A `switch`-like method, using callbacks.
+  ///
+  /// As opposed to `map`, this offers destructuring.
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case Subclass(:final field):
+  ///     return ...;
+  ///   case Subclass2(:final field2):
+  ///     return ...;
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult when<TResult extends Object?>(
+    TResult Function(
+            int bundleIndex,
+            int bundleCount,
+            BigInt delegatedWeightZatoshi,
+            BigInt eligibleWeightZatoshi,
+            String displayMemo,
+            PcztPackage package)
+        $default,
+  ) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest():
+        return $default(
+            _that.bundleIndex,
+            _that.bundleCount,
+            _that.delegatedWeightZatoshi,
+            _that.eligibleWeightZatoshi,
+            _that.displayMemo,
+            _that.package);
+    }
+  }
+
+  /// A variant of `when` that fallback to returning `null`
+  ///
+  /// It is equivalent to doing:
+  /// ```dart
+  /// switch (sealedClass) {
+  ///   case Subclass(:final field):
+  ///     return ...;
+  ///   case _:
+  ///     return null;
+  /// }
+  /// ```
+
+  @optionalTypeArgs
+  TResult? whenOrNull<TResult extends Object?>(
+    TResult? Function(
+            int bundleIndex,
+            int bundleCount,
+            BigInt delegatedWeightZatoshi,
+            BigInt eligibleWeightZatoshi,
+            String displayMemo,
+            PcztPackage package)?
+        $default,
+  ) {
+    final _that = this;
+    switch (_that) {
+      case _VotingDelegationRequest() when $default != null:
+        return $default(
+            _that.bundleIndex,
+            _that.bundleCount,
+            _that.delegatedWeightZatoshi,
+            _that.eligibleWeightZatoshi,
+            _that.displayMemo,
+            _that.package);
+      case _:
+        return null;
+    }
+  }
+}
+
+/// @nodoc
+
+class _VotingDelegationRequest implements VotingDelegationRequest {
+  const _VotingDelegationRequest(
+      {required this.bundleIndex,
+      required this.bundleCount,
+      required this.delegatedWeightZatoshi,
+      required this.eligibleWeightZatoshi,
+      required this.displayMemo,
+      required this.package});
+
+  @override
+  final int bundleIndex;
+  @override
+  final int bundleCount;
+  @override
+  final BigInt delegatedWeightZatoshi;
+  @override
+  final BigInt eligibleWeightZatoshi;
+  @override
+  final String displayMemo;
+  @override
+  final PcztPackage package;
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @override
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  _$VotingDelegationRequestCopyWith<_VotingDelegationRequest> get copyWith =>
+      __$VotingDelegationRequestCopyWithImpl<_VotingDelegationRequest>(
+          this, _$identity);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _VotingDelegationRequest &&
+            (identical(other.bundleIndex, bundleIndex) ||
+                other.bundleIndex == bundleIndex) &&
+            (identical(other.bundleCount, bundleCount) ||
+                other.bundleCount == bundleCount) &&
+            (identical(other.delegatedWeightZatoshi, delegatedWeightZatoshi) ||
+                other.delegatedWeightZatoshi == delegatedWeightZatoshi) &&
+            (identical(other.eligibleWeightZatoshi, eligibleWeightZatoshi) ||
+                other.eligibleWeightZatoshi == eligibleWeightZatoshi) &&
+            (identical(other.displayMemo, displayMemo) ||
+                other.displayMemo == displayMemo) &&
+            (identical(other.package, package) || other.package == package));
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, bundleIndex, bundleCount,
+      delegatedWeightZatoshi, eligibleWeightZatoshi, displayMemo, package);
+
+  @override
+  String toString() {
+    return 'VotingDelegationRequest(bundleIndex: $bundleIndex, bundleCount: $bundleCount, delegatedWeightZatoshi: $delegatedWeightZatoshi, eligibleWeightZatoshi: $eligibleWeightZatoshi, displayMemo: $displayMemo, package: $package)';
+  }
+}
+
+/// @nodoc
+abstract mixin class _$VotingDelegationRequestCopyWith<$Res>
+    implements $VotingDelegationRequestCopyWith<$Res> {
+  factory _$VotingDelegationRequestCopyWith(_VotingDelegationRequest value,
+          $Res Function(_VotingDelegationRequest) _then) =
+      __$VotingDelegationRequestCopyWithImpl;
+  @override
+  @useResult
+  $Res call(
+      {int bundleIndex,
+      int bundleCount,
+      BigInt delegatedWeightZatoshi,
+      BigInt eligibleWeightZatoshi,
+      String displayMemo,
+      PcztPackage package});
+
+  @override
+  $PcztPackageCopyWith<$Res> get package;
+}
+
+/// @nodoc
+class __$VotingDelegationRequestCopyWithImpl<$Res>
+    implements _$VotingDelegationRequestCopyWith<$Res> {
+  __$VotingDelegationRequestCopyWithImpl(this._self, this._then);
+
+  final _VotingDelegationRequest _self;
+  final $Res Function(_VotingDelegationRequest) _then;
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @override
+  @pragma('vm:prefer-inline')
+  $Res call({
+    Object? bundleIndex = null,
+    Object? bundleCount = null,
+    Object? delegatedWeightZatoshi = null,
+    Object? eligibleWeightZatoshi = null,
+    Object? displayMemo = null,
+    Object? package = null,
+  }) {
+    return _then(_VotingDelegationRequest(
+      bundleIndex: null == bundleIndex
+          ? _self.bundleIndex
+          : bundleIndex // ignore: cast_nullable_to_non_nullable
+              as int,
+      bundleCount: null == bundleCount
+          ? _self.bundleCount
+          : bundleCount // ignore: cast_nullable_to_non_nullable
+              as int,
+      delegatedWeightZatoshi: null == delegatedWeightZatoshi
+          ? _self.delegatedWeightZatoshi
+          : delegatedWeightZatoshi // ignore: cast_nullable_to_non_nullable
+              as BigInt,
+      eligibleWeightZatoshi: null == eligibleWeightZatoshi
+          ? _self.eligibleWeightZatoshi
+          : eligibleWeightZatoshi // ignore: cast_nullable_to_non_nullable
+              as BigInt,
+      displayMemo: null == displayMemo
+          ? _self.displayMemo
+          : displayMemo // ignore: cast_nullable_to_non_nullable
+              as String,
+      package: null == package
+          ? _self.package
+          : package // ignore: cast_nullable_to_non_nullable
+              as PcztPackage,
+    ));
+  }
+
+  /// Create a copy of VotingDelegationRequest
+  /// with the given fields replaced by the non-null parameter values.
+  @override
+  @pragma('vm:prefer-inline')
+  $PcztPackageCopyWith<$Res> get package {
+    return $PcztPackageCopyWith<$Res>(_self.package, (value) {
+      return _then(_self.copyWith(package: value));
+    });
+  }
+}
+
+/// @nodoc
 mixin _$VotingDriveStatus {
   String get roundId;
   String get phase;

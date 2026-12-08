@@ -240,6 +240,16 @@ impl Mutation {
         crate::graphql::voting::submit_vote(id_account, round_id, selections, context).await
     }
 
+    /// Builds the delegation a FROST group signs for the round: one PCZT per
+    /// bundle not yet signed, for `frostSign` on every member.
+    async fn prepare_voting_delegation(
+        id_account: i32,
+        round_id: String,
+        context: &Context,
+    ) -> FieldResult<Vec<crate::graphql::voting::VotingDelegationBundle>> {
+        crate::graphql::voting::prepare_delegation(id_account, round_id, context).await
+    }
+
     async fn create_account(new_account: NewAccount, context: &Context) -> FieldResult<i32> {
         check_admin_auth(context)?;
         // GraphQL integers are signed; a negative one is refused here

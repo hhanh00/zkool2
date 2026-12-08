@@ -106,6 +106,16 @@ impl Query {
         crate::graphql::voting::submission_status(id_account, round_id, context).await
     }
 
+    /// The delegation bundles a FROST group signs for the round, with the
+    /// PCZT each member passes to `frostSign`.
+    async fn voting_delegation_requests(
+        id_account: i32,
+        round_id: String,
+        context: &Context,
+    ) -> FieldResult<Vec<crate::graphql::voting::VotingDelegationBundle>> {
+        crate::graphql::voting::delegation_requests(id_account, round_id, context).await
+    }
+
     async fn accounts(
         account_filter: Option<AccountFilter>,
         context: &Context,

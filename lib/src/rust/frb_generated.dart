@@ -99,7 +99,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => 610398661;
+  int get rustContentHash => 985088568;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -781,6 +781,14 @@ abstract class RustLibApi extends BaseApi {
       required int proposalId,
       required int account,
       required Coin c});
+
+  Future<List<VotingDelegationRequest>>
+      crateApiVotingDriveVotingDelegationRequests(
+          {required String roundId,
+          required String lightwalletdUrl,
+          required String roundName,
+          required int account,
+          required Coin c});
 
   Future<List<VotingSelection>> crateApiVotingVotingLoadSelections(
       {required String roundId, required int account, required Coin c});
@@ -6761,6 +6769,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<VotingDelegationRequest>>
+      crateApiVotingDriveVotingDelegationRequests(
+          {required String roundId,
+          required String lightwalletdUrl,
+          required String roundName,
+          required int account,
+          required Coin c}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(roundId, serializer);
+        sse_encode_String(lightwalletdUrl, serializer);
+        sse_encode_String(roundName, serializer);
+        sse_encode_u_32(account, serializer);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 210, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_list_voting_delegation_request,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiVotingDriveVotingDelegationRequestsConstMeta,
+      argValues: [roundId, lightwalletdUrl, roundName, account, c],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiVotingDriveVotingDelegationRequestsConstMeta =>
+      const TaskConstMeta(
+        debugName: "voting_delegation_requests",
+        argNames: ["roundId", "lightwalletdUrl", "roundName", "account", "c"],
+      );
+
+  @override
   Future<List<VotingSelection>> crateApiVotingVotingLoadSelections(
       {required String roundId, required int account, required Coin c}) {
     return handler.executeNormal(NormalTask(
@@ -6771,7 +6815,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 210, port: port_);
+            funcId: 211, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_voting_selection,
@@ -6806,7 +6850,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 211, port: port_);
+            funcId: 212, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_voting_eligibility_preview,
@@ -6834,7 +6878,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 212, port: port_);
+            funcId: 213, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_voting_round_list_item,
@@ -6867,7 +6911,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 213, port: port_);
+            funcId: 214, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_voting_round_standing,
@@ -6904,7 +6948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 214, port: port_);
+            funcId: 215, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -8017,6 +8061,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<VotingDelegationRequest> dco_decode_list_voting_delegation_request(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_voting_delegation_request)
+        .toList();
+  }
+
+  @protected
   List<VotingProposalListItem> dco_decode_list_voting_proposal_list_item(
       dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -9067,6 +9120,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   UsizeArray4 dco_decode_usize_array_4(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return UsizeArray4(dco_decode_list_prim_usize_strict(raw));
+  }
+
+  @protected
+  VotingDelegationRequest dco_decode_voting_delegation_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return VotingDelegationRequest(
+      bundleIndex: dco_decode_u_32(arr[0]),
+      bundleCount: dco_decode_u_32(arr[1]),
+      delegatedWeightZatoshi: dco_decode_u_64(arr[2]),
+      eligibleWeightZatoshi: dco_decode_u_64(arr[3]),
+      displayMemo: dco_decode_String(arr[4]),
+      package: dco_decode_pczt_package(arr[5]),
+    );
   }
 
   @protected
@@ -10439,6 +10508,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<VotingDelegationRequest> sse_decode_list_voting_delegation_request(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <VotingDelegationRequest>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_voting_delegation_request(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<VotingProposalListItem> sse_decode_list_voting_proposal_list_item(
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -11666,6 +11748,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_usize_strict(deserializer);
     return UsizeArray4(inner);
+  }
+
+  @protected
+  VotingDelegationRequest sse_decode_voting_delegation_request(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bundleIndex = sse_decode_u_32(deserializer);
+    var var_bundleCount = sse_decode_u_32(deserializer);
+    var var_delegatedWeightZatoshi = sse_decode_u_64(deserializer);
+    var var_eligibleWeightZatoshi = sse_decode_u_64(deserializer);
+    var var_displayMemo = sse_decode_String(deserializer);
+    var var_package = sse_decode_pczt_package(deserializer);
+    return VotingDelegationRequest(
+        bundleIndex: var_bundleIndex,
+        bundleCount: var_bundleCount,
+        delegatedWeightZatoshi: var_delegatedWeightZatoshi,
+        eligibleWeightZatoshi: var_eligibleWeightZatoshi,
+        displayMemo: var_displayMemo,
+        package: var_package);
   }
 
   @protected
@@ -12967,6 +13068,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_voting_delegation_request(
+      List<VotingDelegationRequest> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_voting_delegation_request(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_voting_proposal_list_item(
       List<VotingProposalListItem> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -13868,6 +13979,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_usize_array_4(UsizeArray4 self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_usize_strict(self.inner, serializer);
+  }
+
+  @protected
+  void sse_encode_voting_delegation_request(
+      VotingDelegationRequest self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.bundleIndex, serializer);
+    sse_encode_u_32(self.bundleCount, serializer);
+    sse_encode_u_64(self.delegatedWeightZatoshi, serializer);
+    sse_encode_u_64(self.eligibleWeightZatoshi, serializer);
+    sse_encode_String(self.displayMemo, serializer);
+    sse_encode_pczt_package(self.package, serializer);
   }
 
   @protected

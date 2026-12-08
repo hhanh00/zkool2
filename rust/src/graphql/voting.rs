@@ -47,6 +47,20 @@ pub struct VotingSubmissionStatus {
     pub failures: Vec<String>,
 }
 
+/// One delegation bundle of a FROST group's vote and its signing request
+/// (#1341).
+#[derive(GraphQLObject)]
+pub struct VotingDelegationBundle {
+    pub bundle_index: i32,
+    /// Delegated weight in zatoshis.
+    pub weight: String,
+    /// pending, signing or signed.
+    pub signing_state: String,
+    /// The packed PCZT (hex) every member passes to `frostSign`; null for a
+    /// bundle signed before the request was kept.
+    pub pczt: Option<String>,
+}
+
 fn graphql_int(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
@@ -246,6 +260,64 @@ pub async fn submit_vote(
     }
 
     submission_status(id_account, round.round_id, context).await
+}
+
+/// The coordinator's delegation bundles for the round, as last prepared.
+pub async fn delegation_requests(
+    id_account: i32,
+    round_id: String,
+    context: &Context,
+) -> FieldResult<Vec<VotingDelegationBundle>> {
+    use crate::voting::group::BundleSigningState;
+    let account = authorized_account(id_account, context, false)?;
+    let mut connection = context.coin.get_connection().await?;
+    crate::voting::group::bundle_requests(&mut connection, account, &round_id)
+        .await?
+        .into_iter()
+        .map(|(bundle, package)| {
+            Ok(VotingDelegationBundle {
+                bundle_index: graphql_int(bundle.bundle_index),
+                weight: bundle.weight.to_string(),
+                signing_state: match bundle.signing_state {
+                    BundleSigningState::Pending => "pending",
+                    BundleSigningState::Signing => "signing",
+                    BundleSigningState::Signed => "signed",
+                }
+                .to_owned(),
+                pczt: package
+                    .map(|package| {
+                        bincode::encode_to_vec(&package, crate::api::pay::pczt_config())
+                            .map(hex::encode)
+                    })
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Builds the delegation a FROST group signs for the round, one request per
+/// bundle not yet signed, and returns every bundle of the round.
+pub async fn prepare_delegation(
+    id_account: i32,
+    round_id: String,
+    context: &Context,
+) -> FieldResult<Vec<VotingDelegationBundle>> {
+    let account = authorized_account(id_account, context, true)?;
+    let coin = &context.coin;
+    let round = crate::api::voting::voting_round_list(account, coin)
+        .await?
+        .into_iter()
+        .find(|round| round.round_id == round_id)
+        .ok_or_else(|| FieldError::new("Unknown voting round", juniper::Value::Null))?;
+    crate::api::voting_drive::voting_delegation_requests(
+        &round.round_id,
+        &coin.url,
+        &round.title,
+        account,
+        coin,
+    )
+    .await?;
+    delegation_requests(id_account, round.round_id, context).await
 }
 
 #[cfg(test)]
