@@ -191,6 +191,7 @@ GoRouter router(bool disclaimerAccepted, bool recoveryMode, {String? initialLoca
             state.extra as PcztPackage,
             account: state.accountId,
             coordinate: state.uri.queryParameters["coordinate"] == "1",
+            delegationRound: state.uri.queryParameters["round"],
           ),
         ),
         GoRoute(path: '/frost2', builder: (context, state) => FrostPage2(account: state.accountId)),

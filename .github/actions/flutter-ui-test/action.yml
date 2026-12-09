@@ -111,6 +111,7 @@ runs:
         path: |
           /tmp/*_flutter.log
           /tmp/graphql_*.log
+          data/voting/logs/*.log
         if-no-files-found: ignore
         retention-days: 5
 

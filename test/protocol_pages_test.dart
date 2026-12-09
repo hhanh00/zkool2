@@ -49,6 +49,10 @@ class _Api implements RustLibApi {
   @override
   ProtocolDriver crateApiFrostProtocolDriverNew() => driver;
 
+  /// The sessions here sign payments, not a voting delegation.
+  @override
+  Future<bool> crateApiFrostSigningVotingDelegation({required Coin c}) async => false;
+
   @override
   Future<FundingShortfall?> crateApiFrostFundingShortfall({required Coin c}) async =>
       FundingShortfall(account: 1, balance: BigInt.from(50000), messageCost: BigInt.from(10000));

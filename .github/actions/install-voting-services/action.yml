@@ -1,0 +1,106 @@
+name: Install voting services
+description: >
+  Install and cache the coin-weighted voting services under tools/voting:
+  svoted, nf-server, grpcurl and voting-config, plus a vote-sdk checkout at
+  tools/voting/vote-sdk for its init script and protos. tests/tools/voting_stack.sh
+  and the e2e voting scripts run them from there.
+
+inputs:
+  build:
+    description: Allow building missing services (shared build job only)
+    required: false
+    default: 'false'
+  svoted-version:
+    description: vote-sdk release tag for svoted, voting-config and the protos
+    required: false
+    default: v1.6.1-rc.6
+  nf-server-repository:
+    description: GitHub repository of nf-server
+    required: false
+    default: hhanh00/vote-nullifier-pir
+  nf-server-commit:
+    description: nf-server commit
+    required: false
+    default: 8ce99cc667282c584c05df745a2b7b446e8665ec
+
+runs:
+  using: composite
+  steps:
+    - name: Cache voting services
+      id: cache
+      uses: actions/cache/restore@v5
+      with:
+        path: tools/voting
+        key: ${{ runner.os }}-voting-services-${{ inputs.svoted-version }}-${{ inputs.nf-server-repository }}-${{ inputs.nf-server-commit }}-serve-grpcurl-voting-config-v5
+        fail-on-cache-miss: ${{ inputs.build != 'true' }}
+
+    - name: Download svoted and build nf-server
+      if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SVOTED_VERSION: ${{ inputs.svoted-version }}
+        NF_SERVER_REPOSITORY: ${{ inputs.nf-server-repository }}
+        NF_SERVER_COMMIT: ${{ inputs.nf-server-commit }}
+      run: |
+        set -euo pipefail
+        mkdir -p tools/voting
+        # The Linux amd64 release currently publishes svoted in the
+        # cosmovisor archive; the standalone archive is checksum-only.
+        svoted_archive="shielded-vote-${SVOTED_VERSION}-cosmovisor-v1-linux-amd64.tar.gz"
+        svoted_url="https://github.com/valargroup/vote-sdk/releases/download/${SVOTED_VERSION}/${svoted_archive}"
+        curl --fail --location --retry 5 -o "/tmp/${svoted_archive}" "$svoted_url"
+        curl --fail --location --retry 5 \
+          -o "/tmp/${svoted_archive}.sha256" "${svoted_url}.sha256"
+        (cd /tmp && sha256sum -c "${svoted_archive}.sha256")
+        tar -xzf "/tmp/${svoted_archive}" -C tools/voting
+        test -x tools/voting/bin/svoted
+        mv tools/voting/bin/svoted tools/voting/svoted
+        rmdir tools/voting/bin
+
+        git clone --no-checkout --filter=blob:none \
+          "https://github.com/$NF_SERVER_REPOSITORY.git" /tmp/vote-nullifier-pir
+        git -C /tmp/vote-nullifier-pir fetch --depth 1 origin "$NF_SERVER_COMMIT"
+        git -C /tmp/vote-nullifier-pir checkout --detach "$NF_SERVER_COMMIT"
+        cargo build --locked --release --manifest-path /tmp/vote-nullifier-pir/Cargo.toml -p nf-server --features serve
+        cp /tmp/vote-nullifier-pir/target/release/nf-server tools/voting/nf-server
+        GOBIN="$GITHUB_WORKSPACE/tools/voting" \
+          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+
+        # voting-config pulls the cosmos-sdk module from proxy.golang.org, so
+        # build it here, where the result is cached, instead of on every run.
+        git clone --quiet --depth 1 --branch "$SVOTED_VERSION" \
+          https://github.com/valargroup/vote-sdk.git /tmp/vote-sdk
+        go build -C /tmp/vote-sdk -o "$GITHUB_WORKSPACE/tools/voting/voting-config" ./cmd/voting-config
+
+    # Preserve the services even if a later test fails.
+    - name: Save voting services
+      if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: tools/voting
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    # Not cached: a shallow clone is quick, and the build job need not have it.
+    - name: Check out vote-sdk
+      if: inputs.build != 'true'
+      shell: bash
+      env:
+        SVOTED_VERSION: ${{ inputs.svoted-version }}
+      run: |
+        set -euo pipefail
+        git clone --quiet --depth 1 --branch "$SVOTED_VERSION" \
+          https://github.com/valargroup/vote-sdk.git tools/voting/vote-sdk
+
+    # A test that finds a service missing skips itself: fail here instead.
+    - name: Add voting services to PATH
+      if: inputs.build != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "$GITHUB_WORKSPACE/tools/voting" >> "$GITHUB_PATH"
+        "$GITHUB_WORKSPACE/tools/voting/svoted" version || \
+          "$GITHUB_WORKSPACE/tools/voting/svoted" --version
+        "$GITHUB_WORKSPACE/tools/voting/nf-server" --version
+        "$GITHUB_WORKSPACE/tools/voting/grpcurl" -version
+        test -x "$GITHUB_WORKSPACE/tools/voting/voting-config"
+        test -d "$GITHUB_WORKSPACE/tools/voting/vote-sdk/proto"

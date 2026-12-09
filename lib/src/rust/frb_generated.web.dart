@@ -318,6 +318,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_8(dynamic raw);
 
   @protected
+  VotingDelegationSummary dco_decode_box_autoadd_voting_delegation_summary(
+      dynamic raw);
+
+  @protected
   VotingDriveStatus dco_decode_box_autoadd_voting_drive_status(dynamic raw);
 
   @protected
@@ -597,6 +601,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
 
   @protected
+  VotingDelegationSummary? dco_decode_opt_box_autoadd_voting_delegation_summary(
+      dynamic raw);
+
+  @protected
   VotingDriveStatus? dco_decode_opt_box_autoadd_voting_drive_status(
       dynamic raw);
 
@@ -746,6 +754,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VotingDelegationRequest dco_decode_voting_delegation_request(dynamic raw);
+
+  @protected
+  VotingDelegationSummary dco_decode_voting_delegation_summary(dynamic raw);
 
   @protected
   VotingDriveStatus dco_decode_voting_drive_status(dynamic raw);
@@ -1017,6 +1028,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  VotingDelegationSummary sse_decode_box_autoadd_voting_delegation_summary(
+      SseDeserializer deserializer);
 
   @protected
   VotingDriveStatus sse_decode_box_autoadd_voting_drive_status(
@@ -1314,6 +1329,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
 
   @protected
+  VotingDelegationSummary? sse_decode_opt_box_autoadd_voting_delegation_summary(
+      SseDeserializer deserializer);
+
+  @protected
   VotingDriveStatus? sse_decode_opt_box_autoadd_voting_drive_status(
       SseDeserializer deserializer);
 
@@ -1467,6 +1486,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VotingDelegationRequest sse_decode_voting_delegation_request(
+      SseDeserializer deserializer);
+
+  @protected
+  VotingDelegationSummary sse_decode_voting_delegation_summary(
       SseDeserializer deserializer);
 
   @protected
@@ -1758,6 +1781,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_voting_delegation_summary(
+      VotingDelegationSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_voting_drive_status(
@@ -2076,6 +2103,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_voting_delegation_summary(
+      VotingDelegationSummary? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_voting_drive_status(
       VotingDriveStatus? self, SseSerializer serializer);
 
@@ -2238,6 +2269,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_voting_delegation_request(
       VotingDelegationRequest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_voting_delegation_summary(
+      VotingDelegationSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_voting_drive_status(
