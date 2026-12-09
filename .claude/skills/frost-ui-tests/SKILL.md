@@ -12,6 +12,7 @@ are headless `zkool_graphql` instances:
 |---|---|---|
 | `tests/tests/test_dkg_ui.py` | 3-of-3 DKG through `/dkg1 → /dkg2 → /dkg3` | ~3.5 min |
 | `tests/tests/test_frost_ui.py` | DKG, then signing through `/frost1 → /frost2`, asserting the receiver is actually paid | ~5.5 min |
+| `tests/tests/test_frost_voting_ui.py` | DKG, then a vote: peer #2 coordinates headless and its round run stops for the delegation signatures; the app loads each bundle's request file on the send page, checks the Voting Delegation page (round, weight, no send), and co-signs it through `/frost1 → /frost2`; ends when every share is confirmed. Needs the voting stack binaries (the `voting-stack` skill) | ~9 min |
 | `tests/tests/test_frost_restore_ui.py` | two tests: the app restores a member of a *legacy* group from its `zkfrost` string on `/account/new`, sees the not-recoverable banner, taps Upgrade, signs the sweep peer #2 coordinates, and checks both accounts afterwards; and the same restore for a *ZIP 2005* group, no banner, signing an ordinary payment | ~5 min each |
 
 The Dart halves live in `integration_test/`, sharing `support.dart` (rendezvous,
