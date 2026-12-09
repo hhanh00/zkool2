@@ -1,0 +1,19 @@
+name: Build voting services (reusable)
+
+on:
+  workflow_call:
+
+jobs:
+  build:
+    # Cache visibility is ref-scoped. Release the lock before caller tests run.
+    concurrency:
+      group: voting-services-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and cache the voting services
+        uses: ./.github/actions/install-voting-services
+        with:
+          build: 'true'
