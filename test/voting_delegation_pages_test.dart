@@ -1,24 +1,32 @@
 // A FROST group signs its voting delegation (#1341). These tests check what
 // the pages show for it, with the Rust side mocked: the member's view of a
-// loaded delegation request.
+// loaded delegation request, and the coordinator's panel on the round page
+// and the signing page it opens.
 import 'dart:async';
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_form_builder/flutter_form_builder.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:zkool/pages/frost.dart';
 import 'package:zkool/pages/tx.dart';
+import 'package:zkool/pages/voting_round.dart';
 import 'package:zkool/router.dart' show navigatorKey;
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/api/pay.dart';
+import 'package:zkool/src/rust/api/sync.dart';
+import 'package:zkool/src/rust/api/voting.dart';
+import 'package:zkool/src/rust/api/voting_drive.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/lib.dart';
 import 'package:zkool/src/rust/pay.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/utils.dart' show FileDialogs, SystemFileDialogs, fileDialogs;
 
 class _FakeCoin implements Coin {
   @override
@@ -50,8 +58,117 @@ class _Api implements RustLibApi {
   Future<void> crateApiFrostCheckGroupPczt({required int account, required PcztPackage pczt, required Coin c}) async =>
       groupChecks++;
 
+  // ── The round page ──
+  /// The delegation requests of the bundles the group has yet to sign.
+  List<VotingDelegationRequest> requests = [];
+  final drives = <_FakeDrive>[];
+
+  @override
+  Future<List<VotingSelection>> crateApiVotingVotingLoadSelections(
+          {required String roundId, required int account, required Coin c}) async =>
+      const [];
+
+  /// A submission started and not settled: opening the page resumes it.
+  @override
+  Future<VotingRoundStanding> crateApiVotingDriveVotingRoundStanding(
+          {required String roundId, required List<int> proposalIds, required int account, required Coin c}) async =>
+      const VotingRoundStanding(
+          submissionStarted: true, votesCast: false, sharesConfirmed: 0, sharesTotal: 0, workPending: true);
+
+  @override
+  VotingDrive crateApiVotingDriveVotingDriveNew() {
+    final drive = _FakeDrive();
+    drives.add(drive);
+    return drive;
+  }
+
+  @override
+  Future<List<VotingDelegationRequest>> crateApiVotingDriveVotingDelegationRequests(
+          {required String roundId,
+          required String lightwalletdUrl,
+          required String roundName,
+          required int account,
+          required Coin c}) async =>
+      requests;
+
+  /// A request file is the package's bytes.
+  @override
+  Future<Uint8List> crateApiPayPackTransaction({required PcztPackage pczt}) async => pczt.pczt;
+
+  // ── The signing page ──
+  final List<(String, int, int)> delegationSigns = [];
+  int initSigns = 0;
+
+  @override
+  Future<bool> crateApiFrostIsSigningInProgress({required Coin c}) async => false;
+
+  @override
+  Future<PoolBalance> crateApiSyncBalance({required int account, required Coin c}) async =>
+      PoolBalance(field0: Uint64List.fromList([0, 0, 0, 100000000]));
+
+  @override
+  Future<int?> crateApiVotingDriveVotingSignDelegation(
+      {required String roundId, required int fundingAccount, required int account, required Coin c}) async {
+    delegationSigns.add((roundId, fundingAccount, account));
+    return 0;
+  }
+
+  @override
+  Future<void> crateApiFrostInitSign(
+          {required int coordinator,
+          required int fundingAccount,
+          required PcztPackage pczt,
+          required int account,
+          required Coin c}) async =>
+      initSigns++;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A round's drive whose status the test feeds: each run has its stream.
+class _FakeDrive implements VotingDrive {
+  // A bare controller's cancel never completes under testWidgets.
+  StreamController<VotingDriveStatus> statuses = StreamController(onCancel: () async {});
+  int runs = 0;
+
+  @override
+  Stream<VotingDriveStatus> run({
+    required String roundId,
+    required String lightwalletdUrl,
+    required String roundName,
+    required int account,
+    required Coin c,
+  }) {
+    if (runs++ > 0) statuses = StreamController(onCancel: () async {});
+    return statuses.stream;
+  }
+
+  @override
+  void cancel() {}
+
+  @override
+  bool isRunning() => runs > 0;
+
+  @override
+  VotingDriveStatus? status() => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Saves into memory what the app would write to disk.
+class _Files implements FileDialogs {
+  final saved = <String, Uint8List>{};
+
+  @override
+  Future<Uint8List?> open({String? title}) async => null;
+
+  @override
+  Future<String?> save({String? title, String? fileName, required Uint8List data}) async {
+    saved[fileName!] = data;
+    return "/saved/$fileName";
+  }
 }
 
 class _Unlocked extends Lifecycle {
@@ -126,6 +243,42 @@ PcztPackage _loaded() => PcztPackage(
       isIssuance: false,
     );
 
+const _round = VotingRoundListItem(
+  roundId: 'round-1',
+  title: 'FROST Group Poll',
+  status: 'active',
+  snapshotHeight: 100,
+  bundleCount: 2,
+  action: 'vote',
+  proposals: [VotingProposalListItem(proposalId: 1, title: 'Proposal', options: ['Yes', 'No'])],
+  helperUrls: [],
+);
+
+/// The request of bundle [index] of two; its file holds the one byte [index].
+VotingDelegationRequest _request(int index, int weight) => VotingDelegationRequest(
+      bundleIndex: index,
+      bundleCount: 2,
+      delegatedWeightZatoshi: BigInt.from(weight),
+      eligibleWeightZatoshi: BigInt.from(weight),
+      displayMemo: '',
+      package: _loaded().copyWith(pczt: Uint8List.fromList([index]), canSign: false),
+    );
+
+/// The run stopped for the group's signatures, as the drive reports it.
+VotingDriveStatus _needsSignatures() => VotingDriveStatus(
+      roundId: _round.roundId,
+      phase: 'stopped',
+      running: false,
+      dispatches: BigInt.zero,
+      completedProposals: 0,
+      totalProposals: 1,
+      remainingObligations: 0,
+      sharesConfirmed: 0,
+      sharesTotal: 0,
+      quiescence: 'needs_delegation_signatures([0, 1])',
+      failures: const [],
+    );
+
 void main() {
   late _Api api;
   setUpAll(() {
@@ -135,6 +288,10 @@ void main() {
   setUp(() {
     api.summary = null;
     api.groupChecks = 0;
+    api.requests = [];
+    api.drives.clear();
+    api.delegationSigns.clear();
+    api.initSigns = 0;
   });
   tearDownAll(RustLib.dispose);
 
@@ -211,4 +368,141 @@ void main() {
     expect(find.text('Transaction'), findsOneWidget);
     expect(find.text('Voting Delegation'), findsNothing);
   });
+
+  /// Opens the round page of [account] and stops its resumed run for the
+  /// group's signatures; /frost1 shows what it was opened with.
+  Future<GoRouter> openRound(WidgetTester tester, {required bool frost}) async {
+    final router = GoRouter(navigatorKey: navigatorKey, routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => Consumer(builder: (context, ref, _) {
+          final settings = ref.watch(appSettingsProvider);
+          return Scaffold(body: Text(settings.hasValue ? 'Home' : 'Loading'));
+        }),
+      ),
+      GoRoute(path: '/round', builder: (context, state) => const VotingRoundPage(round: _round, account: 1)),
+      GoRoute(
+        path: '/frost1',
+        builder: (context, state) => Scaffold(
+          body: Text('Frost page 1 for ${state.uri.queryParameters["round"]}, '
+              'bundle ${(state.extra as PcztPackage).pczt.single}'),
+        ),
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        lifecycleProvider.overrideWith(_Unlocked.new),
+        appSettingsProvider.overrideWith(_Settings.new),
+        getAccountsProvider.overrideWith((ref) async => [_account(frost: frost)]),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+    unawaited(router.push<void>('/round'));
+    // The resumed run shows an indeterminate progress bar: nothing settles
+    // until it stops.
+    await _pumpFrames(tester);
+    expect(api.drives, hasLength(1), reason: 'opening the round resumes its submission');
+    api.drives.single.statuses.add(_needsSignatures());
+    await tester.pumpAndSettle();
+    expect(find.text('Delegation signatures needed'), findsOneWidget);
+    return router;
+  }
+
+  testWidgets('the coordinator sees the bundles left, saves their requests and signs with the group', (tester) async {
+    final files = _Files();
+    fileDialogs = files;
+    addTearDown(() => fileDialogs = const SystemFileDialogs());
+    // Bundle 1 is signed: the request of bundle 2 is left.
+    api.requests = [_request(1, 25000000)];
+    await openRound(tester, frost: true);
+    expect(find.text('1 of 2 bundles signed by the group'), findsOneWidget);
+    expect(find.text('Bundle 2 of 2'), findsOneWidget);
+    expect(find.textContaining('0.25'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Save requests'));
+    await tester.tap(find.text('Save requests'));
+    await tester.pumpAndSettle();
+    expect(files.saved.keys, ['delegation-2-of-2.bin']);
+    expect(files.saved['delegation-2-of-2.bin'], [1]);
+
+    await tester.ensureVisible(find.text('Sign with the group'));
+    await tester.tap(find.text('Sign with the group'));
+    await tester.pumpAndSettle();
+    expect(find.text('Frost page 1 for round-1, bundle 1'), findsOneWidget);
+  });
+
+  testWidgets('once every bundle is signed, the coordinator resumes the submission', (tester) async {
+    await openRound(tester, frost: true);
+    expect(find.text('The group signed every bundle of the delegation.'), findsOneWidget);
+    await tester.ensureVisible(find.text('Resume submission'));
+    await tester.tap(find.text('Resume submission'));
+    await _pumpFrames(tester);
+    expect(api.drives.single.runs, 2, reason: 'the run starts again');
+    expect(find.text('Submitting votes'), findsOneWidget);
+  });
+
+  testWidgets('a wallet that is no group has no delegation to coordinate', (tester) async {
+    api.requests = [_request(0, 125000000)];
+    await openRound(tester, frost: false);
+    expect(find.text('Save requests'), findsNothing);
+    expect(find.text('Sign with the group'), findsNothing);
+  });
+
+  testWidgets('the delegation signing page has this member coordinate', (tester) async {
+    final group = _account(frost: true);
+    final funding = _account(frost: false).copyWith(id: 2, name: 'Fund');
+    final router = GoRouter(navigatorKey: navigatorKey, initialLocation: '/frost1', routes: [
+      GoRoute(
+        path: '/frost1',
+        builder: (context, state) => FrostPage1(_request(0, 1).package, account: 1, delegationRound: 'round-1'),
+      ),
+      GoRoute(path: '/frost2', builder: (context, state) => const Scaffold(body: Text('Frost page 2'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        lifecycleProvider.overrideWith(_Unlocked.new),
+        currentFeePerActionProvider.overrideWith((ref) async => BigInt.from(5000)),
+        basicAccountDataProvider(1).overrideWith((ref) async => BasicAccountData(
+              allAccounts: [group, funding],
+              currentAccount: AccountData(
+                account: group,
+                pool: 7,
+                balance: PoolBalance(field0: Uint64List(4)),
+                transactions: const [],
+                memos: const [],
+                notes: const [],
+                zsas: const [],
+                frostParams: const FrostParams(id: 2, n: 3, t: 2, dkgVersion: 2, quantumRecoverable: true),
+              ),
+            )),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Voting delegation'), findsOneWidget);
+    final coordinator = tester.widget<FormBuilderDropdown<int>>(find.byWidgetPredicate(
+        (w) => w is FormBuilderDropdown<int> && w.name == 'coordinator'));
+    expect(coordinator.initialValue, 2, reason: 'this member coordinates');
+    expect(coordinator.enabled, isFalse, reason: 'no other member may');
+
+    await tester.tap(find.text('Funding Account for the FROST messages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fund').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(api.delegationSigns, [('round-1', 2, 1)]);
+    expect(api.initSigns, 0, reason: 'a delegation starts from its requests, not from a transaction');
+    expect(find.text('Frost page 2'), findsOneWidget);
+  });
+}
+
+/// A few frames, for pages that animate while a run is live.
+Future<void> _pumpFrames(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
 }

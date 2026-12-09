@@ -14,7 +14,9 @@ import 'package:zkool/main.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/api/pay.dart';
+import 'package:zkool/src/rust/api/voting_drive.dart' show votingSignDelegation;
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/error_display.dart' show showException;
 import 'package:zkool/widgets/protocol_failure.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/router.dart';
@@ -25,7 +27,13 @@ class FrostPage1 extends ConsumerStatefulWidget {
 
   /// Opened to coordinate: this member is the coordinator by default.
   final bool coordinate;
-  const FrostPage1(this.pczt, {super.key, required this.account, this.coordinate = false});
+
+  /// The voting round whose delegation the group signs, when opened from
+  /// the round page (#1341). The bundles' requests are on this wallet's
+  /// voting session and [pczt] is the first of them; this member
+  /// coordinates, as the signatures go to its voting sidecar.
+  final String? delegationRound;
+  const FrostPage1(this.pczt, {super.key, required this.account, this.coordinate = false, this.delegationRound});
 
   @override
   ConsumerState<FrostPage1> createState() => FrostPage1State();
@@ -127,12 +135,20 @@ class FrostPage1State extends ConsumerState<FrostPage1> {
           });
         }
 
+        final delegation = widget.delegationRound != null;
         return Scaffold(
           appBar: AppBar(title: const Text("Frost Multi Party Signature")),
           body: FormBuilder(
             key: formKey,
             child: Column(
               children: [
+                if (delegation)
+                  const ListTile(
+                    leading: Icon(Icons.how_to_vote_outlined),
+                    title: Text("Voting delegation"),
+                    subtitle: Text("The group signs one bundle after the other. This wallet coordinates: "
+                        "it keeps the signatures and casts the ballot."),
+                  ),
                 ListTile(
                   title: Text("Your Participant ID"),
                   subtitle: Text(frostParams!.id.toString()),
@@ -146,7 +162,8 @@ class FrostPage1State extends ConsumerState<FrostPage1> {
                       decoration: const InputDecoration(
                         labelText: "ID of the coordinator",
                       ),
-                      initialValue: widget.coordinate ? frostParams!.id : 1,
+                      initialValue: widget.coordinate || delegation ? frostParams!.id : 1,
+                      enabled: !delegation,
                       // Every member of the group, and no one else: the
                       // DKG form allows up to 7 participants.
                       items: List.generate(
@@ -201,7 +218,24 @@ class FrostPage1State extends ConsumerState<FrostPage1> {
       final fundingAccount = form.fields["account"]!.value as int;
       if (!await confirmFundingBalance(context, fundingAccount)) return;
       if (!mounted) return;
-      await initSign(pczt: widget.pczt, coordinator: coordinator, fundingAccount: fundingAccount, account: widget.account, c: c);
+      if (widget.delegationRound case final round?) {
+        // The session of the first bundle not signed yet; each session
+        // starts the next when it ends.
+        try {
+          final bundle = await votingSignDelegation(roundId: round, fundingAccount: fundingAccount, account: widget.account, c: c);
+          if (!mounted) return;
+          if (bundle == null) {
+            await showMessage(context, "The group already signed every bundle of this delegation.", title: "Voting delegation");
+            if (mounted) GoRouter.of(context).pop();
+            return;
+          }
+        } on AnyhowException catch (e) {
+          if (mounted) await showException(context, e.message);
+          return;
+        }
+      } else {
+        await initSign(pczt: widget.pczt, coordinator: coordinator, fundingAccount: fundingAccount, account: widget.account, c: c);
+      }
       if (!mounted) return;
       await GoRouter.of(context).pushReplacement(accountRoute("/frost2", widget.account));
     }

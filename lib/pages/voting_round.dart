@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 import 'package:go_router/go_router.dart';
 import 'package:zkool/main.dart' show PinLock;
+import 'package:zkool/pages/raptor.dart' show showAnimatedQR;
+import 'package:zkool/src/rust/api/pay.dart' show packTransaction;
 import 'package:zkool/src/rust/api/voting.dart';
 import 'package:zkool/src/rust/api/voting_drive.dart';
 import 'package:zkool/store.dart'
@@ -11,10 +14,12 @@ import 'package:zkool/store.dart'
         VotingDriveJobState,
         appSettingsProvider,
         coinContext,
+        getAccountsProvider,
         lifecycleProvider,
         votingDriveJobProvider,
         votingQuiescenceLabel;
-import 'package:zkool/utils.dart' show zatToString;
+import 'package:zkool/utils.dart' show saveFile, showSnackbar, zatToString;
+import 'package:zkool/widgets/error_display.dart' show showException;
 
 class VotingRoundPage extends ConsumerStatefulWidget {
   final VotingRoundListItem round;
@@ -270,6 +275,17 @@ class _VotingRoundPageState extends ConsumerState<VotingRoundPage> {
         job.stage == "driving" ||
         (job.stage == "error" && job.status != null) ||
         (job.standing?.submissionStarted ?? false);
+    Future<void> onResume() async {
+      final lwd = await _lwdUrl();
+      await notifier.start(lightwalletdUrl: lwd, roundName: widget.round.title);
+    }
+
+    // A FROST group's run stops for the group's delegation signatures; this
+    // wallet, which casts the ballot, coordinates them.
+    final frost = ref.watch(getAccountsProvider).value?.where((a) => a.id == widget.account).firstOrNull?.frost ?? false;
+    final status = job.status;
+    final needsSignatures =
+        status != null && !status.running && (status.quiescence?.startsWith("needs_delegation_signatures") ?? false);
     Widget body;
     if (job.stage == "preparing") {
       body = const _PreparingView();
@@ -278,10 +294,10 @@ class _VotingRoundPageState extends ConsumerState<VotingRoundPage> {
         job: job,
         onDone: () => context.pop(),
         onCancel: notifier.cancel,
-        onResume: () async {
-          final lwd = await _lwdUrl();
-          await notifier.start(lightwalletdUrl: lwd, roundName: widget.round.title);
-        },
+        onResume: onResume,
+        delegation: frost && needsSignatures
+            ? _DelegationPanel(round: widget.round, account: widget.account, onResume: onResume)
+            : null,
       );
     } else {
       body = _buildBallot();
@@ -514,18 +530,21 @@ class _PreparingView extends StatelessWidget {
 /// Display of one round's submission: what the run streams while it is
 /// live, its outcome once it stopped, or the sidecar's standing for a round
 /// opened with no run in this process. The only actions are cancel while
-/// casting, resume after a stop, and leaving the page.
+/// casting, resume after a stop, and leaving the page; a FROST group's
+/// stop for its delegation signatures adds the [delegation] panel.
 class _DriveStatusView extends StatelessWidget {
   final VotingDriveJobState job;
   final VoidCallback onDone;
   final VoidCallback onCancel;
   final Future<void> Function() onResume;
+  final Widget? delegation;
 
   const _DriveStatusView({
     required this.job,
     required this.onDone,
     required this.onCancel,
     required this.onResume,
+    this.delegation,
   });
 
   @override
@@ -678,12 +697,171 @@ class _DriveStatusView extends StatelessWidget {
                   child: SelectableText(failure, style: TextStyle(color: theme.colorScheme.error)),
                 ),
             ],
+            if (delegation case final panel?) ...[
+              const SizedBox(height: 16),
+              panel,
+            ],
             const SizedBox(height: 20),
             if (action != null) action,
             for (final exit in exits) ...[exit, const SizedBox(height: 8)],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The coordinator's side of a FROST group's delegation (#1341): the
+/// bundles the group has yet to sign, their requests saved as files for the
+/// other members, and the signing sessions, one bundle after the other.
+/// Shown when the round run stopped for the delegation signatures.
+class _DelegationPanel extends ConsumerStatefulWidget {
+  final VotingRoundListItem round;
+  final int account;
+  final Future<void> Function() onResume;
+
+  const _DelegationPanel({required this.round, required this.account, required this.onResume});
+
+  @override
+  ConsumerState<_DelegationPanel> createState() => _DelegationPanelState();
+}
+
+class _DelegationPanelState extends ConsumerState<_DelegationPanel> {
+  late final _coin = coinContext.coin;
+  List<VotingDelegationRequest>? _requests;
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  /// The requests of the bundles not signed yet. Recorded on this wallet's
+  /// session, which is what lets the signing sessions follow one another.
+  Future<void> _load() async {
+    setState(() {
+      _requests = null;
+      _error = null;
+    });
+    try {
+      final settings = await ref.read(appSettingsProvider.future);
+      final requests = await votingDelegationRequests(
+        roundId: widget.round.roundId,
+        lightwalletdUrl: settings.lwd,
+        roundName: widget.round.title,
+        account: widget.account,
+        c: _coin,
+      );
+      if (mounted) setState(() => _requests = requests);
+    } on AnyhowException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  /// One file per bundle, as for a payment the group signs: each member
+  /// loads it on the send page and co-signs it.
+  Future<void> _save() async {
+    final requests = _requests ?? const [];
+    setState(() => _busy = true);
+    try {
+      final settings = await ref.read(appSettingsProvider.future);
+      var saved = 0;
+      for (final request in requests) {
+        final position = "${request.bundleIndex + 1}-of-${request.bundleCount}";
+        final path = await saveFile(
+          title: "Please select an output file for the delegation request $position",
+          fileName: "delegation-$position.bin",
+          data: await packTransaction(pczt: request.package),
+        );
+        if (path == null || !mounted) break;
+        saved++;
+        if (settings.qrSettings.enabled) await showAnimatedQR(context, ref, path);
+        if (!mounted) break;
+      }
+      if (saved > 0) showSnackbar("Saved $saved delegation requests");
+    } on AnyhowException catch (e) {
+      if (mounted) await showException(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// The signing pages, coordinated by this wallet: the signatures go to its
+  /// voting sidecar, so no other member may coordinate.
+  Future<void> _sign() async {
+    final requests = _requests;
+    if (requests == null || requests.isEmpty) return;
+    final route = Uri(path: "/frost1", queryParameters: {
+      "account": widget.account.toString(),
+      "round": widget.round.roundId,
+    }).toString();
+    await GoRouter.of(context).push(route, extra: requests.first.package);
+    if (mounted) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final requests = _requests;
+    if (_error case final error?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SelectableText("Could not prepare the delegation: $error", style: TextStyle(color: theme.colorScheme.error)),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: _load, child: const Text("Retry")),
+        ],
+      );
+    }
+    if (requests == null) return const Center(child: CircularProgressIndicator());
+    if (requests.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text("The group signed every bundle of the delegation.", textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: () => widget.onResume(),
+            icon: const Icon(Icons.play_arrow),
+            label: const Text("Resume submission"),
+          ),
+        ],
+      );
+    }
+    final count = requests.first.bundleCount;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text("${count - requests.length} of $count bundles signed by the group", textAlign: TextAlign.center),
+        const SizedBox(height: 8),
+        for (final request in requests)
+          ListTile(
+            leading: const Icon(Icons.pending_outlined),
+            title: Text("Bundle ${request.bundleIndex + 1} of ${request.bundleCount}"),
+            subtitle: Text("${zatToString(request.delegatedWeightZatoshi)} ZEC, waiting for the group's signature"),
+          ),
+        const SizedBox(height: 8),
+        Text(
+          "Save the requests and send them to the other members: each loads every file on the send page "
+          "and co-signs it. Then sign with the group from here: this wallet coordinates, one bundle after the other.",
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _save,
+          icon: const Icon(Icons.save_alt),
+          label: const Text("Save requests"),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: _busy ? null : _sign,
+          icon: const Icon(Icons.draw),
+          label: const Text("Sign with the group"),
+        ),
+      ],
     );
   }
 }
