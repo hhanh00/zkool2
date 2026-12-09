@@ -25,7 +25,10 @@ use zcash_keys::address::UnifiedAddress;
 
 use crate::{
     account::{get_account_seed, get_orchard_vk},
-    api::{coin::Network, frost::DKGParams},
+    api::{
+        coin::{Coin, Network},
+        frost::DKGParams,
+    },
     db::{
         delete_account, init_account_orchard, select_account_orchard, store_account_metadata,
         store_account_orchard_vk,
@@ -69,8 +72,7 @@ pub async fn ensure_accounts(
 /// stored yet (secret + staged bytes commit together, before any network
 /// I/O), then send whatever is staged and clear the marker.
 pub async fn publish_round(
-    network: &crate::net::rpc_upgrades::RuntimeNetwork,
-    tip_height: u32,
+    coin: &Coin,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -80,15 +82,7 @@ pub async fn publish_round(
     if !state.rounds[round as usize].secret_present {
         stage(connection, round, account, state).await?;
     }
-    publish_staged(
-        network,
-        tip_height,
-        connection,
-        client,
-        account,
-        state.params.id,
-    )
-    .await
+    publish_staged(coin, connection, client, account, state.params.id).await
 }
 
 /// Produce the round's package and commit it — secret plus outgoing bytes —
@@ -176,8 +170,7 @@ async fn store_pending(
 /// wait, and a message that could not be funded keeps its bytes staged for
 /// the next pass.
 async fn publish_staged(
-    network: &crate::net::rpc_upgrades::RuntimeNetwork,
-    tip_height: u32,
+    coin: &Coin,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -204,10 +197,11 @@ async fn publish_staged(
             Ok((addr.as_str(), msg.encode_with_prefix(&prefix)?))
         })
         .collect::<Result<_>>()?;
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(coin, client).await?;
     let mut tx = connection.begin().await?;
     let staged = crate::frost::protocol::stage_publish(
-        network,
-        tip_height,
+        &resolved.network,
+        resolved.tip_height,
         &mut tx,
         account,
         client,

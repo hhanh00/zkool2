@@ -348,8 +348,16 @@ pub(crate) async fn resolve_send_network(
     coin: &Coin,
     client: &mut Client,
 ) -> Result<ResolvedSendNetwork> {
+    resolve_send_network_with_allowlist(coin, client, RPC_UPGRADE_ALLOWLIST).await
+}
+
+async fn resolve_send_network_with_allowlist(
+    coin: &Coin,
+    client: &mut Client,
+    allowlist: &[NetworkUpgrade],
+) -> Result<ResolvedSendNetwork> {
     let network = coin.network();
-    let eligible = unscheduled_allowlist(network, RPC_UPGRADE_ALLOWLIST);
+    let eligible = unscheduled_allowlist(network, allowlist);
     if eligible.is_empty() {
         let tip_height = client.latest_height().await?;
         return Ok(ResolvedSendNetwork {
@@ -455,11 +463,37 @@ async fn probe_operator_group(
         };
         let tips_close =
             peer.tip_height.abs_diff(selected.tip_height) <= MAX_QUORUM_TIP_DRIFT_BLOCKS;
-        if tips_close && peer.claim == selected.claim {
+        if tips_close && claims_agree(selected, peer) {
             return true;
         }
     }
     false
+}
+
+/// Whether `selected` and `peer` agree on the same upgrade claim, tolerating
+/// the 1–2 block activation boundary where one server has crossed `A`
+/// (`Active(nu)`) while another is still just below `A` (`Pending { nu, A }`).
+fn claims_agree(selected: ParsedObservation, peer: ParsedObservation) -> bool {
+    if selected.claim == peer.claim {
+        return true;
+    }
+    match (selected.claim, peer.claim) {
+        (
+            UpgradeClaim::Active(s_nu),
+            UpgradeClaim::Pending {
+                upgrade: p_nu,
+                activation_height,
+            },
+        ) => s_nu == p_nu && activation_height <= selected.tip_height.saturating_add(1),
+        (
+            UpgradeClaim::Pending {
+                upgrade: s_nu,
+                activation_height,
+            },
+            UpgradeClaim::Active(p_nu),
+        ) => s_nu == p_nu && activation_height <= peer.tip_height.saturating_add(1),
+        _ => false,
+    }
 }
 
 pub(crate) fn unscheduled_allowlist(
@@ -1032,13 +1066,185 @@ mod tests {
         ))
         .await;
         let coin = Coin::new(Some(0)).set_lwd(0, server.url.clone()).unwrap();
-        // When allowlist has no unscheduled upgrades for mainnet, GetLightdInfo is never called.
-        if unscheduled_allowlist(coin.network(), RPC_UPGRADE_ALLOWLIST).is_empty() {
-            let resolved = resolve_send_network(&coin, &mut server.client).await.unwrap();
-            assert_eq!(resolved.tip_height, 3_600_000);
-            assert_eq!(server.latest_calls.load(Ordering::SeqCst), 1);
-            assert_eq!(server.info_calls.load(Ordering::SeqCst), 0);
+        // When allowlist is empty, GetLightdInfo is never called.
+        let resolved = resolve_send_network_with_allowlist(&coin, &mut server.client, &[])
+            .await
+            .unwrap();
+        assert_eq!(resolved.tip_height, 3_600_000);
+        assert_eq!(server.latest_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(server.info_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn quorum_claims_agree_across_activation_boundary() {
+        let active_at_500 = ParsedObservation {
+            tip_height: 500,
+            claim: UpgradeClaim::Active(NetworkUpgrade::Nu7),
+        };
+        let pending_at_499_for_500 = ParsedObservation {
+            tip_height: 499,
+            claim: UpgradeClaim::Pending {
+                upgrade: NetworkUpgrade::Nu7,
+                activation_height: 500,
+            },
+        };
+        let pending_at_498_for_500 = ParsedObservation {
+            tip_height: 498,
+            claim: UpgradeClaim::Pending {
+                upgrade: NetworkUpgrade::Nu7,
+                activation_height: 500,
+            },
+        };
+        let pending_at_499_for_502 = ParsedObservation {
+            tip_height: 499,
+            claim: UpgradeClaim::Pending {
+                upgrade: NetworkUpgrade::Nu7,
+                activation_height: 502,
+            },
+        };
+        let pending_different_nu = ParsedObservation {
+            tip_height: 499,
+            claim: UpgradeClaim::Pending {
+                upgrade: NetworkUpgrade::Nu6_3,
+                activation_height: 500,
+            },
+        };
+
+        // Active vs Pending{A}: agrees when A <= active_tip + 1.
+        assert!(claims_agree(active_at_500, pending_at_499_for_500));
+        assert!(claims_agree(active_at_500, pending_at_498_for_500));
+        assert!(!claims_agree(active_at_500, pending_at_499_for_502));
+        assert!(!claims_agree(active_at_500, pending_different_nu));
+
+        // Pending{A} vs Active: agrees when A <= peer_active_tip + 1.
+        assert!(claims_agree(pending_at_499_for_500, active_at_500));
+        assert!(claims_agree(pending_at_498_for_500, active_at_500));
+        assert!(!claims_agree(pending_at_499_for_502, active_at_500));
+        assert!(!claims_agree(pending_different_nu, active_at_500));
+    }
+
+    #[tokio::test]
+    async fn quorum_boundary_tolerance_in_both_directions() {
+        let mut active_selected = MockServerHandle::start(lightd_info(
+            "regtest",
+            500,
+            BranchId::Nu7,
+            "",
+            0,
+        ))
+        .await;
+        let mut pending_selected = MockServerHandle::start(lightd_info(
+            "regtest",
+            499,
+            BranchId::Nu6_3,
+            "NU7",
+            500,
+        ))
+        .await;
+        let pending_peer = MockServerHandle::start(lightd_info(
+            "regtest",
+            499,
+            BranchId::Nu6_3,
+            "NU7",
+            500,
+        ))
+        .await;
+        let active_peer = MockServerHandle::start(lightd_info(
+            "regtest",
+            500,
+            BranchId::Nu7,
+            "",
+            0,
+        ))
+        .await;
+        let far_pending_peer = MockServerHandle::start(lightd_info(
+            "regtest",
+            499,
+            BranchId::Nu6_3,
+            "NU7",
+            510,
+        ))
+        .await;
+
+        let eligible = [NetworkUpgrade::Nu7];
+
+        // Selected is Active(Nu7) at 500, peer is Pending{Nu7, 500} at 499 => agrees.
+        let coin_active = Coin::new(Some(2))
+            .set_lwd(0, active_selected.url.clone())
+            .unwrap();
+        let resolved = resolve_with_policy(
+            &coin_active,
+            &mut active_selected.client,
+            &eligible,
+            Some((
+                EndpointTrust::ReviewedPublic(PublicOperator::Stardust),
+                vec![vec![pending_peer.url.clone()]],
+            )),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            BranchId::for_height(&resolved.network, BlockHeight::from_u32(501)),
+            BranchId::Nu7
+        );
+
+        // Selected is Active(Nu7) at 500, peer is Pending{Nu7, 510} at 499 => rejected.
+        assert!(resolve_with_policy(
+            &coin_active,
+            &mut active_selected.client,
+            &eligible,
+            Some((
+                EndpointTrust::ReviewedPublic(PublicOperator::Stardust),
+                vec![vec![far_pending_peer.url.clone()]],
+            )),
+        )
+        .await
+        .is_err());
+
+        // Selected is Pending{Nu7, 500} at 499, peer is Active(Nu7) at 500 => agrees.
+        let coin_pending = Coin::new(Some(2))
+            .set_lwd(0, pending_selected.url.clone())
+            .unwrap();
+        let resolved = resolve_with_policy(
+            &coin_pending,
+            &mut pending_selected.client,
+            &eligible,
+            Some((
+                EndpointTrust::ReviewedPublic(PublicOperator::Stardust),
+                vec![vec![active_peer.url.clone()]],
+            )),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resolved.network.activation_height(NetworkUpgrade::Nu7),
+            Some(BlockHeight::from_u32(500))
+        );
+    }
+
+    #[tokio::test]
+    async fn proxy_transport_with_empty_proxy_fails_closed_on_quorum_probe() {
+        let server = MockServerHandle::start(lightd_info(
+            "main",
+            3_600_000,
+            BranchId::Nu7,
+            "",
+            0,
+        ))
+        .await;
+        for empty_proxy in ["", "   "] {
+            let coin = Coin::new(Some(0))
+                .set_transport(3)
+                .unwrap()
+                .set_proxy(empty_proxy.to_string())
+                .unwrap();
+            let err = coin
+                .probe_lwd_upgrade_info(&server.url, std::time::Duration::from_secs(5))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("proxy"), "{err}");
         }
+        assert_eq!(server.info_calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

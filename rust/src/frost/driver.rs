@@ -318,20 +318,19 @@ where
         info!("protocol driver: sync busy; will retry");
         return Ok(Pass::SyncBusy);
     };
-    let Some(_height) =
+    let Some(height) =
         sync_frost_accounts(&mut run, coin, &mut connection, account, height).await?
     else {
         info!("protocol driver: sync cancelled; will retry");
         return Ok(Pass::SyncBusy);
     };
-    let resolved = crate::net::rpc_upgrades::resolve_send_network(coin, &mut client).await?;
 
     if in_dkg {
         let outcome = crate::frost::dkg::step::dkg_step(
-            &resolved.network,
+            coin,
             &mut connection,
             &mut client,
-            resolved.tip_height,
+            height,
             account,
             stopping,
         )
@@ -342,10 +341,10 @@ where
     }
     if in_sign {
         crate::frost::sign::do_sign_impl(
-            &resolved.network,
+            coin,
             &mut connection,
             &mut client,
-            resolved.tip_height,
+            height,
             SignStatus(status.clone()),
             stopping,
         )

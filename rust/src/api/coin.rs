@@ -282,7 +282,13 @@ impl Coin {
             2 => connect_over_nym(url).await,
             #[cfg(not(feature = "nym"))]
             2 => anyhow::bail!("Nym transport is not enabled in this build"),
-            3 if !self.proxy.is_empty() => connect_over_proxy(url, &self.proxy).await,
+            3 => {
+                let proxy = self.proxy.trim();
+                if proxy.is_empty() {
+                    anyhow::bail!("proxy transport is selected but no proxy address is configured");
+                }
+                connect_over_proxy(url, proxy).await
+            }
             _ => Ok(lwd_endpoint(url, false)?.connect().await?),
         }
     }
@@ -297,6 +303,9 @@ impl Coin {
     ) -> Result<crate::net::ChainUpgradeInfo> {
         if self.is_mixnet() || self.server_type != 0 {
             anyhow::bail!("peer quorum probes are disabled for mixnet and Zebra backends");
+        }
+        if self.transport == 3 && self.proxy.trim().is_empty() {
+            anyhow::bail!("proxy transport is selected but no proxy address is configured");
         }
         tokio::time::timeout(timeout, async {
             let channel = self.grpc_channel_for_url(url).await?;

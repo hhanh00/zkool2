@@ -215,7 +215,7 @@ pub async fn in_sign(connection: &mut SqliteConnection) -> Result<bool> {
 // executed, then the wait or terminal it stopped at.
 
 pub async fn do_sign_impl(
-    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    coin: &crate::api::coin::Coin,
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,
@@ -241,7 +241,7 @@ pub async fn do_sign_impl(
         return Ok(());
     }
 
-    let Some(outcome) = sign_step(network, connection, client, height, stopping).await? else {
+    let Some(outcome) = sign_step(coin, connection, client, height, stopping).await? else {
         info!("sign: no signing session in progress");
         return Ok(());
     };
