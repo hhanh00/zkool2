@@ -458,6 +458,15 @@ pub async fn signing_account(c: &Coin) -> Result<Option<u32>> {
     crate::frost::sign::signing_account(&mut *connection).await
 }
 
+/// Whether the signing session in progress signs a voting delegation
+/// (#1341), which the group signs and nobody broadcasts; false when no
+/// session is in progress.
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn signing_voting_delegation(c: &Coin) -> Result<bool> {
+    let mut connection = c.get_connection().await?;
+    crate::frost::sign::signing_voting_delegation(&mut *connection).await
+}
+
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

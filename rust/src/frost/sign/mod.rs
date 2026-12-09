@@ -308,6 +308,18 @@ pub async fn in_sign(connection: &mut SqliteConnection) -> Result<bool> {
     is_signing_in_progress(connection).await
 }
 
+/// Whether the session in progress signs a voting delegation (#1341); false
+/// when none is. A member's page asks while the session runs: the session
+/// is gone once its part is done.
+pub async fn signing_voting_delegation(connection: &mut SqliteConnection) -> Result<bool> {
+    if !is_signing_in_progress(&mut *connection).await? {
+        return Ok(false);
+    }
+    let pkg = state::load_pczt_pkg(&mut *connection).await?;
+    let parsed = Pczt::parse(&pkg.pczt).map_err(|e| anyhow!("invalid transaction: {e:?}"))?;
+    Ok(is_voting_delegation(&parsed))
+}
+
 // ── do_sign / do_sign_impl ───────────────────────────────────────────────────
 //
 // One signing pass, reported to the status sink the way the sequential
@@ -885,12 +897,26 @@ mod delegation_tests {
         Ok(())
     }
 
-    /// A member signs a delegation another wallet prepared.
+    /// A member signs a delegation another wallet prepared, and its page
+    /// can tell the session from a payment's.
     #[tokio::test]
     async fn a_member_signs_a_delegation_it_did_not_prepare() -> Result<()> {
         let (mut db, account, fvk) = group().await?;
+        assert!(!signing_voting_delegation(&mut db).await?);
         init_sign(&mut db, account, 2, 2, &delegation(&fvk)).await?;
         assert!(in_sign(&mut db).await?);
+        assert!(signing_voting_delegation(&mut db).await?);
+
+        reset_sign(&mut db).await?;
+        init_sign(
+            &mut db,
+            account,
+            2,
+            2,
+            &transaction(&fvk, 10_000, &[5_000], 3_600_000),
+        )
+        .await?;
+        assert!(!signing_voting_delegation(&mut db).await?);
         Ok(())
     }
 

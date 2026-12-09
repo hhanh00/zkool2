@@ -1684,7 +1684,7 @@ final class VotingDriveJobProvider
   }
 }
 
-String _$votingDriveJobHash() => r'0abeee641dbaacd889048e3d3aedbb2c7281cbd0';
+String _$votingDriveJobHash() => r'83280b06f764620b3a407ba50e90ba9ba2e0f597';
 
 /// Submission job for one round. `prepare` persists the bundle layout and
 /// returns the eligibility preview the UI shows before the voter commits;

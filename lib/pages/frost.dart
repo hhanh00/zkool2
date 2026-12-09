@@ -14,6 +14,7 @@ import 'package:zkool/main.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/api/pay.dart';
+import 'package:zkool/src/rust/api/voting.dart' show votingRoundList;
 import 'package:zkool/src/rust/api/voting_drive.dart' show votingSignDelegation;
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/error_display.dart' show showException;
@@ -269,10 +270,17 @@ class FrostPage2State extends ConsumerState<FrostPage2> {
   bool finished = false;
   /// The coordinator's broadcast transaction, once sent.
   String? txid;
+  /// The session signs a voting delegation (#1341), which no one
+  /// broadcasts. Asked when the page opens: a member's session is gone once
+  /// its part is done.
+  bool delegation = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(signingVotingDelegation(c: c).then((d) {
+      if (mounted) setState(() => delegation = d);
+    }, onError: (Object _) {}));
     _statuses = _driver.run(c: c).listen(_onStatus, onError: _onError);
   }
 
@@ -383,11 +391,16 @@ class FrostPage2State extends ConsumerState<FrostPage2> {
       if (first) {
         unawaited(showMessage(
           context,
-          "Your signature share is on chain. The coordinator assembles the transaction and broadcasts it.",
+          delegation
+              ? "Your signature share is on chain. The coordinator puts the group's signature together "
+                  "and keeps it for the vote: nothing is broadcast."
+              : "Your signature share is on chain. The coordinator assembles the transaction and broadcasts it.",
           title: "Signing completed",
           type: DialogType.success,
         ));
       }
+    } else if (s is SigningStatus_SignatureReady) {
+      _onDelegationSigned(s);
     } else if (s is SigningStatus_WaitingForSignatureShares) {
       setState(() {
         message = "Waiting for the signature share from the other participants";
@@ -436,6 +449,54 @@ class FrostPage2State extends ConsumerState<FrostPage2> {
       // previous message to be mined before sending the next, so this
       // means the funding account is short; the next block retries.
       _shortFunds();
+    }
+  }
+
+  /// The coordinator's session signed one bundle of a voting delegation
+  /// (#1341). The next bundle's session has started already; after the last
+  /// one, the round's run goes on and casts the ballot.
+  void _onDelegationSigned(SigningStatus_SignatureReady s) {
+    if (s.bundlesLeft > 0) {
+      setState(() {
+        message = "Bundle ${s.bundleIndex + 1} of the voting delegation is signed, ${s.bundlesLeft} left. "
+            "The group signs the next one.";
+        currentIndex = 0;
+      });
+      return;
+    }
+    final first = !finished;
+    setState(() {
+      message = "The group signed the voting delegation";
+      currentIndex = FrostSteps.done;
+      finished = true;
+    });
+    if (!first) return;
+    unawaited(_resumeVoting(s.account, s.roundId));
+    unawaited(showMessage(
+      context,
+      "The group signed every bundle of the voting delegation. The submission of your votes goes on: "
+      "follow it on the round's page.",
+      title: "Delegation signed",
+      type: DialogType.success,
+    ));
+  }
+
+  /// Starts the round's run again, as the GraphQL server does: it stopped
+  /// for the signatures, and only this page sees the last one arrive. The
+  /// job outlives the page.
+  Future<void> _resumeVoting(int account, String roundId) async {
+    final job = ref.read(votingDriveJobProvider(roundId, account).notifier);
+    final settings = await ref.read(appSettingsProvider.future);
+    if (settings.offline) return;
+    try {
+      final round = (await votingRoundList(account: account, c: c)).where((r) => r.roundId == roundId).firstOrNull;
+      if (round == null) {
+        showWarningSnackbar("The voting round is no longer listed: open it to resume the submission");
+        return;
+      }
+      await job.start(lightwalletdUrl: settings.lwd, roundName: round.title);
+    } on AnyhowException catch (e) {
+      showWarningSnackbar("Could not resume the vote: ${e.message}");
     }
   }
 

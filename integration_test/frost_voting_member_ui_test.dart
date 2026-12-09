@@ -25,7 +25,9 @@ import 'package:zkool/utils.dart';
 import 'support.dart';
 
 const _completed = "Signing completed";
-const _completedPopup = "Your signature share is on chain. The coordinator assembles the transaction and broadcasts it.";
+// A delegation's popup: the coordinator keeps the signature, nothing is broadcast.
+const _completedPopup = "Your signature share is on chain. The coordinator puts the group's signature together "
+    "and keeps it for the vote: nothing is broadcast.";
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
