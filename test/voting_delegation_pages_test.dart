@@ -1,7 +1,8 @@
 // A FROST group signs its voting delegation (#1341). These tests check what
 // the pages show for it, with the Rust side mocked: the member's view of a
-// loaded delegation request, and the coordinator's panel on the round page
-// and the signing page it opens.
+// loaded delegation request, the coordinator's panel on the round page and
+// the signing pages it opens, and what the second signing page says and does
+// once a delegation is signed.
 import 'dart:async';
 import 'dart:typed_data' show Uint8List;
 
@@ -11,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Uint64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:rive/rive.dart' show RiveFile;
 import 'package:zkool/pages/frost.dart';
 import 'package:zkool/pages/tx.dart';
 import 'package:zkool/pages/voting_round.dart';
@@ -122,6 +124,41 @@ class _Api implements RustLibApi {
           required Coin c}) async =>
       initSigns++;
 
+  // ── The second signing page ──
+  /// Whether the session in progress signs a delegation.
+  bool signingDelegation = false;
+  final protocolDrivers = <_FakeProtocolDriver>[];
+
+  @override
+  ProtocolDriver crateApiFrostProtocolDriverNew() {
+    final driver = _FakeProtocolDriver();
+    protocolDrivers.add(driver);
+    return driver;
+  }
+
+  @override
+  Future<bool> crateApiFrostSigningVotingDelegation({required Coin c}) async => signingDelegation;
+
+  @override
+  Future<List<VotingRoundListItem>> crateApiVotingVotingRoundList({required int account, required Coin c}) async =>
+      const [_round];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The signing session's driver, whose statuses the test feeds.
+class _FakeProtocolDriver implements ProtocolDriver {
+  final statuses = StreamController<ProtocolStatus>(onCancel: () async {});
+
+  @override
+  Stream<ProtocolStatus> run({required Coin c}) => statuses.stream;
+
+  @override
+  void cancel() {}
+
+  void sign(SigningStatus status) => statuses.add(ProtocolStatus.sign(status));
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -131,6 +168,7 @@ class _FakeDrive implements VotingDrive {
   // A bare controller's cancel never completes under testWidgets.
   StreamController<VotingDriveStatus> statuses = StreamController(onCancel: () async {});
   int runs = 0;
+  String? roundName;
 
   @override
   Stream<VotingDriveStatus> run({
@@ -140,6 +178,7 @@ class _FakeDrive implements VotingDrive {
     required int account,
     required Coin c,
   }) {
+    this.roundName = roundName;
     if (runs++ > 0) statuses = StreamController(onCancel: () async {});
     return statuses.stream;
   }
@@ -284,6 +323,10 @@ void main() {
   setUpAll(() {
     api = _Api();
     RustLib.initMock(api: api);
+    // The signing pages' popups are AwesomeDialogs with a Rive header; take
+    // Rive's one initialisation failure in a guarded zone, as the other page
+    // tests do.
+    runZonedGuarded(() => unawaited(RiveFile.initialize()), (_, __) {});
   });
   setUp(() {
     api.summary = null;
@@ -292,6 +335,8 @@ void main() {
     api.drives.clear();
     api.delegationSigns.clear();
     api.initSigns = 0;
+    api.signingDelegation = false;
+    api.protocolDrivers.clear();
   });
   tearDownAll(RustLib.dispose);
 
@@ -497,6 +542,54 @@ void main() {
     expect(api.delegationSigns, [('round-1', 2, 1)]);
     expect(api.initSigns, 0, reason: 'a delegation starts from its requests, not from a transaction');
     expect(find.text('Frost page 2'), findsOneWidget);
+  });
+
+  /// Opens the second signing page, the driver of its session in hand.
+  Future<_FakeProtocolDriver> openFrost2(WidgetTester tester) async {
+    final router = GoRouter(navigatorKey: navigatorKey, initialLocation: '/frost2', routes: [
+      GoRoute(path: '/frost2', builder: (context, state) => const FrostPage2(account: 1)),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        lifecycleProvider.overrideWith(_Unlocked.new),
+        appSettingsProvider.overrideWith(_Settings.new),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await _pumpFrames(tester);
+    return api.protocolDrivers.single;
+  }
+
+  testWidgets('the coordinator follows the bundles, and the vote resumes after the last', (tester) async {
+    final driver = await openFrost2(tester);
+    driver.sign(const SigningStatus.signatureReady(account: 1, roundId: 'round-1', bundleIndex: 0, bundlesLeft: 1));
+    await _pumpFrames(tester);
+    expect(find.textContaining('Bundle 1 of the voting delegation is signed, 1 left'), findsOneWidget);
+    expect(api.drives, isEmpty, reason: 'the vote waits for the last bundle');
+
+    driver.sign(const SigningStatus.signatureReady(account: 1, roundId: 'round-1', bundleIndex: 1, bundlesLeft: 0));
+    await _pumpFrames(tester);
+    expect(find.text('The group signed the voting delegation'), findsOneWidget);
+    expect(find.textContaining('The submission of your votes goes on'), findsOneWidget);
+    expect(api.drives.single.runs, 1, reason: "the round's run starts again");
+    expect(api.drives.single.roundName, 'FROST Group Poll');
+  });
+
+  testWidgets('a member of a delegation hears that nothing is broadcast', (tester) async {
+    api.signingDelegation = true;
+    final driver = await openFrost2(tester);
+    driver.sign(const SigningStatus.signingCompleted());
+    await _pumpFrames(tester);
+    expect(find.textContaining('nothing is broadcast'), findsOneWidget);
+    expect(find.textContaining('broadcasts it'), findsNothing);
+  });
+
+  testWidgets('a member of a payment hears the coordinator broadcasts it', (tester) async {
+    final driver = await openFrost2(tester);
+    driver.sign(const SigningStatus.signingCompleted());
+    await _pumpFrames(tester);
+    expect(find.textContaining('broadcasts it'), findsOneWidget);
   });
 }
 

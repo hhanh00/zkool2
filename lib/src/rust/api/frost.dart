@@ -148,6 +148,12 @@ Future<FundingShortfall?> fundingShortfall({required Coin c}) =>
 Future<int?> signingAccount({required Coin c}) =>
     RustLib.instance.api.crateApiFrostSigningAccount(c: c);
 
+/// Whether the signing session in progress signs a voting delegation
+/// (#1341), which the group signs and nobody broadcasts; false when no
+/// session is in progress.
+Future<bool> signingVotingDelegation({required Coin c}) =>
+    RustLib.instance.api.crateApiFrostSigningVotingDelegation(c: c);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProtocolDriver>>
 abstract class ProtocolDriver implements RustOpaqueInterface {
   /// Stop after the pass in flight, if any; no further pass runs.
