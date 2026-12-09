@@ -1,10 +1,15 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use juniper::{FieldError, FieldResult, GraphQLInputObject, GraphQLObject};
+use tokio::sync::Mutex;
 
+use crate::api::coin::Coin;
+use crate::api::frost::{ProtocolStatus, SigningStatus};
 use crate::api::voting::{Decision, VotingRoundListItem};
 use crate::api::voting_drive::{VotingDrive, VotingDriveStatus};
 use crate::graphql::{check_auth, Context};
+use crate::Sink;
 
 #[derive(Clone, GraphQLObject)]
 pub struct VotingProposal {
@@ -45,6 +50,20 @@ pub struct VotingSubmissionStatus {
     pub shares_total: i32,
     pub quiescence: Option<String>,
     pub failures: Vec<String>,
+}
+
+/// One delegation bundle of a FROST group's vote and its signing request
+/// (#1341).
+#[derive(GraphQLObject)]
+pub struct VotingDelegationBundle {
+    pub bundle_index: i32,
+    /// Delegated weight in zatoshis.
+    pub weight: String,
+    /// pending, signing or signed.
+    pub signing_state: String,
+    /// The packed PCZT (hex) every member passes to `frostSign`; null for a
+    /// bundle signed before the request was kept.
+    pub pczt: Option<String>,
 }
 
 fn graphql_int(value: u32) -> i32 {
@@ -246,6 +265,144 @@ pub async fn submit_vote(
     }
 
     submission_status(id_account, round.round_id, context).await
+}
+
+/// The coordinator's delegation bundles for the round, as last prepared.
+pub async fn delegation_requests(
+    id_account: i32,
+    round_id: String,
+    context: &Context,
+) -> FieldResult<Vec<VotingDelegationBundle>> {
+    use crate::voting::group::BundleSigningState;
+    let account = authorized_account(id_account, context, false)?;
+    let mut connection = context.coin.get_connection().await?;
+    crate::voting::group::bundle_requests(&mut connection, account, &round_id)
+        .await?
+        .into_iter()
+        .map(|(bundle, package)| {
+            Ok(VotingDelegationBundle {
+                bundle_index: graphql_int(bundle.bundle_index),
+                weight: bundle.weight.to_string(),
+                signing_state: match bundle.signing_state {
+                    BundleSigningState::Pending => "pending",
+                    BundleSigningState::Signing => "signing",
+                    BundleSigningState::Signed => "signed",
+                }
+                .to_owned(),
+                pczt: package
+                    .map(|package| {
+                        bincode::encode_to_vec(&package, crate::api::pay::pczt_config())
+                            .map(hex::encode)
+                    })
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+/// Builds the delegation a FROST group signs for the round, one request per
+/// bundle not yet signed, and returns every bundle of the round.
+pub async fn prepare_delegation(
+    id_account: i32,
+    round_id: String,
+    context: &Context,
+) -> FieldResult<Vec<VotingDelegationBundle>> {
+    let account = authorized_account(id_account, context, true)?;
+    let coin = &context.coin;
+    let round = crate::api::voting::voting_round_list(account, coin)
+        .await?
+        .into_iter()
+        .find(|round| round.round_id == round_id)
+        .ok_or_else(|| FieldError::new("Unknown voting round", juniper::Value::Null))?;
+    crate::api::voting_drive::voting_delegation_requests(
+        &round.round_id,
+        &coin.url,
+        &round.title,
+        account,
+        coin,
+    )
+    .await?;
+    delegation_requests(id_account, round.round_id, context).await
+}
+
+/// Starts the FROST signing of the group's delegation for the round, with
+/// this wallet coordinating; returns the bundle whose session started, or
+/// null when every bundle is signed.
+pub async fn sign_delegation(
+    id_account: i32,
+    round_id: String,
+    message_account: i32,
+    context: &Context,
+) -> FieldResult<Option<i32>> {
+    crate::graphql::frost::require_frost(context.frost_enabled)?;
+    let account = authorized_account(id_account, context, true)?;
+    let funding_account = u32::try_from(message_account)
+        .map_err(|_| crate::graphql::invalid_integer("message_account"))?;
+    let started = crate::api::voting_drive::voting_sign_delegation(
+        &round_id,
+        funding_account,
+        account,
+        &context.coin,
+    )
+    .await?;
+    Ok(started.map(graphql_int))
+}
+
+/// Resumes a FROST group's round run once the group has signed the last
+/// bundle of its delegation (#1341): the run stopped for the signatures,
+/// and nothing else would start it again on a server.
+#[derive(Clone)]
+pub struct ResumeOnSignature {
+    pub coin: Coin,
+    pub drives: Arc<Mutex<HashMap<(String, u32), VotingDrive>>>,
+}
+
+impl Sink<ProtocolStatus> for ResumeOnSignature {
+    async fn send(&self, value: ProtocolStatus) {
+        if let ProtocolStatus::Sign(SigningStatus::SignatureReady {
+            account,
+            round_id,
+            bundles_left: 0,
+            ..
+        }) = value
+        {
+            let this = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = this.resume(account, &round_id).await {
+                    tracing::warn!("resuming the round run of {round_id}: {error:#}");
+                }
+            });
+        }
+    }
+
+    async fn send_error(&self, _error: anyhow::Error) {}
+}
+
+impl ResumeOnSignature {
+    async fn resume(&self, account: u32, round_id: &str) -> anyhow::Result<()> {
+        let round = crate::api::voting::voting_round_list(account, &self.coin)
+            .await?
+            .into_iter()
+            .find(|round| round.round_id == round_id)
+            .ok_or_else(|| anyhow::anyhow!("round {round_id} is not active"))?;
+        let mut drives = self.drives.lock().await;
+        evict_stopped(&mut drives);
+        let drive = drives
+            .entry((round.round_id.clone(), account))
+            .or_insert_with(VotingDrive::new);
+        if !drive.is_running() {
+            drive
+                .start(
+                    &round.round_id,
+                    &self.coin.url,
+                    &round.title,
+                    account,
+                    &self.coin,
+                )
+                .await?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

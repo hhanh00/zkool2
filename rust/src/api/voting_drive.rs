@@ -8,6 +8,7 @@
 //! its status. The holder keeps the handle for as long as the run should
 //! live and cancels it cooperatively.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -16,12 +17,15 @@ use bip39::Mnemonic;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 use sqlx::SqliteConnection;
-use zcash_voting::delegate::{DelegationLwdInputs, ResolveDelegationLwdParams};
+use zcash_voting::delegate::{
+    DelegationLwdInputs, KeystoneSigningRequest, ResolveDelegationLwdParams,
+};
 use zcash_voting::delegation_pipeline::DelegationAccountIdentity;
 use zcash_voting::prelude::BundlePolicy;
 use zcash_voting::session::resume_plan;
 
 use crate::api::coin::Coin;
+use crate::api::pay::PcztPackage;
 use crate::api::voting::{voting_network, voting_route, wallet_id};
 #[cfg(feature = "flutter")]
 use crate::frb_generated::StreamSink;
@@ -188,7 +192,8 @@ pub(crate) struct RoundConfig {
 /// Wallet-derived keys and notes needed for delegation and vote casting.
 pub(crate) struct WalletInputs {
     pub(crate) hotkey: zcash_voting::prelude::VotingHotkey,
-    pub(crate) seed: Vec<u8>,
+    /// `None` for a FROST group account, whose delegation the group signs.
+    pub(crate) seed: Option<Vec<u8>>,
     pub(crate) identity: DelegationAccountIdentity,
     pub(crate) note_source: note_source::ZkoolNoteSource,
 }
@@ -269,20 +274,38 @@ async fn resolve_round_config(round_id: &str, account: u32, c: &Coin) -> Result<
 /// The identity's viewing key must be the stored account key the note source
 /// uses, not a fresh seed derivation — see `delegation_identity`.
 /// The signer's ZIP-32 index, never the row id — see `delegation_identity`.
+///
+/// A FROST group account has no seed: its identity comes from the group's
+/// viewing key, its delegation is signed by the group, and it votes with a
+/// hotkey of its own for the round, kept in its group voting session (#1341).
 async fn gather_wallet_inputs(
     account: u32,
     c: &Coin,
     config: &RoundConfig,
 ) -> Result<WalletInputs> {
     let mut connection = c.get_connection().await?;
-    let hotkey = hotkey::load_or_create(&mut connection, config.network).await?;
-    let seed = account_seed(&mut connection, account).await?;
     let orchard_keys = crate::db::select_account_orchard(&mut connection, account).await?;
     let account_fvk = orchard_keys
         .xvk
         .ok_or_else(|| anyhow!("account {} has no orchard viewing key", account))?;
-    let aindex = crate::db::get_account_aindex(&mut connection, account).await?;
-    let identity = delegation_identity(&account_fvk, &seed, aindex)?;
+    let (hotkey, seed, identity) =
+        if crate::frost::is_group_account(&mut connection, account).await? {
+            let hotkey = crate::voting::group::coordinator_hotkey(
+                &mut connection,
+                account,
+                &config.params.vote_round_id,
+                config.network,
+            )
+            .await?;
+            let identity = crate::voting::group::group_delegation_identity(&account_fvk);
+            (hotkey, None, identity)
+        } else {
+            let hotkey = hotkey::load_or_create(&mut connection, config.network).await?;
+            let seed = account_seed(&mut connection, account).await?;
+            let aindex = crate::db::get_account_aindex(&mut connection, account).await?;
+            let identity = delegation_identity(&account_fvk, &seed, aindex)?;
+            (hotkey, Some(seed), identity)
+        };
     let mut client = c.client().await?;
     let note_source = note_source::ZkoolNoteSource::load(
         &c.network(),
@@ -293,7 +316,12 @@ async fn gather_wallet_inputs(
     )
     .await
     .map_err(|error| anyhow!("{error}"))?;
-    Ok(WalletInputs { hotkey, seed, identity, note_source })
+    Ok(WalletInputs {
+        hotkey,
+        seed,
+        identity,
+        note_source,
+    })
 }
 
 /// Fetches lightwalletd-derived anchor and branch-id material for the
@@ -407,6 +435,133 @@ pub async fn voting_prepare_round(
     ensure_nonempty(lightwalletd_url, "lightwalletd URL")?;
     let gathered = gather_round_inputs(round_id, lightwalletd_url, round_name, account, c).await?;
     prepare_bundles(gathered, c).await
+}
+
+/// One delegation bundle a FROST group has to sign before its round run can
+/// go on (#1341).
+#[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
+#[derive(Clone, Debug)]
+pub struct VotingDelegationRequest {
+    pub bundle_index: u32,
+    pub bundle_count: u32,
+    pub delegated_weight_zatoshi: u64,
+    pub eligible_weight_zatoshi: u64,
+    /// The memo of the delegation: the round and the weight it delegates.
+    pub display_memo: String,
+    /// The delegation to sign, for `init_sign` on every member.
+    pub package: PcztPackage,
+}
+
+/// The signing package of a delegation bundle: its PCZT redacted for the
+/// signers, and the one Ironwood action they sign. It cannot be broadcast:
+/// the delegation goes to the vote chain, signature only.
+fn delegation_package(request: &KeystoneSigningRequest) -> Result<PcztPackage> {
+    Ok(PcztPackage {
+        pczt: request.redacted_pczt_bytes.clone(),
+        n_spends: [0, 0, 0, 1],
+        sapling_indices: vec![],
+        orchard_indices: vec![],
+        ironwood_indices: vec![usize::try_from(request.action_index)?],
+        can_sign: true,
+        can_broadcast: false,
+        price: None,
+        category: None,
+        is_issuance: false,
+    })
+}
+
+/// The delegation a FROST group coordinator asks the group to sign for one
+/// round: one request per bundle that has no signature yet, in bundle
+/// order. Prepares the bundles first, as `voting_prepare_round` does, and
+/// records the requests on the coordinator's session so that each signing
+/// session can start the next (#1341). Empty once every bundle is signed.
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn voting_delegation_requests(
+    round_id: &str,
+    lightwalletd_url: &str,
+    round_name: &str,
+    account: u32,
+    c: &Coin,
+) -> Result<Vec<VotingDelegationRequest>> {
+    ensure_nonempty(round_id, "round id")?;
+    ensure_nonempty(lightwalletd_url, "lightwalletd URL")?;
+    {
+        let mut connection = c.get_connection().await?;
+        ensure!(
+            crate::frost::is_group_account(&mut connection, account).await?,
+            "account {account} is not a FROST group: it signs its own delegation"
+        );
+    }
+    let gathered = gather_round_inputs(round_id, lightwalletd_url, round_name, account, c).await?;
+    let db = gathered.sidecar.db();
+    let pipeline = drive::build_pipeline(db.clone(), &gathered.hotkey, gathered.inputs)?;
+    let round = round_id.to_owned();
+    let (bundle_count, requests) =
+        tokio::task::spawn_blocking(move || -> Result<(u32, Vec<KeystoneSigningRequest>)> {
+            let layout = pipeline.setup_bundles()?;
+            let signed: HashSet<u32> = db
+                .get_keystone_signatures(&round)?
+                .into_iter()
+                .map(|signature| signature.bundle_index)
+                .collect();
+            let requests = (0..layout.bundle_count)
+                .filter(|bundle_index| !signed.contains(bundle_index))
+                .map(|bundle_index| Ok(pipeline.keystone_request(bundle_index)?))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((layout.bundle_count, requests))
+        })
+        .await
+        .map_err(|error| anyhow!("delegation request task failed: {error}"))??;
+
+    let requests = requests
+        .iter()
+        .map(|request| {
+            Ok(VotingDelegationRequest {
+                bundle_index: request.bundle_index,
+                bundle_count: request.bundle_count,
+                delegated_weight_zatoshi: request.delegated_weight_zatoshi,
+                eligible_weight_zatoshi: request.eligible_weight_zatoshi,
+                display_memo: request.display_memo.clone(),
+                package: delegation_package(request)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let bundle_requests: Vec<_> = requests
+        .iter()
+        .map(|request| crate::voting::group::BundleRequest {
+            bundle_index: request.bundle_index,
+            weight: request.delegated_weight_zatoshi,
+            package: request.package.clone(),
+        })
+        .collect();
+    let mut connection = c.get_connection().await?;
+    crate::voting::group::record_bundle_requests(
+        &mut connection,
+        account,
+        round_id,
+        bundle_count,
+        &bundle_requests,
+    )
+    .await?;
+    Ok(requests)
+}
+
+/// Starts the FROST signing of a group's voting delegation for one round,
+/// from the requests `voting_delegation_requests` recorded: the session of
+/// the first bundle not signed yet, with this wallet coordinating and
+/// `funding_account` paying for the messages. Each session starts the next
+/// when it ends. Returns the bundle whose session started, or none when the
+/// delegation is signed (#1341).
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn voting_sign_delegation(
+    round_id: &str,
+    funding_account: u32,
+    account: u32,
+    c: &Coin,
+) -> Result<Option<u32>> {
+    let mut connection = c.get_connection().await?;
+    crate::voting::group::start_bundle_signing(&mut connection, account, round_id, funding_account)
+        .await
 }
 
 /// Gathers one round's inputs and starts its run, with status to `sink`.
@@ -627,4 +782,34 @@ pub async fn voting_round_standing(
 fn ensure_nonempty(value: &str, name: &str) -> Result<()> {
     anyhow::ensure!(!value.trim().is_empty(), "{name} must not be empty");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The group signs the one Ironwood action of the redacted PCZT, and the
+    /// package is never broadcast: the signature goes to the vote chain.
+    #[test]
+    fn a_delegation_package_signs_one_ironwood_action_and_is_not_broadcast() {
+        let request = KeystoneSigningRequest {
+            pczt_bytes: vec![1, 2, 3],
+            redacted_pczt_bytes: vec![4, 5],
+            pczt_sighash: vec![6; 32],
+            rk: vec![7; 32],
+            action_index: 1,
+            display_memo: "round".into(),
+            eligible_weight_zatoshi: 30,
+            delegated_weight_zatoshi: 20,
+            bundle_count: 2,
+            bundle_index: 1,
+        };
+        let package = delegation_package(&request).unwrap();
+        assert_eq!(package.pczt, vec![4, 5]);
+        assert_eq!(package.ironwood_indices, vec![1]);
+        assert!(package.orchard_indices.is_empty() && package.sapling_indices.is_empty());
+        assert_eq!(package.n_spends, [0, 0, 0, 1]);
+        assert!(package.can_sign);
+        assert!(!package.can_broadcast);
+    }
 }

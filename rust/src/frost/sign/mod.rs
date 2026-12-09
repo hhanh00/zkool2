@@ -95,6 +95,31 @@ pub async fn check_group_pczt(
     Ok(())
 }
 
+/// The value of the note a voting delegation spends: a note made up for the
+/// delegation, never one on the chain.
+const DELEGATION_NOTE_VALUE: u64 = 1;
+
+/// A voting delegation (#1341): one Ironwood action that spends a made-up
+/// note of value 1 and pays nothing to the voting hotkey, nothing else, and
+/// no expiry. Its signature goes to the vote chain; the transaction is never
+/// broadcast. Signing one authorizes 1 zatoshi at most, which is why it is
+/// the one transaction without an expiry a group signs. Until the group
+/// approves voting requests (#1690), a member checks the shape alone.
+pub fn is_voting_delegation(pczt: &Pczt) -> bool {
+    let Some(action) = pczt.ironwood().sole_action() else {
+        return false;
+    };
+    *pczt.global().expiry_height() == 0
+        && pczt.transparent().inputs().is_empty()
+        && pczt.transparent().outputs().is_empty()
+        && pczt.sapling().spends().is_empty()
+        && pczt.sapling().outputs().is_empty()
+        && pczt.orchard().actions().is_empty()
+        && !pczt.issue().is_initialized()
+        && *action.spend().value() == Some(DELEGATION_NOTE_VALUE)
+        && *action.output().value() == Some(0)
+}
+
 /// Starts the wallet's signing session. There is one session at a time:
 /// a session already stored is an error, not a silent no-op, so a caller
 /// whose PCZT was not taken learns it (#1546). The session's three props
@@ -116,19 +141,19 @@ pub async fn init_sign(
     if !crate::frost::is_group_account(&mut *connection, account).await? {
         bail!("Account {account} is not a FROST group");
     }
-    let n = crate::frost::dkg::get_dkg_params(&mut *connection, account).await?.n;
+    let dkg_params = crate::frost::dkg::get_dkg_params(&mut *connection, account).await?;
+    let n = dkg_params.n;
     if !(1..=n).contains(&coordinator) {
         bail!("The coordinator id must be between 1 and {n}, got {coordinator}");
     }
     check_group_pczt(&mut *connection, account, pczt).await?;
     // The session's exits, the expiry of the transaction and of its own
     // messages, need an expiry height; a PCZT built elsewhere with none
-    // would have no way to end (#1565).
-    let expiry = *Pczt::parse(&pczt.pczt)
-        .map_err(|e| anyhow!("invalid transaction: {e:?}"))?
-        .global()
-        .expiry_height();
-    if expiry == 0 {
+    // would have no way to end (#1565). A voting delegation has none, and
+    // ends when the coordinator stores its signature.
+    let parsed = Pczt::parse(&pczt.pczt).map_err(|e| anyhow!("invalid transaction: {e:?}"))?;
+    let delegation = is_voting_delegation(&parsed);
+    if *parsed.global().expiry_height() == 0 && !delegation {
         bail!("This transaction has no expiry height; a FROST session needs one");
     }
     let pczt_bytes = bincode::encode_to_vec(pczt, config::legacy()).unwrap();
@@ -151,6 +176,15 @@ pub async fn init_sign(
         .bind(funding_account)
         .execute(&mut *tx)
         .await?;
+    if delegation {
+        crate::voting::group::begin_bundle_signing(
+            &mut tx,
+            account,
+            &pczt.pczt,
+            coordinator == dkg_params.id,
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -215,11 +249,15 @@ pub async fn in_sign(connection: &mut SqliteConnection) -> Result<bool> {
 // orchestrator used to report its phases: one event per task the pass
 // executed, then the wait or terminal it stopped at.
 
+/// `wallet_db_path` locates the voting sidecar, where the signature of a
+/// voting delegation goes (#1341).
+#[allow(clippy::too_many_arguments)]
 pub async fn do_sign_impl(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,
+    wallet_db_path: &std::path::Path,
     status: impl Sink<SigningStatus>,
     stopping: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<()> {
@@ -242,12 +280,23 @@ pub async fn do_sign_impl(
         return Ok(());
     }
 
-    let Some(outcome) = sign_step(network, connection, client, height, stopping).await? else {
+    let Some(outcome) = sign_step(
+        network,
+        connection,
+        client,
+        height,
+        wallet_db_path,
+        stopping,
+    )
+    .await?
+    else {
         info!("sign: no signing session in progress");
         return Ok(());
     };
     report_outcome(&outcome, &status).await;
-    let ended = outcome.txid.is_some() || outcome.executed.last() == Some(&SignTask::Done);
+    let ended = outcome.txid.is_some()
+        || outcome.delegation.is_some()
+        || outcome.executed.last() == Some(&SignTask::Done);
     if expiry != 0 && !ended && expiry - height <= EXPIRY_WARNING_BLOCKS {
         status
             .send(SigningStatus::ExpiringSoon {
@@ -275,6 +324,10 @@ async fn session_expiry(connection: &mut SqliteConnection) -> Result<Option<u32>
 /// Tell the status sink what a pass did, in order.
 async fn report_outcome(outcome: &SignStepOutcome, status: &impl Sink<SigningStatus>) {
     for task in &outcome.executed {
+        // A delegation's signature is not a transaction to prepare or send.
+        if *task == SignTask::Aggregate && outcome.delegation.is_some() {
+            continue;
+        }
         for s in sign_statuses_for(task) {
             status.send(s).await;
         }
@@ -294,6 +347,20 @@ async fn report_outcome(outcome: &SignStepOutcome, status: &impl Sink<SigningSta
     if let Some(txid) = &outcome.txid {
         info!("sign: transaction broadcast: {txid}");
         status.send(SigningStatus::TransactionSent(txid.clone())).await;
+    }
+    if let Some((account, signed)) = &outcome.delegation {
+        info!(
+            "sign: voting delegation bundle {} of round {} signed, {} left",
+            signed.bundle_index, signed.round_id, signed.bundles_left
+        );
+        status
+            .send(SigningStatus::SignatureReady {
+                account: *account,
+                round_id: signed.round_id.clone(),
+                bundle_index: signed.bundle_index,
+                bundles_left: signed.bundles_left,
+            })
+            .await;
     }
 }
 
@@ -439,6 +506,7 @@ mod tests {
             waiting_for_funds: false,
             txid: None,
             progress: None,
+            delegation: None,
         }
     }
 
@@ -482,10 +550,292 @@ mod tests {
         );
     }
 
+    /// A delegation's aggregation is a stored signature, not a transaction.
+    #[tokio::test]
+    async fn a_signed_delegation_is_reported_as_ready_not_sent() {
+        let mut o = outcome(vec![SignTask::Aggregate]);
+        o.delegation = Some((
+            7,
+            crate::voting::group::DelegationSigned {
+                round_id: "aa".into(),
+                bundle_index: 1,
+                bundles_left: 0,
+            },
+        ));
+        assert_eq!(
+            events(o).await,
+            [r#"SignatureReady { account: 7, round_id: "aa", bundle_index: 1, bundles_left: 0 }"#]
+        );
+    }
+
     #[tokio::test]
     async fn an_unfunded_publish_is_a_warning_not_a_phase() {
         let mut o = outcome(vec![SignTask::EnsureMailbox]);
         o.waiting_for_funds = true;
         assert_eq!(events(o).await, ["WaitingForFunds"]);
+    }
+}
+
+#[cfg(test)]
+mod delegation_tests {
+    //! A FROST group signs its voting delegation (#1341): a transaction
+    //! with no expiry, which `init_sign` takes only in that shape, and whose
+    //! session the coordinator keys on the bundle it prepared.
+
+    use super::*;
+    use crate::{
+        account::new_account,
+        api::account::NewAccount,
+        db::create_schema,
+        voting::group::{
+            bundle_requests, coordinator_hotkey, record_bundle_requests, BundleRequest,
+            BundleSigningState,
+        },
+    };
+    use incrementalmerkletree::Hashable as _;
+    use orchard::{note::AssetBase, tree::MerkleHashOrchard};
+    use pczt::roles::{creator::Creator, io_finalizer::IoFinalizer};
+    use rand::rngs::SysRng;
+    use rand_core::UnwrapErr;
+    use sqlx::Connection as _;
+    use zcash_primitives::transaction::{
+        builder::{BuildConfig, Builder, BundlePadding},
+        fees::fixed::FeeRule,
+    };
+    use zcash_protocol::{consensus::BlockHeight, memo::MemoBytes, value::Zatoshis};
+
+    const NETWORK: Network = Network::Main;
+    const MNEMONIC: &str = "equal clock rain latin plastic toss scrub modify clarify fold armor exchange gesture erase habit plug state forward demise demand limb risk only document";
+    const ROUND: &str = "aa01";
+
+    /// A group account of three in which this wallet is participant 1.
+    async fn group() -> Result<(SqliteConnection, u32, orchard::keys::FullViewingKey)> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let na = NewAccount {
+            icon: None,
+            name: "group".into(),
+            restore: true,
+            key: MNEMONIC.into(),
+            passphrase: None,
+            fingerprint: None,
+            aindex: 0,
+            birth: Some(1),
+            folder: String::new(),
+            pools: Some(7),
+            use_internal: Some(true),
+            internal: false,
+            hw: 0,
+        };
+        let account = new_account(&NETWORK, &mut db, &na).await?;
+        sqlx::query("INSERT INTO dkg_state(account, key_pkg) VALUES (?, x'00')")
+            .bind(account)
+            .execute(&mut db)
+            .await?;
+        sqlx::query(
+            "INSERT INTO dkg_params(account, id, n, t, seed, birth_height, name)
+             VALUES (?, 1, 3, 2, '', 0, 'group')",
+        )
+        .bind(account)
+        .execute(&mut db)
+        .await?;
+        let fvk = get_orchard_vk(&mut db, account).await?.unwrap();
+        Ok((db, account, fvk))
+    }
+
+    /// An Ironwood transaction spending one note of `spend` zatoshis of
+    /// `fvk`, unpadded, with an output per entry of `outputs` and the rest
+    /// as the fee.
+    fn transaction(
+        fvk: &orchard::keys::FullViewingKey,
+        spend: u64,
+        outputs: &[u64],
+        expiry: u32,
+    ) -> PcztPackage {
+        let recipient = fvk.address_at(0u32, orchard::keys::Scope::External);
+        let rho = orchard::note::Rho::from_bytes(&[9u8; 32]).unwrap();
+        let rseed = orchard::note::RandomSeed::from_bytes([7u8; 32], &rho).unwrap();
+        let note = orchard::note::Note::from_parts(
+            recipient,
+            orchard::value::NoteValue::from_raw(spend),
+            AssetBase::zatoshi(),
+            rho,
+            rseed,
+            orchard::note::NoteVersion::V3,
+        )
+        .unwrap();
+        let cmx = orchard::note::ExtractedNoteCommitment::from(note.commitment());
+        let mut auth_path = [MerkleHashOrchard::empty_leaf(); 32];
+        let mut node = MerkleHashOrchard::empty_leaf();
+        for (level, sibling) in auth_path.iter_mut().enumerate() {
+            *sibling = node;
+            node = MerkleHashOrchard::combine(
+                incrementalmerkletree::Level::from(level as u8),
+                &node,
+                &node,
+            );
+        }
+        let merkle_path = orchard::tree::MerklePath::from_parts(0, auth_path);
+        let anchor = merkle_path.root(cmx);
+        let unpadded = BundlePadding {
+            bundle_required: false,
+            pad_to_minimum: Some(1),
+        };
+        let config = BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: Some(anchor),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: unpadded,
+        };
+        let mut builder = Builder::new(&NETWORK, BlockHeight::from_u32(3_500_000), config);
+        builder
+            .add_ironwood_spend::<std::convert::Infallible>(fvk.clone(), note, merkle_path)
+            .unwrap();
+        for value in outputs {
+            builder
+                .add_ironwood_output::<std::convert::Infallible>(
+                    None,
+                    recipient,
+                    Zatoshis::const_from_u64(*value),
+                    MemoBytes::empty(),
+                )
+                .unwrap();
+        }
+        let fee = FeeRule::non_standard(Zatoshis::const_from_u64(
+            spend - outputs.iter().sum::<u64>(),
+        ));
+        let r = builder
+            .build_for_pczt(UnwrapErr(SysRng), &fee, |_: &AssetBase| false)
+            .unwrap();
+        let mut parts = r.pczt_parts;
+        parts.expiry_height = BlockHeight::from_u32(expiry);
+        let pczt = Creator::build_from_parts(parts).unwrap();
+        let (pczt, _) = IoFinalizer::new(pczt)
+            .finalize_io(UnwrapErr(SysRng))
+            .unwrap();
+        PcztPackage {
+            pczt: pczt.serialize().unwrap(),
+            n_spends: [0, 0, 0, 1],
+            sapling_indices: vec![],
+            orchard_indices: vec![],
+            ironwood_indices: vec![r.ironwood_meta.spend_action_index(0).unwrap()],
+            can_sign: true,
+            can_broadcast: false,
+            price: None,
+            category: None,
+            is_issuance: false,
+        }
+    }
+
+    fn delegation(fvk: &orchard::keys::FullViewingKey) -> PcztPackage {
+        transaction(fvk, DELEGATION_NOTE_VALUE, &[0], 0)
+    }
+
+    fn parsed(package: &PcztPackage) -> Pczt {
+        Pczt::parse(&package.pczt).unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_a_lone_one_zatoshi_spend_without_expiry_is_a_delegation() -> Result<()> {
+        let (_db, _account, fvk) = group().await?;
+        assert!(is_voting_delegation(&parsed(&delegation(&fvk))));
+        // An expiry, more value, a payment, or a second action is a
+        // transaction like any other.
+        for (spend, outputs, expiry) in [
+            (1, &[0][..], 100),
+            (2, &[0], 0),
+            (2, &[1], 0),
+            (3, &[0, 0], 0),
+        ] {
+            let package = transaction(&fvk, spend, outputs, expiry);
+            assert!(!is_voting_delegation(&parsed(&package)));
+        }
+        Ok(())
+    }
+
+    /// #1565 still holds for everything but a delegation.
+    #[tokio::test]
+    async fn a_transaction_without_expiry_is_refused_unless_a_delegation() -> Result<()> {
+        let (mut db, account, fvk) = group().await?;
+        let m = init_sign(&mut db, account, 2, 2, &transaction(&fvk, 2, &[0], 0))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(m.contains("no expiry height"), "{m}");
+        assert!(!in_sign(&mut db).await?);
+        Ok(())
+    }
+
+    /// A member signs a delegation another wallet prepared.
+    #[tokio::test]
+    async fn a_member_signs_a_delegation_it_did_not_prepare() -> Result<()> {
+        let (mut db, account, fvk) = group().await?;
+        init_sign(&mut db, account, 2, 2, &delegation(&fvk)).await?;
+        assert!(in_sign(&mut db).await?);
+        Ok(())
+    }
+
+    /// The signature goes to the sidecar of the wallet that prepared the
+    /// delegation, so no other wallet may coordinate its signing.
+    #[tokio::test]
+    async fn only_the_wallet_that_prepared_a_delegation_coordinates_it() -> Result<()> {
+        let (mut db, account, fvk) = group().await?;
+        let m = init_sign(&mut db, account, 2, 1, &delegation(&fvk))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(m.contains("Only the wallet that prepared"), "{m}");
+        assert!(!in_sign(&mut db).await?);
+        Ok(())
+    }
+
+    /// The coordinator's session marks the bundle it signs; a member's
+    /// session of the coordinator's own delegation is refused, and so is a
+    /// second signing of a signed bundle.
+    #[tokio::test]
+    async fn the_coordinator_session_marks_its_bundle() -> Result<()> {
+        let (mut db, account, fvk) = group().await?;
+        coordinator_hotkey(&mut db, account, ROUND, zcash_voting::Network::Regtest).await?;
+        let package = delegation(&fvk);
+        let request = BundleRequest {
+            bundle_index: 0,
+            weight: 5_000_000,
+            package: package.clone(),
+        };
+        record_bundle_requests(&mut db, account, ROUND, 1, &[request.clone()]).await?;
+
+        let m = init_sign(&mut db, account, 2, 2, &package)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(m.contains("it has to coordinate"), "{m}");
+        assert!(!in_sign(&mut db).await?);
+
+        assert_eq!(
+            crate::voting::group::start_bundle_signing(&mut db, account, ROUND, 2).await?,
+            Some(0)
+        );
+        assert!(in_sign(&mut db).await?);
+        let (bundle, _) = &bundle_requests(&mut db, account, ROUND).await?[0];
+        assert_eq!(bundle.signing_state, BundleSigningState::Signing);
+        let params = state::load_sign_params(&mut db).await?;
+        assert_eq!((params.coordinator, params.funding_account), (1, 2));
+
+        reset_sign(&mut db).await?;
+        sqlx::query("UPDATE voting_session_bundles SET signing_state = 2")
+            .execute(&mut db)
+            .await?;
+        let m = init_sign(&mut db, account, 2, 1, &package)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(m.contains("already signed"), "{m}");
+        assert_eq!(
+            crate::voting::group::start_bundle_signing(&mut db, account, ROUND, 2).await?,
+            None
+        );
+        assert!(!in_sign(&mut db).await?);
+        Ok(())
     }
 }

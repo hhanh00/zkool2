@@ -408,14 +408,24 @@ pub async fn own_publish(
 
 // ── Aggregate (Phase 4, coordinator) ─────────────────────────────────────────
 
+/// What aggregation produced.
+pub enum Aggregated {
+    /// The transaction was broadcast, with this id.
+    Sent(String),
+    /// A voting delegation's signature went to the voting sidecar (#1341).
+    Delegation(crate::voting::group::DelegationSigned),
+}
+
 /// Aggregate signature shares, prove, finalize, and broadcast the transaction.
-/// Returns the transaction id.
+/// A voting delegation is not broadcast: its signature is stored for the
+/// round run, which submits it to the vote chain.
 pub async fn aggregate_and_send(
     _network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
-) -> Result<String> {
+    wallet_db_path: &std::path::Path,
+) -> Result<Aggregated> {
     let sigpackages = load_sigpackages(&mut *connection, state.account, &state.sighash).await?;
     let sigsharess =
         load_all_sigshares(&mut *connection, state.account, &state.sighash, state.nsigs).await?;
@@ -437,6 +447,7 @@ pub async fn aggregate_and_send(
     // Aggregate per input.
     let mut tx = connection.begin().await?;
     let mut signatures = vec![];
+    let mut signature_bytes = vec![];
     for (idx, (sigshares, (sigpackage, randomizer))) in
         sigsharess.iter().zip(sigpackages.iter()).enumerate()
     {
@@ -447,6 +458,7 @@ pub async fn aggregate_and_send(
             .clone()
             .try_into()
             .map_err(|_| anyhow::anyhow!("input {idx}: the aggregated signature is not 64 bytes"))?;
+        signature_bytes.push(sig_arr);
         signatures.push(orchard::primitives::redpallas::Signature::from(sig_arr));
         sqlx::query(
             "UPDATE frost_signatures SET signature = ?1
@@ -460,6 +472,34 @@ pub async fn aggregate_and_send(
         .await?;
     }
     tx.commit().await?;
+
+    if super::is_voting_delegation(&pczt) {
+        let ([signature], [action_index]) = (
+            signature_bytes.as_slice(),
+            pczt_pkg.ironwood_indices.as_slice(),
+        ) else {
+            anyhow::bail!("a voting delegation has one input to sign");
+        };
+        let rk = *pczt
+            .ironwood()
+            .actions()
+            .get(*action_index)
+            .context("the delegation's action is missing from the PCZT")?
+            .spend()
+            .rk();
+        let signed = crate::voting::group::finish_bundle_signing(
+            connection,
+            wallet_db_path,
+            state.account,
+            state.funding_account,
+            &pczt_pkg.pczt,
+            &state.sighash,
+            rk,
+            *signature,
+        )
+        .await?;
+        return Ok(Aggregated::Delegation(signed));
+    }
 
     // Apply signatures to PCZT.
     let orchard_count = pczt_pkg.orchard_indices.len();
@@ -515,14 +555,14 @@ pub async fn aggregate_and_send(
     if transaction_recorded(connection, state.account, txid.as_ref()).await? {
         info!("Transaction already recorded: {txid}");
         delete_frost_state(&mut *connection).await?;
-        return Ok(txid.to_string());
+        return Ok(Aggregated::Sent(txid.to_string()));
     }
     let txid =
         crate::pay::broadcast_under_session(connection, client, state.account, &tx_bytes, None)
             .await?;
     info!("Transaction sent: {txid}");
     delete_frost_state(&mut *connection).await?;
-    Ok(txid)
+    Ok(Aggregated::Sent(txid))
 }
 
 /// Whether the account's scan has recorded [txid], in either byte order.

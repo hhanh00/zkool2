@@ -4,14 +4,16 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import '../lib.dart';
 import 'coin.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+import 'pay.dart';
 part 'voting_drive.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_seed`, `delegation_identity`, `ensure_nonempty`, `fetch_round_timing`, `gather_lwd_inputs`, `gather_round_inputs`, `gather_wallet_inputs`, `json_unix_seconds`, `prepare_bundles`, `resolve_round_config`, `start_round_drive`, `start_with`
+// These functions are ignored because they are not marked as `pub`: `account_seed`, `delegation_identity`, `delegation_package`, `ensure_nonempty`, `fetch_round_timing`, `gather_lwd_inputs`, `gather_round_inputs`, `gather_wallet_inputs`, `json_unix_seconds`, `prepare_bundles`, `resolve_round_config`, `start_round_drive`, `start_with`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `GatheredRound`, `RoundConfig`, `StatusSink`, `WalletInputs`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `start`, `voting_drive_status`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `send_error`, `send`
 
@@ -32,6 +34,41 @@ Future<VotingEligibilityPreview> votingPrepareRound(
         roundId: roundId,
         lightwalletdUrl: lightwalletdUrl,
         roundName: roundName,
+        account: account,
+        c: c);
+
+/// The delegation a FROST group coordinator asks the group to sign for one
+/// round: one request per bundle that has no signature yet, in bundle
+/// order. Prepares the bundles first, as `voting_prepare_round` does, and
+/// records the requests on the coordinator's session so that each signing
+/// session can start the next (#1341). Empty once every bundle is signed.
+Future<List<VotingDelegationRequest>> votingDelegationRequests(
+        {required String roundId,
+        required String lightwalletdUrl,
+        required String roundName,
+        required int account,
+        required Coin c}) =>
+    RustLib.instance.api.crateApiVotingDriveVotingDelegationRequests(
+        roundId: roundId,
+        lightwalletdUrl: lightwalletdUrl,
+        roundName: roundName,
+        account: account,
+        c: c);
+
+/// Starts the FROST signing of a group's voting delegation for one round,
+/// from the requests `voting_delegation_requests` recorded: the session of
+/// the first bundle not signed yet, with this wallet coordinating and
+/// `funding_account` paying for the messages. Each session starts the next
+/// when it ends. Returns the bundle whose session started, or none when the
+/// delegation is signed (#1341).
+Future<int?> votingSignDelegation(
+        {required String roundId,
+        required int fundingAccount,
+        required int account,
+        required Coin c}) =>
+    RustLib.instance.api.crateApiVotingDriveVotingSignDelegation(
+        roundId: roundId,
+        fundingAccount: fundingAccount,
         account: account,
         c: c);
 
@@ -67,6 +104,20 @@ abstract class VotingDrive implements RustOpaqueInterface {
 
   /// The latest snapshot of the run; idle before the first `run`.
   VotingDriveStatus? status();
+}
+
+/// One delegation bundle a FROST group has to sign before its round run can
+/// go on (#1341).
+@freezed
+sealed class VotingDelegationRequest with _$VotingDelegationRequest {
+  const factory VotingDelegationRequest({
+    required int bundleIndex,
+    required int bundleCount,
+    required BigInt delegatedWeightZatoshi,
+    required BigInt eligibleWeightZatoshi,
+    required String displayMemo,
+    required PcztPackage package,
+  }) = _VotingDelegationRequest;
 }
 
 /// Snapshot of one round's run for the UI, streamed by `VotingDrive::run`;
