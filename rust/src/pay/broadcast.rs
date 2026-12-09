@@ -198,8 +198,12 @@ pub async fn unlock_spent_notes(
 /// A serialized transaction, under whichever network upgrade it parses.
 pub fn parse_transaction(tx_bytes: &[u8]) -> Option<Transaction> {
     [
+        BranchId::Nu8,
+        BranchId::Nu7,
+        BranchId::Zsa,
         BranchId::Nu6_3,
         BranchId::Nu6_2,
+        BranchId::Nu6_1,
         BranchId::Nu6,
         BranchId::Nu5,
     ]
@@ -469,6 +473,45 @@ mod tests {
             broadcast_under_session(&mut db, &mut client, 1, b"not a transaction", None).await?;
         assert_eq!(txid, TXID);
         assert_eq!(locked(&mut db).await?, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn parse_transaction_and_lock_spent_notes_work_under_nu8() -> Result<()> {
+        let outpoint = OutPoint::new([0x42u8; 32], 2);
+        let mut db = wallet_with_note(&outpoint).await?;
+        #[allow(deprecated)]
+        let bundle = Bundle {
+            vin: vec![TxIn {
+                prevout: outpoint,
+                script_sig: Default::default(),
+                sequence: 0xffff_ffff,
+            }],
+            vout: vec![],
+            authorization: zcash_transparent::bundle::Authorized,
+        };
+        let tx = TransactionData::<Authorized>::from_parts(
+            TxVersion::V6,
+            BranchId::Nu8,
+            0,
+            BlockHeight::from_u32(4_726_120),
+            Zatoshis::ZERO,
+            Some(bundle),
+            None,
+            None,
+            None,
+        )
+        .freeze()
+        .unwrap();
+        let mut bytes = vec![];
+        tx.write(&mut bytes).unwrap();
+
+        let parsed = parse_transaction(&bytes).expect("NU8 v6 tx must parse");
+        assert_eq!(parsed.consensus_branch_id(), BranchId::Nu8);
+        assert_eq!(parsed.version(), TxVersion::V6);
+
+        lock_spent_notes(&mut db, 1, &bytes).await?;
+        assert_eq!(locked(&mut db).await?, 1);
         Ok(())
     }
 }

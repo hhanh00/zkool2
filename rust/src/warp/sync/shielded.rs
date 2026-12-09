@@ -317,60 +317,74 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
 
         // Process issuance notes from vtx.issuances — plaintext, no trial
         // decryption needed.  Per tx we track the cmxs (for tree building)
-        // and the total count (for position tracking).  Only the Orchard
-        // protocol supports ZSA issuance (gated by supports_issuance()).
+        // and the total count (for position tracking).  Only ZSA regtest
+        // carries ZSA issuances on CompactTx tag 10; ignore tag 10 on all other
+        // networks so unrelated protocol extensions (e.g. pqVin) cannot fail sync.
         let mut issuance_cmxs: Vec<(u32, u32, Vec<[u8; 32]>)> = Vec::new();
-        for cb in blocks.iter() {
-            for (ivtx, tx) in cb.vtx.iter().enumerate() {
-                let height = cb.height as u32;
-                let actions_len = P::extract_outputs(tx).len() as u32;
-                let mut tx_issuance_cmxs: Vec<[u8; 32]> = Vec::new();
-                let mut note_vout = actions_len;
+        if matches!(network, Network::ZsaRegtest(_)) {
+            for cb in blocks.iter() {
+                for (ivtx, tx) in cb.vtx.iter().enumerate() {
+                    let height = cb.height as u32;
+                    let actions_len = P::extract_outputs(tx).len() as u32;
+                    let mut tx_issuance_cmxs: Vec<[u8; 32]> = Vec::new();
+                    let mut note_vout = actions_len;
 
-                for iss in &tx.issuances {
-                    let desc_hash: [u8; 32] = iss
-                        .asset_desc_hash
-                        .as_slice()
-                        .try_into()
-                        .map_err(|_| anyhow::anyhow!("Invalid asset_desc_hash length"))?;
-                    let ik = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik)
-                        .map_err(|e| anyhow::anyhow!("Invalid issuer key: {e}"))?;
-                    let asset_id = AssetId::new_v0(&ik, &desc_hash);
-                    let asset_base = AssetBase::custom(&asset_id);
-
-                    for note in &iss.notes {
-                        // Compute cmx for tree building. Returns None for
-                        // protocols that don't support issuance (Sapling, Ironwood).
-                        if let Some(cmx) = P::compute_issuance_cmx(note, &asset_base)? {
-                            tx_issuance_cmxs.push(cmx);
-                        }
-
-                        // Check if this note belongs to any of our wallet keys.
-                        for (account, scope, ivk, nk) in &self.keys {
-                            if let Some((n, dbn)) = P::try_decrypt_issuance(
-                                &network,
-                                *account,
-                                *scope,
-                                ivk,
+                    for iss in &tx.issuances {
+                        let Ok(desc_hash): Result<[u8; 32], _> =
+                            iss.asset_desc_hash.as_slice().try_into()
+                        else {
+                            tracing::warn!(
                                 height,
-                                ivtx as u32,
-                                note_vout,
-                                note,
-                                &asset_base,
-                            )
-                            .unwrap_or_else(|e| {
-                                tracing::warn!("issuance decrypt error: {e}");
-                                None
-                            }) {
-                                notes.push((n, dbn, nk));
-                            }
-                        }
-                        note_vout += 1;
-                    }
-                }
+                                len = iss.asset_desc_hash.len(),
+                                "ignoring malformed CompactIssuance asset_desc_hash"
+                            );
+                            continue;
+                        };
+                        let Ok(ik) = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik) else {
+                            tracing::warn!(
+                                height,
+                                len = iss.ik.len(),
+                                "ignoring malformed CompactIssuance issuer key"
+                            );
+                            continue;
+                        };
+                        let asset_id = AssetId::new_v0(&ik, &desc_hash);
+                        let asset_base = AssetBase::custom(&asset_id);
 
-                if !tx_issuance_cmxs.is_empty() {
-                    issuance_cmxs.push((height, ivtx as u32, tx_issuance_cmxs));
+                        for note in &iss.notes {
+                            // Compute cmx for tree building. Returns None for
+                            // protocols that don't support issuance (Sapling, Ironwood).
+                            if let Some(cmx) = P::compute_issuance_cmx(note, &asset_base)? {
+                                tx_issuance_cmxs.push(cmx);
+                            }
+
+                            // Check if this note belongs to any of our wallet keys.
+                            for (account, scope, ivk, nk) in &self.keys {
+                                if let Some((n, dbn)) = P::try_decrypt_issuance(
+                                    &network,
+                                    *account,
+                                    *scope,
+                                    ivk,
+                                    height,
+                                    ivtx as u32,
+                                    note_vout,
+                                    note,
+                                    &asset_base,
+                                )
+                                .unwrap_or_else(|e| {
+                                    tracing::warn!("issuance decrypt error: {e}");
+                                    None
+                                }) {
+                                    notes.push((n, dbn, nk));
+                                }
+                            }
+                            note_vout += 1;
+                        }
+                    }
+
+                    if !tx_issuance_cmxs.is_empty() {
+                        issuance_cmxs.push((height, ivtx as u32, tx_issuance_cmxs));
+                    }
                 }
             }
         }

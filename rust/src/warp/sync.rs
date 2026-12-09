@@ -432,26 +432,24 @@ pub async fn warp_sync(
                 debug!("Processing {} blocks", bs.len());
 
                 // Send Issuance messages for asset storage before any Note
-                // messages (same transaction ordering guarantee).
-                for cb in &bs {
-                    for vtx in &cb.vtx {
-                        for iss in &vtx.issuances {
-                            let desc_hash: [u8; 32] =
-                                iss.asset_desc_hash.as_slice().try_into().unwrap();
-                            let ik = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik)
-                                .expect("invalid issuer key in issuance");
-                            let asset_id = AssetId::new_v0(&ik, &desc_hash);
-                            let asset_base = AssetBase::custom(&asset_id);
-                            tx_decrypted
-                                .send(WarpSyncMessage::Issuance(Issuance {
-                                    asset_desc_hash: iss.asset_desc_hash.clone(),
-                                    ik: iss.ik.clone(),
-                                    asset_base: asset_base.to_bytes().to_vec(),
-                                    finalized: iss.finalize,
-                                    height: cb.height as u32,
-                                }))
-                                .await
-                                .context("sending issuance")?;
+                // messages (same transaction ordering guarantee). Only ZSA
+                // regtest carries ZSA issuances on CompactTx tag 10; on Mainnet
+                // and Testnet tag 10 may carry unrelated protocol extensions
+                // (e.g. pqVin) and must never panic or abort sync.
+                if matches!(network, Network::ZsaRegtest(_)) {
+                    for cb in &bs {
+                        for vtx in &cb.vtx {
+                            for iss in &vtx.issuances {
+                                let Some(issuance) =
+                                    decode_compact_issuance(network, cb.height as u32, iss)
+                                else {
+                                    continue;
+                                };
+                                tx_decrypted
+                                    .send(WarpSyncMessage::Issuance(issuance))
+                                    .await
+                                    .context("sending issuance")?;
+                            }
                         }
                     }
                 }
@@ -537,6 +535,70 @@ pub async fn warp_sync(
     });
 
     Ok(end)
+}
+
+/// Decode a ZSA `CompactIssuance` entry from `CompactTx` tag 10.
+///
+/// Only `Network::ZsaRegtest` interprets tag 10 as ZSA issuances; on all other
+/// networks (Mainnet, Testnet, standard Regtest) unknown tag-10 payloads are
+/// ignored without panicking. Malformed payloads on ZSA regtest log a warning
+/// and are skipped.
+pub(crate) fn decode_compact_issuance(
+    network: &Network,
+    height: u32,
+    iss: &crate::lwd::CompactIssuance,
+) -> Option<Issuance> {
+    if !matches!(network, Network::ZsaRegtest(_)) {
+        return None;
+    }
+    let Ok(desc_hash): Result<[u8; 32], _> = iss.asset_desc_hash.as_slice().try_into() else {
+        tracing::warn!(
+            height,
+            len = iss.asset_desc_hash.len(),
+            "ignoring malformed CompactIssuance asset_desc_hash"
+        );
+        return None;
+    };
+    let Ok(ik) = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik) else {
+        tracing::warn!(
+            height,
+            len = iss.ik.len(),
+            "ignoring malformed CompactIssuance issuer key"
+        );
+        return None;
+    };
+    let asset_id = AssetId::new_v0(&ik, &desc_hash);
+    let asset_base = AssetBase::custom(&asset_id);
+    Some(Issuance {
+        asset_desc_hash: iss.asset_desc_hash.clone(),
+        ik: iss.ik.clone(),
+        asset_base: asset_base.to_bytes().to_vec(),
+        finalized: iss.finalize,
+        height,
+    })
+}
+
+#[cfg(test)]
+mod issuance_tag10_tests {
+    use super::*;
+    use crate::api::coin::network_for_coin;
+    use crate::lwd::CompactIssuance;
+
+    #[test]
+    fn non_zsa_networks_ignore_tag10_payloads_without_panicking() {
+        let foreign_tag10 = CompactIssuance {
+            asset_desc_hash: vec![0xAA; 17],
+            ik: vec![0xBB; 5],
+            finalize: false,
+            issued_amount: 0,
+            notes: vec![],
+        };
+        assert!(decode_compact_issuance(&Network::Main, 3_700_000, &foreign_tag10).is_none());
+        assert!(decode_compact_issuance(&Network::Test, 4_726_000, &foreign_tag10).is_none());
+        assert!(decode_compact_issuance(&network_for_coin(2), 500, &foreign_tag10).is_none());
+        // Even on ZSA regtest, malformed payloads warn and return None instead of panicking.
+        assert!(decode_compact_issuance(&network_for_coin(3), 500, &foreign_tag10).is_none());
+    }
 }
 
 #[cfg(test)]

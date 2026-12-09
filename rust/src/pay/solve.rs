@@ -107,6 +107,10 @@ struct Context<'a> {
     /// restricts a ZSA bundle (assets or issuance) to Orchard, so that the
     /// pool the solver prices is the pool the change lands in (#1562).
     change_pools: u8,
+    /// ZIP 219 (NU8): when true, net value cannot enter the Sapling pool
+    /// (`sapling_inputs - sapling_outputs - sapling_change < 0` is forbidden),
+    /// and non-Sapling spends cannot place change in Sapling.
+    sapling_closed: bool,
 }
 
 /// Every pool may take the change.
@@ -327,6 +331,22 @@ fn evaluate_privacy(state: &State, ctx: &Context) -> (u64, u8) {
             ctx.asset_output_amounts[0].saturating_add(fee)
         };
         let change = state.asset_sums[0].saturating_sub(zec_needed);
+
+        if ctx.sapling_closed {
+            // Forbid placing change into Sapling on non-Sapling spends.
+            if cp == 1 && state.n_inputs[1] == 0 {
+                continue;
+            }
+            // ZIP 219: valueBalanceSapling = sapling_inputs - sapling_outputs >= 0.
+            let sapling_net = if cp == 1 {
+                state.balance[1] - change as i64
+            } else {
+                state.balance[1]
+            };
+            if sapling_net < 0 {
+                continue;
+            }
+        }
 
         // Turnstile: transparent value + per-pool shielded imbalance.
         // All transparent value passes through the turnstile.
@@ -590,6 +610,7 @@ pub(super) fn select_notes(
     recipient_pays_fee: bool,
     first_recipient_amount: u64,
     change_pools: u8,
+    sapling_closed: bool,
 ) -> Option<Selection> {
     // ---- 1. Pre-filter dust ------------------------------------------------
     let total_notes = notes.len();
@@ -664,6 +685,7 @@ pub(super) fn select_notes(
         recipient_pays_fee,
         first_recipient_amount,
         change_pools,
+        sapling_closed,
     };
 
     // ---- 5. Greedy baseline -----------------------------------------------
@@ -754,9 +776,12 @@ pub(super) fn select_notes(
         }
 
         // Overshoot cap: skip if ZEC sum already exceeds output + max single note
-        // (additional notes beyond this can't improve the solution)
+        // (additional notes beyond this can't improve the solution), unless Sapling
+        // is closed under ZIP 219 and we still need Sapling inputs to cover Sapling outputs.
         let max_remaining = remaining.iter().map(|(_, n)| n.amount).max().unwrap_or(0);
-        if state.asset_sums[0] > ctx.asset_output_amounts[0].saturating_add(max_remaining) {
+        if !(ctx.sapling_closed && state.balance[1] < 0)
+            && state.asset_sums[0] > ctx.asset_output_amounts[0].saturating_add(max_remaining)
+        {
             continue;
         }
 
@@ -891,7 +916,7 @@ mod tests {
 
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Total input >= total output + fee
@@ -945,7 +970,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Should only use the non-dust note
@@ -977,7 +1002,7 @@ mod tests {
             asset_index: 1,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("sub-fee-unit ZSA note should remain selectable");
 
         assert!(sel
@@ -1019,7 +1044,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient has 200_000, fee will be well under that
-        let sel = select_notes(&notes, &outputs, f_unit, false, true, 200_000, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, true, 200_000, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // With recipient_pays_fee, target = output_sum (no fee added)
@@ -1072,7 +1097,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient only has 1_000 zats — fee will exceed that
-        let result = select_notes(&notes, &outputs, f_unit, false, true, 1_000, ALL_CHANGE_POOLS);
+        let result = select_notes(&notes, &outputs, f_unit, false, true, 1_000, ALL_CHANGE_POOLS, false);
         // Should still work if it can find a change pool where fee <= 1000,
         // but with 4 pools and enough notes the min fee is >= 10000.
         // This may or may not find a solution depending on fee structure.
@@ -1101,7 +1126,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let result = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS);
+        let result = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false);
         assert!(
             result.is_none(),
             "should return None for insufficient funds"
@@ -1136,7 +1161,7 @@ mod tests {
                 amount: 150_000,
                 asset_index: 0,
             }];
-            select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+            select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
                 .expect("feasible")
                 .fee
         };
@@ -1179,6 +1204,7 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: ALL_CHANGE_POOLS,
+            sapling_closed: false,
         };
         let state = State {
             asset_sums: vec![200_000_000, 499_500],
@@ -1226,7 +1252,7 @@ mod tests {
             asset_index: 1,
         }];
 
-        let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("ZSA transfer should be selectable");
 
         // One ZEC spend pairs with ZEC change. The ZSA spend needs one
@@ -1250,6 +1276,7 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: ALL_CHANGE_POOLS,
+            sapling_closed: false,
         };
         let state = State {
             asset_sums: vec![100_000],
@@ -1287,6 +1314,7 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: 1 << 2,
+            sapling_closed: false,
         };
         let state = State {
             asset_sums: vec![100_000],
@@ -1340,7 +1368,7 @@ mod tests {
             asset_index: 0,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("Orchard-only inputs should fund a Sapling output");
 
         assert!(
@@ -1384,7 +1412,7 @@ mod tests {
             },
         ];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should fund both outputs");
 
         let total_input: u64 = sel.inputs.iter().map(|n| n.amount).sum();
@@ -1418,6 +1446,53 @@ mod tests {
             asset_index: 0,
         }];
 
-        assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS).is_none());
+        assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false).is_none());
+    }
+
+    #[test]
+    fn zip219_forbids_sapling_deposit_and_non_sapling_sapling_change() {
+        // Cross-pool deposit into Sapling is rejected when sapling_closed = true.
+        let notes = vec![Note {
+            pool: 2,
+            amount: 1_000_000,
+            pool_index: 0,
+            uncompressed: false,
+            asset_index: 0,
+        }];
+        let sapling_out = vec![Output {
+            pool: 1,
+            amount: 100_000,
+            asset_index: 0,
+        }];
+        assert!(select_notes(&notes, &sapling_out, 1_000, false, false, 0, ALL_CHANGE_POOLS, true).is_none());
+
+        // Non-Sapling spend must never send change into Sapling when sapling_closed = true,
+        // even if only Sapling were left in change_pools.
+        let transparent_out = vec![Output {
+            pool: 0,
+            amount: 100_000,
+            asset_index: 0,
+        }];
+        assert!(select_notes(&notes, &transparent_out, 1_000, false, false, 0, 1 << 1, true).is_none());
+        let sel = select_notes(&notes, &transparent_out, 1_000, false, false, 0, ALL_CHANGE_POOLS, true)
+            .expect("Orchard spend to transparent must pick non-Sapling change");
+        assert_ne!(sel.change_pool, 1);
+
+        // Sapling withdrawal (Sapling -> Ironwood) succeeds cleanly when sapling_closed = true.
+        let sapling_notes = vec![Note {
+            pool: 1,
+            amount: 1_000_000,
+            pool_index: 0,
+            uncompressed: false,
+            asset_index: 0,
+        }];
+        let iw_out = vec![Output {
+            pool: 3,
+            amount: 400_000,
+            asset_index: 0,
+        }];
+        let sel = select_notes(&sapling_notes, &iw_out, 1_000, false, false, 0, ALL_CHANGE_POOLS, true)
+            .expect("Sapling -> Ironwood withdrawal must succeed under ZIP 219");
+        assert_eq!(sel.inputs[0].pool, 1);
     }
 }

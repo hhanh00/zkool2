@@ -187,8 +187,12 @@ async fn main() -> Result<()> {
         use zcash_protocol::consensus::BranchId;
         let bytes = hex::decode(hex.trim())?;
         for branch in [
+            BranchId::Nu8,
+            BranchId::Nu7,
+            BranchId::Zsa,
             BranchId::Nu6_3,
             BranchId::Nu6_2,
+            BranchId::Nu6_1,
             BranchId::Nu6,
             BranchId::Nu5,
         ] {

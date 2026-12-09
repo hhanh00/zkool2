@@ -41,9 +41,8 @@ use crate::net::ChainUpgradeInfo;
 use crate::Client;
 
 /// Compiled-in unscheduled network upgrades eligible for stateless send-time
-/// activation from RPC metadata. Kept empty until a specific emergency upgrade
-/// is explicitly enabled.
-pub(crate) const RPC_UPGRADE_ALLOWLIST: &[NetworkUpgrade] = &[];
+/// activation from RPC metadata.
+pub(crate) const RPC_UPGRADE_ALLOWLIST: &[NetworkUpgrade] = &[NetworkUpgrade::Nu8];
 
 /// Nodes reject a transaction that expires within this many blocks of the next
 /// block as expiring soon.
@@ -195,6 +194,7 @@ pub(crate) fn preceding_upgrade(nu: NetworkUpgrade) -> Option<NetworkUpgrade> {
         NetworkUpgrade::Nu6_3 => Some(NetworkUpgrade::Nu6_2),
         NetworkUpgrade::Zsa => Some(NetworkUpgrade::Nu6_2),
         NetworkUpgrade::Nu7 => Some(NetworkUpgrade::Nu6_3),
+        NetworkUpgrade::Nu8 => Some(NetworkUpgrade::Nu7),
     }
 }
 
@@ -1363,5 +1363,73 @@ mod tests {
         )
         .await
         .is_ok());
+    }
+
+    #[test]
+    fn mainnet_statelessly_activates_allowlisted_nu8_and_testnet_is_static() {
+        assert_eq!(RPC_UPGRADE_ALLOWLIST, &[NetworkUpgrade::Nu8]);
+        assert_eq!(u32::from(BranchId::Nu8), 0x42e1_3092);
+        assert!(branch_precedes(BranchId::Nu7, BranchId::Nu8));
+        assert!(!branch_precedes(BranchId::Nu8, BranchId::Nu7));
+
+        // Testnet NU8 is statically scheduled at 4_726_000 (not unscheduled).
+        assert_eq!(
+            Network::Test.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight::from_u32(4_726_000))
+        );
+        assert!(unscheduled_allowlist(Network::Test, RPC_UPGRADE_ALLOWLIST).is_empty());
+
+        // ZSA regtest stays immune to NU8 RPC activation.
+        assert!(unscheduled_allowlist(network_for_coin(3), RPC_UPGRADE_ALLOWLIST).is_empty());
+
+        // Mainnet NU8 is unscheduled and eligible for stateless RPC activation.
+        let eligible = unscheduled_allowlist(Network::Main, RPC_UPGRADE_ALLOWLIST);
+        assert_eq!(eligible, vec![NetworkUpgrade::Nu8]);
+        let nu7 = u32::from(Network::Main.activation_height(NetworkUpgrade::Nu7).unwrap());
+        let nu8 = nu7 + 50_000;
+
+        // Pending announcement ("NU8", "Nu-8", "nu_8") activates at upgradeHeight and caps expiry.
+        for label in ["NU8", "Nu-8", "nu_8"] {
+            let pending_info = ChainUpgradeInfo::from(lightd_info(
+                "main",
+                u64::from(nu8 - 100),
+                BranchId::Nu7,
+                label,
+                u64::from(nu8),
+            ));
+            let pending = parse_observation(Network::Main, &eligible, &pending_info).unwrap();
+            let pending_net = apply_claim(Network::Main, pending.claim).unwrap();
+            assert_eq!(
+                BranchId::for_height(&pending_net, BlockHeight::from_u32(nu8 - 1)),
+                BranchId::Nu7
+            );
+            assert_eq!(
+                BranchId::for_height(&pending_net, BlockHeight::from_u32(nu8)),
+                BranchId::Nu8
+            );
+            assert_eq!(
+                cap_expiry_at_branch_end(
+                    &pending_net,
+                    BlockHeight::from_u32(nu8 - 50),
+                    BlockHeight::from_u32(nu8 + 70),
+                ),
+                BlockHeight::from_u32(nu8 - 1)
+            );
+        }
+
+        // Cold boot after activation via consensusBranchId 42e13092.
+        let active_info = ChainUpgradeInfo::from(lightd_info(
+            "main",
+            u64::from(nu8 + 10),
+            BranchId::Nu8,
+            "",
+            0,
+        ));
+        let active = parse_observation(Network::Main, &eligible, &active_info).unwrap();
+        let active_net = apply_claim(Network::Main, active.claim).unwrap();
+        assert_eq!(
+            BranchId::for_height(&active_net, BlockHeight::from_u32(nu8 + 11)),
+            BranchId::Nu8
+        );
     }
 }

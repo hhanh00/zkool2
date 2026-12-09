@@ -434,6 +434,8 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     let target_height = height.saturating_add(1);
     let ironwood_active =
         network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(target_height));
+    let sapling_closed =
+        network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(target_height));
     let orchard_note_version =
         if BranchId::for_height(network, BlockHeight::from_u32(target_height)) == BranchId::Zsa {
             orchard::NoteVersion::V3ZSA
@@ -619,16 +621,46 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         info!("plan: output pool={} amount={}", o.pool, o.amount);
     }
 
+    // ZIP 219 (NU8): Sapling is closed to net deposits (`valueBalanceSapling < 0`).
+    // Surface a clear user-facing error before invoking the solver if Sapling
+    // recipient outputs exceed available spendable Sapling balance.
+    if sapling_closed {
+        let sapling_out_total: u64 = select_outputs
+            .iter()
+            .filter(|o| o.pool == 1)
+            .map(|o| o.amount)
+            .sum();
+        if sapling_out_total > 0 {
+            let sapling_in_available: u64 = select_notes_input
+                .iter()
+                .filter(|n| n.pool == 1 && n.asset_index == 0)
+                .map(|n| n.amount)
+                .sum();
+            if sapling_out_total > sapling_in_available {
+                anyhow::bail!(
+                    "Sapling deposits are disabled after NU8 (ZIP 219): \
+                     Sapling outputs ({}) exceed available Sapling balance ({})",
+                    to_zec(sapling_out_total),
+                    to_zec(sapling_in_available),
+                );
+            }
+        }
+    }
+
     // ZSA assets only exist in Orchard, so a ZSA bundle (assets or an
     // issuance) takes its ZEC change there; the solver prices that pool
     // and no other, so the fee it returns is the fee of the change it
     // chose (#1562). The ZEC change output satisfies ZIP-226 (no dummy
-    // needed).
-    let change_pools = if has_zsa {
+    // needed). Under NU8 (ZIP 219), exclude Sapling change when no Sapling
+    // inputs are available.
+    let mut change_pools = if has_zsa {
         1 << 2
     } else {
         solve::ALL_CHANGE_POOLS
     };
+    if sapling_closed && input_pools[1].is_empty() {
+        change_pools &= !(1 << 1);
+    }
     // A migration's Orchard bundle is priced `spends + outputs` only once
     // Ironwood is active: its V3 bundle cannot pair a spend with an output.
     // Before that, an Orchard split pairs them like any other payment, and
@@ -641,6 +673,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         recipient_pays_fee,
         recipients.first().map(|r| r.amount).unwrap_or(0),
         change_pools,
+        sapling_closed,
     )
     .ok_or_else(|| anyhow::Error::new(crate::pay::error::Error::NoFeasibleSelection))?;
 
@@ -1545,7 +1578,7 @@ enum OrchardProvingKeyKind {
 fn orchard_proving_key_kind(branch_id: BranchId) -> OrchardProvingKeyKind {
     match branch_id {
         BranchId::Zsa => OrchardProvingKeyKind::Zsa,
-        BranchId::Nu6_3 | BranchId::Nu7 => OrchardProvingKeyKind::Ironwood,
+        BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8 => OrchardProvingKeyKind::Ironwood,
         _ => OrchardProvingKeyKind::Vanilla,
     }
 }
@@ -1590,6 +1623,14 @@ pub(crate) mod tests {
     fn official_nu7_selects_ironwood_not_zsa() {
         assert_eq!(
             orchard_proving_key_kind(BranchId::Nu7),
+            OrchardProvingKeyKind::Ironwood,
+        );
+    }
+
+    #[test]
+    fn nu8_selects_ironwood_orchard_proving_key() {
+        assert_eq!(
+            orchard_proving_key_kind(BranchId::Nu8),
             OrchardProvingKeyKind::Ironwood,
         );
     }
@@ -1869,6 +1910,24 @@ pub(crate) mod tests {
                 *pczt.global().expiry_height(),
                 320 + default_tx_expiry_delta(BranchId::Nu7)
             );
+        }
+
+        #[test]
+        fn nu8_pczt_uses_branch_id_v6_and_120_block_expiry_delta() {
+            let n = RuntimeNetwork::from_base(Network::Test);
+            let target = 4_726_000u32;
+            let plan = transparent_plan(&n, target - 1);
+            let m = material(&n, true);
+            let delta = default_tx_expiry_delta(BranchId::for_height(
+                &n,
+                BlockHeight::from_u32(target),
+            ));
+            assert_eq!(delta, 120);
+            let pkg = assemble_pczt(&n, target, plan, &m, None, None, delta).unwrap();
+            let pczt = Pczt::parse(&pkg.pczt).unwrap();
+            assert_eq!(*pczt.global().tx_version(), 6);
+            assert_eq!(*pczt.global().consensus_branch_id(), 0x42e1_3092);
+            assert_eq!(*pczt.global().expiry_height(), target + 120);
         }
     }
 
@@ -2427,6 +2486,79 @@ pub(crate) mod tests {
                 Err(e) => e,
             };
             assert!(is_no_feasible_selection(&err));
+        }
+
+        // ---- ZIP 219 (NU8) Sapling closure ----
+
+        #[test]
+        fn nu8_rejects_sapling_deposits_and_excludes_sapling_change() {
+            let nu8_height = 3_700_000u32;
+            let n = RuntimeNetwork::with_upgrade_activation(
+                Network::Main,
+                NetworkUpgrade::Nu8,
+                BlockHeight::from_u32(nu8_height),
+            );
+
+            // 1. Cross-pool deposit into Sapling (Ironwood -> Sapling) fails with ZIP 219 error.
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 3, 1_000_000, nu8_height - 10)]),
+                vec![recipient(S_ADDR, 100_000)],
+            );
+            input.height = nu8_height;
+            let err = plan_outputs(input)
+                .err()
+                .expect("Sapling deposit must be rejected under NU8");
+            assert!(err.to_string().contains("ZIP 219"), "{err}");
+
+            // 2. Mixed inputs where Sapling output exceeds Sapling balance fails with ZIP 219 error.
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![
+                    note(1, 1, 50_000, nu8_height - 10),
+                    note(2, 3, 1_000_000, nu8_height - 10),
+                ]),
+                vec![recipient(S_ADDR, 200_000)],
+            );
+            input.height = nu8_height;
+            let err = plan_outputs(input)
+                .err()
+                .expect("Sapling output exceeding Sapling balance must fail under NU8");
+            assert!(err.to_string().contains("ZIP 219"), "{err}");
+
+            // 3. Non-Sapling spend never sends change into Sapling under NU8.
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 3, 1_000_000, nu8_height - 10)]),
+                vec![recipient(T_ADDR, 100_000)],
+            );
+            input.height = nu8_height;
+            let out = plan_outputs(input).unwrap();
+            assert_ne!(out.change_pool, 1);
+
+            // 4. Sapling unshielding (Sapling -> Transparent) and Sapling -> Ironwood succeed.
+            for dest in [T_ADDR, &ua_orchard()] {
+                let mut input = plan_inputs(
+                    &n,
+                    pools(vec![note(1, 1, 1_000_000, nu8_height - 10)]),
+                    vec![recipient(dest, 400_000)],
+                );
+                input.height = nu8_height;
+                let out = plan_outputs(input).unwrap();
+                assert_eq!(selected_ids(&out), vec![1]);
+                assert_plan_balances(&out);
+            }
+
+            // 5. Sapling-to-Sapling internal spend (no net deposit) succeeds under NU8.
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 1, 1_000_000, nu8_height - 10)]),
+                vec![recipient(S_ADDR, 400_000)],
+            );
+            input.height = nu8_height;
+            let out = plan_outputs(input).unwrap();
+            assert_eq!(selected_ids(&out), vec![1]);
+            assert_plan_balances(&out);
         }
     }
 

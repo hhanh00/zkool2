@@ -35,24 +35,23 @@ orchard = { git = "https://github.com/zcash-shielded-assets/orchard.git", rev = 
 sapling-crypto = { git = "https://github.com/zcash-shielded-assets/sapling-crypto.git", rev = "8f2e47e0d7a3db15507825f4c49a540779c6082e" }
 zcash_note_encryption = { git = "https://github.com/zcash-shielded-assets/zcash_note_encryption.git", rev = "54d2360c3b16561d7c00167dc0af7358251469c9" }
 
-# -- lrz ZSA branch --
-pczt = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_client_backend = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-# zcash_voting 5.1.0 reaches zcash_client_sqlite through zakura-wallet-lib
-# (WalletDb/AccountUuid, ~29 uses), which drags zcash_pool_migration. The
+# -- lrz ZSA + NU8 backport branch (`nu8-branch-id-zsa`, off fb3b4de5) --
+pczt = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_client_backend = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+# zcash_voting reaches zcash_client_sqlite, which drags zcash_pool_migration. The
 # crates.io copies are mainline-shaped and do not build against the ZSA
 # Orchard/pczt line; the ZSA branch already carries adapted versions of both,
 # they were simply missing from this list. pool_migration follows as an
 # in-repo path dep of client_sqlite.
-zcash_client_sqlite = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_address = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_encoding = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_keys = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_primitives = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_proofs = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_protocol = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zcash_transparent = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
-zip321 = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "fb3b4de5c304d2f07b0d8bf96f87f0c8337c68d5" }
+zcash_client_sqlite = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_address = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_encoding = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_keys = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_primitives = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_proofs = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_protocol = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_transparent = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zip321 = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
 
 # -- remaining transitive deps --
 zcash_spec = { git = "https://github.com/zcash-shielded-assets/zcash_spec", rev = "d5e84264d2ad0646b587a837f4e2424ca64d3a05" }
@@ -79,3 +78,16 @@ voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", r
 # timeout to 120s (env ZEMU_TIMEOUT_SECS): GET_VK blocks on the
 # on-device review, which always exceeds 5s.
 ledger-transport-zemu = { git = "https://github.com/hhanh00/ledger-rs", rev = "75cec634d11c29f110d098a34d13e1c22eab895e" }
+
+# -- zcash_voting NU8 backport branch (`nu8-branch-id-zsa-5.4`, off d636ca43) --
+[patch."https://github.com/hhanh00/zcash_voting.git"]
+zcash_voting = { git = "https://github.com/zcashlabs/zcash_voting.git", rev = "35e3c0b2e6b049171b42efb33e92ca921bf2a6a9" }
+vote-commitment-tree-client = { git = "https://github.com/zcashlabs/zcash_voting.git", rev = "35e3c0b2e6b049171b42efb33e92ca921bf2a6a9" }
+
+# zcash-trees pins zcash_encoding/zcash_protocol/zcash_transparent directly via
+# the zcash-shielded-assets/librustzcash.git URL; patch that source too so the
+# whole dependency graph unifies on a single zcash_protocol/zcash_transparent.
+[patch."https://github.com/zcash-shielded-assets/librustzcash.git"]
+zcash_encoding = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_protocol = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
+zcash_transparent = { git = "https://github.com/zcashlabs/librustzcash.git", rev = "6ee9bb85eb9afb89293f46cbd5348d811a52764e" }
