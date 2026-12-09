@@ -13,8 +13,32 @@ pub mod lwd;
 pub mod nym;
 #[cfg(feature = "nym")]
 pub mod nym_service;
+pub mod rpc_upgrades;
 pub mod votechain;
 pub mod zebra;
+
+/// Consensus branch and pending-upgrade metadata returned by a server
+/// (`GetLightdInfo` on lightwalletd, `getblockchaininfo` on Zebra).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChainUpgradeInfo {
+    pub chain_name: String,
+    pub block_height: u64,
+    pub consensus_branch_id: String,
+    pub upgrade_name: String,
+    pub upgrade_height: u64,
+}
+
+impl From<LightdInfo> for ChainUpgradeInfo {
+    fn from(info: LightdInfo) -> Self {
+        Self {
+            chain_name: info.chain_name,
+            block_height: info.block_height,
+            consensus_branch_id: info.consensus_branch_id,
+            upgrade_name: info.upgrade_name,
+            upgrade_height: info.upgrade_height,
+        }
+    }
+}
 
 #[async_trait]
 pub trait LwdServer: Send {
@@ -68,5 +92,11 @@ pub trait LwdServer: Send {
     /// says (`x-backend`).
     fn last_backend(&self) -> Option<String> {
         None
+    }
+
+    /// Consensus branch and pending network upgrade metadata reported by the
+    /// server, if supported by this backend.
+    async fn chain_upgrade_info(&mut self) -> Result<Option<ChainUpgradeInfo>> {
+        Ok(None)
     }
 }

@@ -41,9 +41,9 @@ pub async fn split(
     inputs: &[u32],
     outputs: &[(u64, u8)],
 ) -> Result<u64> {
-    let network = c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(c, &mut client).await?;
     let own_address = own_address(c, account, &mut connection).await?;
 
     let mut recipients: Vec<Recipient> = Vec::new();
@@ -75,7 +75,8 @@ pub async fn split(
         anchor: None,
     };
     let pczt = plan_transaction(
-        &network,
+        &resolved.network,
+        resolved.tip_height,
         &mut connection,
         &mut client,
         account,
@@ -99,9 +100,9 @@ pub async fn migrate(
     amount: u64,
     anchor: u32,
 ) -> Result<u64> {
-    let network = c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(c, &mut client).await?;
     let own_address = own_address(c, account, &mut connection).await?;
 
     // One destination output; the dummy actions that pad both bundles are
@@ -132,7 +133,8 @@ pub async fn migrate(
         anchor: Some(anchor),
     };
     let pczt = plan_transaction(
-        &network,
+        &resolved.network,
+        resolved.tip_height,
         &mut connection,
         &mut client,
         account,

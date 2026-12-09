@@ -37,7 +37,12 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// and the full answer.
 const SLOW_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-use crate::{api::coin::Network, lwd::*, net::LwdServer, IntoAnyhow};
+use crate::{
+    api::coin::Network,
+    lwd::*,
+    net::{ChainUpgradeInfo, LwdServer},
+    IntoAnyhow,
+};
 
 #[derive(Clone)]
 pub struct ZebraClient {
@@ -381,6 +386,57 @@ impl LwdServer for ZebraClient {
             hex::decode(&ironwood_tree).unwrap_or_default(),
         ))
     }
+
+    async fn chain_upgrade_info(&mut self) -> Result<Option<ChainUpgradeInfo>> {
+        let info = jsonrpc!(self, "getblockchaininfo", [], Value)?;
+        Ok(Some(parse_blockchain_info_upgrade(&info)?))
+    }
+}
+
+/// Extract [`ChainUpgradeInfo`] from a Zebra/zcashd `getblockchaininfo` JSON result.
+pub(crate) fn parse_blockchain_info_upgrade(info: &Value) -> Result<ChainUpgradeInfo> {
+    let chain_name = info["chain"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("getblockchaininfo missing chain field"))?
+        .to_string();
+    let block_height = info["blocks"]
+        .as_u64()
+        .ok_or_else(|| anyhow::anyhow!("getblockchaininfo missing blocks field"))?;
+    let consensus_branch_id = info["consensus"]["chaintip"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+
+    // Pick the earliest pending upgrade strictly above the current tip.
+    let mut pending: Option<(u64, String)> = None;
+    if let Some(upgrades) = info["upgrades"].as_object() {
+        for entry in upgrades.values() {
+            let is_pending = entry["status"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case("pending"));
+            if !is_pending {
+                continue;
+            }
+            let Some(height) = entry["activationheight"].as_u64() else {
+                continue;
+            };
+            let Some(name) = entry["name"].as_str().filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            if height > block_height && pending.as_ref().is_none_or(|(best, _)| height < *best) {
+                pending = Some((height, name.to_string()));
+            }
+        }
+    }
+    let (upgrade_height, upgrade_name) = pending.unwrap_or((0, String::new()));
+
+    Ok(ChainUpgradeInfo {
+        chain_name,
+        block_height,
+        consensus_branch_id,
+        upgrade_name,
+        upgrade_height,
+    })
 }
 
 pub fn parse_block(
@@ -516,4 +572,68 @@ pub fn read_compact_u32<R: Read>(mut reader: R) -> Result<u32> {
             .map_err(|e| anyhow::anyhow!("Failed to read compact u32: {}", e));
     }
     anyhow::bail!("Invalid compact u32 type: {tpe}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_blockchain_info_picks_earliest_pending_upgrade() {
+        let raw = json!({
+            "chain": "main",
+            "blocks": 3_600_000,
+            "consensus": {
+                "chaintip": "77190ad9",
+                "nextblock": "77190ad9"
+            },
+            "upgrades": {
+                "77190ad9": {
+                    "name": "NU7",
+                    "activationheight": 3_543_405,
+                    "status": "active"
+                },
+                "99999999": {
+                    "name": "NU9",
+                    "activationheight": 3_900_000,
+                    "status": "pending"
+                },
+                "42e13092": {
+                    "name": "NU8",
+                    "activationheight": 3_700_000,
+                    "status": "pending"
+                }
+            }
+        });
+        let info = parse_blockchain_info_upgrade(&raw).unwrap();
+        assert_eq!(info.chain_name, "main");
+        assert_eq!(info.block_height, 3_600_000);
+        assert_eq!(info.consensus_branch_id, "77190ad9");
+        assert_eq!(info.upgrade_name, "NU8");
+        assert_eq!(info.upgrade_height, 3_700_000);
+    }
+
+    #[test]
+    fn parse_blockchain_info_handles_no_pending_upgrades() {
+        let raw = json!({
+            "chain": "test",
+            "blocks": 4_726_100,
+            "consensus": {
+                "chaintip": "42e13092"
+            },
+            "upgrades": {
+                "42e13092": {
+                    "name": "NU8",
+                    "activationheight": 4_726_000,
+                    "status": "active"
+                }
+            }
+        });
+        let info = parse_blockchain_info_upgrade(&raw).unwrap();
+        assert_eq!(info.chain_name, "test");
+        assert_eq!(info.block_height, 4_726_100);
+        assert_eq!(info.consensus_branch_id, "42e13092");
+        assert!(info.upgrade_name.is_empty());
+        assert_eq!(info.upgrade_height, 0);
+    }
 }

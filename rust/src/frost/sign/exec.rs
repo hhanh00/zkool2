@@ -95,7 +95,8 @@ pub async fn ensure_mailbox(
 /// our own coordinator address in the same transaction, which is what
 /// makes the task done.
 pub async fn announce_coordinator(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
@@ -124,7 +125,7 @@ pub async fn announce_coordinator(
     }
     put_prop(&mut *tx, COORDINATOR_ADDRESS_PROP, address).await?;
     let recipients = [(broadcast_address, msg.encode_with_prefix(COORDINATOR_PREFIX)?)];
-    let staged = match stage_publish(network, &mut tx, state.funding_account, client, &recipients, SIGN_LAST_TXID_PROP).await {
+    let staged = match stage_publish(network, tip_height, &mut tx, state.funding_account, client, &recipients, SIGN_LAST_TXID_PROP).await {
         Ok(staged) => staged,
         Err(e) if crate::pay::plan::is_no_feasible_selection(&e) => {
             return Ok(SendResult::WaitingForFunds);
@@ -139,7 +140,8 @@ pub async fn announce_coordinator(
 // ── SendCommitments (Phase 1) ─────────────────────────────────────────────────
 
 pub async fn send_commitments(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
@@ -205,7 +207,7 @@ pub async fn send_commitments(
     if !state.is_coordinator() {
         let refs: Vec<(&str, Vec<u8>)> =
             recipients.iter().map(|(a, d)| (a.as_str(), d.clone())).collect();
-        staged = match stage_publish(network, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
+        staged = match stage_publish(network, tip_height, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
             Ok(staged) => Some(staged),
             Err(e) if crate::pay::plan::is_no_feasible_selection(&e) => {
                 return Ok(SendResult::WaitingForFunds);
@@ -223,7 +225,8 @@ pub async fn send_commitments(
 // ── MakeSigpackages (Phase 2, coordinator) ────────────────────────────────────
 
 pub async fn make_sigpackages(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
@@ -289,7 +292,7 @@ pub async fn make_sigpackages(
 
     let refs: Vec<(&str, Vec<u8>)> =
         recipients.iter().map(|(a, d)| (a.as_str(), d.clone())).collect();
-    let staged = match stage_publish(network, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
+    let staged = match stage_publish(network, tip_height, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
         Ok(staged) => staged,
         Err(e) if crate::pay::plan::is_no_feasible_selection(&e) => {
             return Ok(SendResult::WaitingForFunds);
@@ -304,7 +307,8 @@ pub async fn make_sigpackages(
 // ── SendSigshares (Phase 3) ───────────────────────────────────────────────────
 
 pub async fn send_sigshares(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
@@ -362,7 +366,7 @@ pub async fn send_sigshares(
     if !state.is_coordinator() {
         let refs: Vec<(&str, Vec<u8>)> =
             recipients.iter().map(|(a, d)| (a.as_str(), d.clone())).collect();
-        staged = match stage_publish(network, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
+        staged = match stage_publish(network, tip_height, &mut tx, state.funding_account, client, &refs, SIGN_LAST_TXID_PROP).await {
             Ok(staged) => Some(staged),
             Err(e) if crate::pay::plan::is_no_feasible_selection(&e) => {
                 return Ok(SendResult::WaitingForFunds);
@@ -411,7 +415,8 @@ pub async fn own_publish(
 /// Aggregate signature shares, prove, finalize, and broadcast the transaction.
 /// Returns the transaction id.
 pub async fn aggregate_and_send(
-    _network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     state: &SignState,
@@ -517,9 +522,16 @@ pub async fn aggregate_and_send(
         delete_frost_state(&mut *connection).await?;
         return Ok(txid.to_string());
     }
-    let txid =
-        crate::pay::broadcast_under_session(connection, client, state.account, &tx_bytes, None)
-            .await?;
+    crate::net::rpc_upgrades::ensure_tx_not_expired_or_obsolete(network, &tx, tip_height)?;
+    let txid = crate::pay::broadcast::broadcast_under_session_at_height(
+        connection,
+        client,
+        tip_height,
+        state.account,
+        &tx_bytes,
+        None,
+    )
+    .await?;
     info!("Transaction sent: {txid}");
     delete_frost_state(&mut *connection).await?;
     Ok(txid)

@@ -273,6 +273,44 @@ impl Coin {
         self.client_idle(window).await
     }
 
+    /// Open a tonic gRPC channel to `url` using this wallet's configured
+    /// transport (Direct / Tor / Nym / Proxy), never bypassing privacy routing.
+    async fn grpc_channel_for_url(&self, url: &str) -> Result<Channel> {
+        match self.transport {
+            1 => connect_over_tor(url).await,
+            #[cfg(feature = "nym")]
+            2 => connect_over_nym(url).await,
+            #[cfg(not(feature = "nym"))]
+            2 => anyhow::bail!("Nym transport is not enabled in this build"),
+            3 if !self.proxy.is_empty() => connect_over_proxy(url, &self.proxy).await,
+            _ => Ok(lwd_endpoint(url, false)?.connect().await?),
+        }
+    }
+
+    /// Probe a lightwalletd peer's `GetLightdInfo` using this wallet's
+    /// configured transport (Direct / Tor / Proxy). Never probes when the
+    /// wallet is using Nym mixnet or a Zebra JSON-RPC backend.
+    pub(crate) async fn probe_lwd_upgrade_info(
+        &self,
+        url: &str,
+        timeout: std::time::Duration,
+    ) -> Result<crate::net::ChainUpgradeInfo> {
+        if self.is_mixnet() || self.server_type != 0 {
+            anyhow::bail!("peer quorum probes are disabled for mixnet and Zebra backends");
+        }
+        tokio::time::timeout(timeout, async {
+            let channel = self.grpc_channel_for_url(url).await?;
+            let mut client = CompactTxStreamerClient::new(IdleTimeout::new(channel, timeout));
+            let info = client
+                .get_lightd_info(tonic::Request::new(crate::lwd::Empty {}))
+                .await?
+                .into_inner();
+            Ok(crate::net::ChainUpgradeInfo::from(info))
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("peer quorum probe timed out for {url}"))?
+    }
+
     async fn client_idle(&self, idle: std::time::Duration) -> Result<Client> {
         #[cfg(feature = "nym")]
         {
@@ -295,17 +333,7 @@ impl Coin {
         match self.server_type {
             // lightwalletd (gRPC): transport chosen explicitly by the enum.
             0 => {
-                let channel = match self.transport {
-                    1 => connect_over_tor(&self.url).await?,
-                    #[cfg(feature = "nym")]
-                    2 => connect_over_nym(&self.url).await?,
-                    #[cfg(not(feature = "nym"))]
-                    2 => anyhow::bail!("Nym transport is not enabled in this build"),
-                    3 if !self.proxy.is_empty() => {
-                        connect_over_proxy(&self.url, &self.proxy).await?
-                    }
-                    _ => lwd_endpoint(&self.url, false)?.connect().await?,
-                };
+                let channel = self.grpc_channel_for_url(&self.url).await?;
                 let client = crate::net::lwd::LwdClient::new(CompactTxStreamerClient::new(
                     IdleTimeout::new(channel, idle),
                 ));

@@ -49,6 +49,9 @@ use zip321::{Payment, TransactionRequest};
 use crate::{
     api::{coin::Network, issuance::IssuanceInfo, pay::PcztPackage},
     keys::SaplingFullViewingKey,
+    net::rpc_upgrades::{
+        cap_expiry_at_branch_end, ensure_send_outside_upgrade_edge, RuntimeNetwork,
+    },
     pay::{
         fee::{fee_rule, resolve_cost_per_action},
         material::{SpendMaterial, TreeEdges},
@@ -146,9 +149,9 @@ fn build_zsa_builder(info: &IssuanceInfo, oaddress: orchard::Address) -> Result<
 /// - Single-pool address → 1 receiver as-is
 /// Returns 1 or 2 ReceiverOptions (OR alternatives).
 /// Prefer O/I over S, returning exactly 1 shielded receiver.
-fn decompose_address(
+fn decompose_address<P: Parameters>(
     address: &str,
-    network: &Network,
+    network: &P,
     ironwood_active: bool,
 ) -> Result<ReceiverOption> {
     // Decode as unified address (works for UAs and single-pool shielded)
@@ -316,7 +319,7 @@ impl<'a> PlanMode<'a> {
 /// the request and mode are passed straight through. Isolating this state is
 /// what lets the selection logic be unit-tested deterministically.
 pub(crate) struct PlanInputs<'a> {
-    pub network: &'a Network,
+    pub network: &'a RuntimeNetwork,
     pub height: u32,
     /// Marginal fee, in zatoshis per logical action, the plan is priced at:
     /// [`crate::pay::fee::cost_per_action`] for the block after `height`.
@@ -428,10 +431,11 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         (input_pools, recipients, recipient_pays_fee)
     };
 
+    let target_height = height.saturating_add(1);
     let ironwood_active =
-        network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height));
+        network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(target_height));
     let orchard_note_version =
-        if BranchId::for_height(network, BlockHeight::from_u32(height)) == BranchId::Zsa {
+        if BranchId::for_height(network, BlockHeight::from_u32(target_height)) == BranchId::Zsa {
             orchard::NoteVersion::V3ZSA
         } else {
             orchard::NoteVersion::V2
@@ -787,7 +791,8 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
 
 /// Plan a transaction for `request` in `mode` and build its unsigned PCZT.
 pub async fn plan_transaction(
-    network: &Network,
+    network: &RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -801,11 +806,12 @@ pub async fn plan_transaction(
         "This account sees incoming payments only; it cannot spend"
     );
     let input_pools = fetch_unspent_notes_by_pool(connection, account).await?;
-    let height = client.latest_height().await?;
     // The transaction lands in the block after the tip at the earliest, so
-    // that is the height the ZIP 2009 fee schedule is read at.
+    // consensus branch, fee schedule, and expiry are all evaluated at
+    // `tip_height + 1`.
+    let target_height = tip_height.saturating_add(1);
     let cost_per_action =
-        resolve_cost_per_action(network, connection, height.saturating_add(1)).await?;
+        resolve_cost_per_action(network.base(), connection, target_height).await?;
     let migration = mode.is_migration();
     let issuance = mode.issuance();
     let category = request.category;
@@ -813,7 +819,7 @@ pub async fn plan_transaction(
     // ── Note selection and output planning (pure; unit-tested) ────────────
     let plan = plan_outputs(PlanInputs {
         network,
-        height,
+        height: tip_height,
         cost_per_action,
         input_pools,
         request: request.clone(),
@@ -833,28 +839,39 @@ pub async fn plan_transaction(
         "Migration anchor {anchor_height} no longer matches checkpoint {}",
         h.height,
     );
-    let (ts, to, ti) = crate::sync::get_tree_state(network, client, anchor_height).await?;
+    let (ts, to, ti) = crate::sync::get_tree_state(network.base(), client, anchor_height).await?;
     let edges = TreeEdges::new(&ts, &to, &ti, h.height, anchor_height < h.height);
 
     // ── Load what the spends need ────────────────────────────────────────
     let material =
-        SpendMaterial::load(network, connection, account, &plan.spend_selection(), &edges)
+        SpendMaterial::load(network.base(), connection, account, &plan.spend_selection(), &edges)
             .await?;
 
     let expiry_delta = if crate::frost::is_group_account(connection, account).await? {
         FROST_TX_EXPIRY_DELTA
     } else {
-        default_tx_expiry_delta(BranchId::for_height(network, BlockHeight::from_u32(height)))
+        default_tx_expiry_delta(BranchId::for_height(
+            network,
+            BlockHeight::from_u32(target_height),
+        ))
     };
-    assemble_pczt(network, height, plan, &material, issuance, category, expiry_delta)
+    assemble_pczt(
+        network,
+        target_height,
+        plan,
+        &material,
+        issuance,
+        category,
+        expiry_delta,
+    )
 }
 
 /// Build the unsigned PCZT for `plan` out of `material`, targeting
-/// `target_height` and expiring `expiry_delta` blocks after it. Touches
-/// neither the database nor the network: everything a spend or an output
-/// needs was loaded ahead of time.
+/// `target_height` and expiring `expiry_delta` blocks after it (capped at the
+/// active consensus branch boundary). Touches neither the database nor the
+/// network: everything a spend or an output needs was loaded ahead of time.
 pub(crate) fn assemble_pczt(
-    network: &Network,
+    network: &RuntimeNetwork,
     target_height: u32,
     plan: PlanOutputs,
     material: &SpendMaterial,
@@ -912,8 +929,11 @@ pub(crate) fn assemble_pczt(
         orchard_padding: BundlePadding::DEFAULT,
         ironwood_padding: BundlePadding::DEFAULT,
     };
-    let mut builder = Builder::new(network, BlockHeight::from_u32(target_height), build_config)
-        .with_expiry_height(BlockHeight::from_u32(target_height.saturating_add(expiry_delta)));
+    let target = BlockHeight::from_u32(target_height);
+    let raw_expiry = BlockHeight::from_u32(target_height.saturating_add(expiry_delta));
+    ensure_send_outside_upgrade_edge(network, target, raw_expiry)?;
+    let expiry_height = cap_expiry_at_branch_end(network, target, raw_expiry);
+    let mut builder = Builder::new(network, target, build_config).with_expiry_height(expiry_height);
 
     event!(Level::INFO, "Adding Inputs");
 
@@ -1353,7 +1373,10 @@ impl TryFromAddress for MyTransparentAddress {
     }
 }
 
-fn get_transparent_address(network: &Network, address: &str) -> Result<TransparentAddress> {
+fn get_transparent_address<P: Parameters>(
+    network: &P,
+    address: &str,
+) -> Result<TransparentAddress> {
     let addr = ZcashAddress::try_from_encoded(address)?;
     if addr.can_receive_as(zcash_protocol::PoolType::Transparent) {
         let taddr: MyTransparentAddress = addr.convert_if_network(network.network_type()).unwrap();
@@ -1362,7 +1385,7 @@ fn get_transparent_address(network: &Network, address: &str) -> Result<Transpare
     anyhow::bail!("Invalid transparent address: {address}");
 }
 
-fn get_sapling_address(network: &Network, address: &str) -> Result<PaymentAddress> {
+fn get_sapling_address<P: Parameters>(network: &P, address: &str) -> Result<PaymentAddress> {
     if let Ok(addr) = PaymentAddress::decode(network, address) {
         return Ok(addr);
     }
@@ -1374,7 +1397,7 @@ fn get_sapling_address(network: &Network, address: &str) -> Result<PaymentAddres
     }
 }
 
-fn get_orchard_address(network: &Network, address: &str) -> Result<Address> {
+fn get_orchard_address<P: Parameters>(network: &P, address: &str) -> Result<Address> {
     if let Ok(addr) = UnifiedAddress::decode(network, address) {
         let addr = addr.orchard().unwrap();
         Ok(*addr)
@@ -1622,8 +1645,8 @@ pub(crate) mod tests {
 
         /// Regtest activates Ironwood (NU6.3) at height 250, where the
         /// builder's suggested transaction version becomes v6.
-        fn regtest() -> Network {
-            crate::api::coin::Coin::new(Some(2)).network()
+        fn regtest() -> RuntimeNetwork {
+            RuntimeNetwork::from_base(crate::api::coin::Coin::new(Some(2)).network())
         }
 
         fn pubkey() -> PublicKey {
@@ -1631,7 +1654,7 @@ pub(crate) mod tests {
             PublicKey::from_secret_key(&sk)
         }
 
-        fn utxo(network: &Network) -> Utxo {
+        fn utxo(network: &RuntimeNetwork) -> Utxo {
             let mut utxo = Utxo {
                 outpoint: OutPoint::new([7u8; 32], 1),
                 amount: COIN,
@@ -1641,21 +1664,22 @@ pub(crate) mod tests {
                 address: String::new(),
                 uncompressed: false,
             };
-            utxo.address = TransparentAddress::PublicKeyHash(utxo.pubkey_hash()).encode(network);
+            utxo.address =
+                TransparentAddress::PublicKeyHash(utxo.pubkey_hash()).encode(network.base());
             utxo
         }
 
-        fn change_address(network: &Network) -> String {
-            TransparentAddress::PublicKeyHash([9u8; 20]).encode(network)
+        fn change_address(network: &RuntimeNetwork) -> String {
+            TransparentAddress::PublicKeyHash([9u8; 20]).encode(network.base())
         }
 
-        fn recipient_address(network: &Network) -> String {
-            TransparentAddress::PublicKeyHash([5u8; 20]).encode(network)
+        fn recipient_address(network: &RuntimeNetwork) -> String {
+            TransparentAddress::PublicKeyHash([5u8; 20]).encode(network.base())
         }
 
         /// One transparent coin paying one transparent recipient, with
         /// transparent change.
-        fn transparent_plan(network: &Network, height: u32) -> PlanOutputs {
+        fn transparent_plan(network: &RuntimeNetwork, height: u32) -> PlanOutputs {
             let mut input_pools = vec![vec![]; NUM_POOLS];
             input_pools[0].push(InputNote {
                 id: 1,
@@ -1690,7 +1714,7 @@ pub(crate) mod tests {
             plan
         }
 
-        fn material(network: &Network, can_sign: bool) -> SpendMaterial {
+        fn material(network: &RuntimeNetwork, can_sign: bool) -> SpendMaterial {
             SpendMaterial {
                 transparent: vec![utxo(network)],
                 sapling: vec![],
@@ -1803,6 +1827,49 @@ pub(crate) mod tests {
             assert_eq!(expiry(BLOSSOM_DEFAULT_TX_EXPIRY_DELTA), 340);
             assert_eq!(expiry(FROST_TX_EXPIRY_DELTA), 300 + FROST_TX_EXPIRY_DELTA);
         }
+
+        #[test]
+        fn expiry_is_capped_at_pending_upgrade_boundary_and_held_within_three_blocks() {
+            let n = RuntimeNetwork::with_upgrade_activation(
+                crate::api::coin::Coin::new(Some(2)).network(),
+                NetworkUpgrade::Nu7,
+                BlockHeight::from_u32(320),
+            );
+            let m = material(&n, true);
+
+            // Target 300 with delta 40 would expire at 340, but caps to 319 (activation - 1).
+            let plan = transparent_plan(&n, 299);
+            let pkg = assemble_pczt(&n, 300, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                .unwrap();
+            let pczt = Pczt::parse(&pkg.pczt).unwrap();
+            assert_eq!(*pczt.global().expiry_height(), 319);
+            assert_eq!(*pczt.global().consensus_branch_id(), u32::from(BranchId::Nu6_3));
+
+            // Inside the 3-block hold window (target 317 => capped 319 < 317 + 3): refused.
+            let plan = transparent_plan(&n, 316);
+            let err = assemble_pczt(&n, 317, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                .unwrap_err();
+            assert!(err.to_string().contains("network upgrade"), "{err}");
+
+            // At activation (target 320): switches to Nu7 branch with uncapped expiry.
+            let plan = transparent_plan(&n, 319);
+            let pkg = assemble_pczt(
+                &n,
+                320,
+                plan,
+                &m,
+                None,
+                None,
+                default_tx_expiry_delta(BranchId::Nu7),
+            )
+            .unwrap();
+            let pczt = Pczt::parse(&pkg.pczt).unwrap();
+            assert_eq!(*pczt.global().consensus_branch_id(), u32::from(BranchId::Nu7));
+            assert_eq!(
+                *pczt.global().expiry_height(),
+                320 + default_tx_expiry_delta(BranchId::Nu7)
+            );
+        }
     }
 
     mod planning {
@@ -1818,8 +1885,8 @@ pub(crate) mod tests {
             "zs157m24pkqcq09edxz9p0p653xcsfpdpcspcad5wkkp3pq29hvc7h2uvs7wncakwqtl6jqkxn939p";
         const TEX_ADDR: &str = "tex1s2rt77ggv6q989lr49rkgzmh5slsksa9khdgte";
 
-        fn net() -> Network {
-            Network::Main
+        fn net() -> RuntimeNetwork {
+            RuntimeNetwork::from_base(Network::Main)
         }
 
         /// A deterministic Orchard address derived from a fixed spending key.
@@ -1896,7 +1963,7 @@ pub(crate) mod tests {
         /// Default `PlanInputs` for a plain (non-ZSA, non-migration) send at a
         /// mainnet height where neither Ironwood nor NU7 is active.
         fn plan_inputs<'a>(
-            network: &'a Network,
+            network: &'a RuntimeNetwork,
             input_pools: Vec<Vec<InputNote>>,
             recipients: Vec<Recipient>,
         ) -> PlanInputs<'a> {
@@ -2079,7 +2146,7 @@ pub(crate) mod tests {
         #[test]
         fn zsa_is_rejected_once_ironwood_is_active() {
             // Regtest activates Ironwood (NU6.3) at height 250.
-            let n = crate::api::coin::Coin::new(Some(2)).network();
+            let n = RuntimeNetwork::from_base(crate::api::coin::Coin::new(Some(2)).network());
             let ua = UnifiedAddress::from_receivers(Some(orchard_addr()), None, None, None, None)
                 .unwrap()
                 .encode(&n);
@@ -2093,7 +2160,7 @@ pub(crate) mod tests {
 
         /// `count` distinct ZSA assets, one note and one recipient each, plus
         /// a ZEC note for the fee.
-        fn zsa_payment(n: &Network, count: usize) -> PlanInputs<'_> {
+        fn zsa_payment(n: &RuntimeNetwork, count: usize) -> PlanInputs<'_> {
             let ua = UnifiedAddress::from_receivers(Some(orchard_addr()), None, None, None, None)
                 .unwrap()
                 .encode(n);
@@ -2162,7 +2229,7 @@ pub(crate) mod tests {
         #[test]
         fn a_migration_prices_orchard_by_ironwood_activation() {
             // Regtest activates Ironwood (NU6.3) at height 250.
-            let n = crate::api::coin::Coin::new(Some(2)).network();
+            let n = RuntimeNetwork::from_base(crate::api::coin::Coin::new(Some(2)).network());
             let ua = UnifiedAddress::from_receivers(Some(orchard_addr()), None, None, None, None)
                 .unwrap()
                 .encode(&n);

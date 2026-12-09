@@ -848,7 +848,8 @@ fn publish_expiry_prop(key: &str) -> String {
 /// bytes for [`send_staged`]. An unfundable message fails with the
 /// planner's `NoFeasibleSelection`, as before.
 pub async fn stage_publish(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     account: u32,
     client: &mut Client,
@@ -875,6 +876,7 @@ pub async fn stage_publish(
     };
     let pczt = plan_transaction(
         network,
+        tip_height,
         connection,
         client,
         account,
@@ -887,7 +889,7 @@ pub async fn stage_publish(
         .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .global()
         .expiry_height();
-    let pczt = sign(network, connection, account, pczt, &())
+    let pczt = sign(network.base(), connection, account, pczt, &())
         .await
         .context("sign_transaction in protocol publish")?;
     let tx_bytes = crate::pay::plan::extract_transaction(&pczt)

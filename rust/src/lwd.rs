@@ -257,6 +257,15 @@ pub struct LightdInfo {
     /// example: "/MagicBean:4.1.1/"
     #[prost(string, tag = "14")]
     pub zcashd_subversion: ::prost::alloc::string::String,
+    /// ZEC donation address for this server
+    #[prost(string, tag = "15")]
+    pub donation_address: ::prost::alloc::string::String,
+    /// name of next pending network upgrade, empty if none scheduled
+    #[prost(string, tag = "16")]
+    pub upgrade_name: ::prost::alloc::string::String,
+    /// height of next pending network upgrade, 0 if none scheduled
+    #[prost(uint64, tag = "17")]
+    pub upgrade_height: u64,
 }
 /// TransparentAddressBlockFilter restricts the results to the given address
 /// or block range.

@@ -48,9 +48,9 @@ pub async fn prepare(
     account: u32,
     c: &Coin,
 ) -> Result<PcztPackage> {
-    let network = &c.network();
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(c, &mut client).await?;
 
     let request = PaymentRequest {
         recipients: recipients.to_vec(),
@@ -64,7 +64,16 @@ pub async fn prepare(
     } else {
         PlanMode::Standard
     };
-    plan_transaction(network, &mut *connection, &mut client, account, &request, &mode).await
+    plan_transaction(
+        &resolved.network,
+        resolved.tip_height,
+        &mut *connection,
+        &mut client,
+        account,
+        &request,
+        &mode,
+    )
+    .await
 }
 
 /// Sign with whichever signer the account uses (wallet keys or its Ledger
@@ -185,7 +194,16 @@ async fn send(
     c: &Coin,
 ) -> Result<String> {
     let mut client = c.client().await?;
-    let sent = crate::pay::post(&mut client, tx_bytes).await?;
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(c, &mut client).await?;
+    if let Some(tx) = crate::pay::broadcast::parse_transaction(tx_bytes) {
+        crate::net::rpc_upgrades::ensure_tx_not_expired_or_obsolete(
+            &resolved.network,
+            &tx,
+            resolved.tip_height,
+        )?;
+    }
+    let sent =
+        crate::pay::broadcast::post_at_height(&mut client, resolved.tip_height, tx_bytes).await?;
     let response = sent.response.clone();
     let recorded = async {
         c.driver()?

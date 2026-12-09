@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use sqlx::SqliteConnection;
 use tracing::info;
 
-use crate::{api::coin::Network, frost::dkg::delete_frost_state, Client};
+use crate::{frost::dkg::delete_frost_state, Client};
 
 use super::{
     exec::{self, SendResult},
@@ -33,13 +33,13 @@ pub struct SignStepOutcome {
 
 /// Run one signing pass for the account stored in `frost_sign_params`.
 pub async fn sign_step(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,
     stopping: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<Option<SignStepOutcome>> {
-    let Some(_state) = observe_sign(network, connection).await? else {
+    let Some(_state) = observe_sign(network.base(), connection).await? else {
         return Ok(None); // no signing session in progress
     };
 
@@ -49,7 +49,7 @@ pub async fn sign_step(
     for _ in 0..16 {
         // The session can be reset or cancelled between observes; that ends
         // the pass quietly, like a pass that found no session at all.
-        let Some(state) = observe_sign(network, connection).await? else {
+        let Some(state) = observe_sign(network.base(), connection).await? else {
             return Ok(None);
         };
         let task = match next_sign_task(&state) {
@@ -98,7 +98,7 @@ pub async fn sign_step(
         }
 
         // Double-observe: re-validate before touching anything.
-        let Some(fresh) = observe_sign(network, connection).await? else {
+        let Some(fresh) = observe_sign(network.base(), connection).await? else {
             return Ok(None);
         };
         if !task.is_satisfied_by(&fresh) {
@@ -114,11 +114,11 @@ pub async fn sign_step(
 
         match task {
             SignTask::EnsureMailbox => {
-                exec::ensure_mailbox(network, connection, &fresh, height).await?;
+                exec::ensure_mailbox(network.base(), connection, &fresh, height).await?;
             }
 
             SignTask::AnnounceCoordinator => {
-                match exec::announce_coordinator(network, connection, client, &fresh).await? {
+                match exec::announce_coordinator(network, height, connection, client, &fresh).await? {
                     SendResult::Sent => {}
                     SendResult::WaitingForFunds => {
                         return Ok(Some(SignStepOutcome {
@@ -132,7 +132,7 @@ pub async fn sign_step(
             }
 
             SignTask::SendCommitments => {
-                match exec::send_commitments(network, connection, client, &fresh).await? {
+                match exec::send_commitments(network, height, connection, client, &fresh).await? {
                     SendResult::Sent => {}
                     SendResult::WaitingForFunds => {
                         return Ok(Some(SignStepOutcome {
@@ -146,7 +146,7 @@ pub async fn sign_step(
             }
 
             SignTask::MakeSigpackages => {
-                match exec::make_sigpackages(network, connection, client, &fresh).await? {
+                match exec::make_sigpackages(network, height, connection, client, &fresh).await? {
                     SendResult::Sent => {}
                     SendResult::WaitingForFunds => {
                         return Ok(Some(SignStepOutcome {
@@ -160,7 +160,7 @@ pub async fn sign_step(
             }
 
             SignTask::SendSigshares => {
-                match exec::send_sigshares(network, connection, client, &fresh).await? {
+                match exec::send_sigshares(network, height, connection, client, &fresh).await? {
                     SendResult::Sent => {}
                     SendResult::WaitingForFunds => {
                         return Ok(Some(SignStepOutcome {
@@ -175,7 +175,7 @@ pub async fn sign_step(
 
             SignTask::Aggregate => {
                 let txid =
-                    exec::aggregate_and_send(network, connection, client, &fresh).await?;
+                    exec::aggregate_and_send(network, height, connection, client, &fresh).await?;
                 executed.push(task);
                 return Ok(Some(SignStepOutcome {
                     executed,

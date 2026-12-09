@@ -204,7 +204,8 @@ pub async fn upgrade_account(
 /// sibling's address in the Ironwood pool, the fee taken from the amount.
 /// The result is signed as an ordinary FROST session.
 pub async fn plan_sweep(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -212,18 +213,17 @@ pub async fn plan_sweep(
     let sibling = sibling_of(connection, account)
         .await?
         .context("this frost account has no ZIP 2005 sibling yet; upgrade it first")?;
-    let height = client.latest_height().await?;
     let dust = crate::pay::fee::resolve_cost_per_action(
-        network,
+        network.base(),
         connection,
-        height.saturating_add(1),
+        tip_height.saturating_add(1),
     )
     .await?;
     let amount = max_spendable(connection, account, ALL_SHIELDED_POOLS, dust).await?;
     if amount == 0 {
         bail!("nothing to sweep: the account has no spendable balance");
     }
-    let address = shared_address(network, connection, sibling).await?;
+    let address = shared_address(network.base(), connection, sibling).await?;
     let request = PaymentRequest {
         recipients: vec![Recipient {
             address,
@@ -236,7 +236,16 @@ pub async fn plan_sweep(
         confirmations: 0,
         category: None,
     };
-    plan_transaction(network, connection, client, account, &request, &PlanMode::Standard).await
+    plan_transaction(
+        network,
+        tip_height,
+        connection,
+        client,
+        account,
+        &request,
+        &PlanMode::Standard,
+    )
+    .await
 }
 
 #[cfg(test)]

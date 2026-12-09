@@ -411,8 +411,17 @@ impl Query {
             }
             None => {
                 let mut client = context.coin.client().await?;
-                let height = client.latest_height().await?;
-                let result = client.post_transaction(height, &tx).await?;
+                let resolved =
+                    crate::net::rpc_upgrades::resolve_send_network(&context.coin, &mut client)
+                        .await?;
+                if let Some(tx) = crate::pay::broadcast::parse_transaction(&tx) {
+                    crate::net::rpc_upgrades::ensure_tx_not_expired_or_obsolete(
+                        &resolved.network,
+                        &tx,
+                        resolved.tip_height,
+                    )?;
+                }
+                let result = client.post_transaction(resolved.tip_height, &tx).await?;
                 Ok(result)
             }
         }
@@ -472,7 +481,7 @@ pub async fn prepare_tx(
             asset_name,
         });
     }
-    let network = coin.network();
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(coin, &mut client).await?;
 
     let request = crate::pay::plan::PaymentRequest {
         recipients,
@@ -482,7 +491,8 @@ pub async fn prepare_tx(
         category: None,
     };
     let pczt = crate::pay::plan::plan_transaction(
-        &network,
+        &resolved.network,
+        resolved.tip_height,
         &mut connection,
         &mut client,
         id_account as u32,

@@ -69,7 +69,8 @@ pub async fn ensure_accounts(
 /// stored yet (secret + staged bytes commit together, before any network
 /// I/O), then send whatever is staged and clear the marker.
 pub async fn publish_round(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -81,6 +82,7 @@ pub async fn publish_round(
     }
     publish_staged(
         network,
+        tip_height,
         connection,
         client,
         account,
@@ -174,7 +176,8 @@ async fn store_pending(
 /// wait, and a message that could not be funded keeps its bytes staged for
 /// the next pass.
 async fn publish_staged(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
+    tip_height: u32,
     connection: &mut SqliteConnection,
     client: &mut Client,
     account: u32,
@@ -204,6 +207,7 @@ async fn publish_staged(
     let mut tx = connection.begin().await?;
     let staged = crate::frost::protocol::stage_publish(
         network,
+        tip_height,
         &mut tx,
         account,
         client,

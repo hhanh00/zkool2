@@ -119,8 +119,11 @@ pub async fn issue_asset(
         src_pools: ALL_POOLS,
         ..Default::default()
     };
+    let runtime_network = crate::net::rpc_upgrades::RuntimeNetwork::from_base(*network);
+    let tip_height = client.latest_height().await?;
     let pczt_package = plan_transaction(
-        network,
+        &runtime_network,
+        tip_height,
         &mut *connection,
         &mut client,
         account,

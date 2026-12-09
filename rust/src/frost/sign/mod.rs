@@ -28,7 +28,6 @@ use tracing::info;
 
 use crate::{
     api::{
-        coin::Network,
         frost::{FrostSignParams, SigningStatus},
         pay::PcztPackage,
     },
@@ -216,7 +215,7 @@ pub async fn in_sign(connection: &mut SqliteConnection) -> Result<bool> {
 // executed, then the wait or terminal it stopped at.
 
 pub async fn do_sign_impl(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,

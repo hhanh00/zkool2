@@ -10,7 +10,7 @@ use zcash_protocol::consensus::{BlockHeight, BranchId};
 use crate::{
     api::{coin::Network, network::LWDInfo},
     lwd::*,
-    net::LwdServer,
+    net::{ChainUpgradeInfo, LwdServer},
     GRPCClient, Hash32,
 };
 
@@ -222,6 +222,14 @@ impl LwdServer for GRPCClient {
         }
         Ok(roots)
     }
+
+    async fn chain_upgrade_info(&mut self) -> Result<Option<ChainUpgradeInfo>> {
+        let info = self
+            .get_lightd_info(Request::new(Empty {}))
+            .await?
+            .into_inner();
+        Ok(Some(ChainUpgradeInfo::from(info)))
+    }
 }
 
 /// The block range `start..=end`, asking a load-balancing front end for
@@ -386,6 +394,10 @@ impl LwdServer for LwdClient {
 
     fn last_backend(&self) -> Option<String> {
         self.backend.clone()
+    }
+
+    async fn chain_upgrade_info(&mut self) -> Result<Option<ChainUpgradeInfo>> {
+        self.client.chain_upgrade_info().await
     }
 }
 

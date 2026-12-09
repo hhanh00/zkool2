@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use sqlx::SqliteConnection;
 
 use crate::{
-    api::{coin::Network, frost::DKGStatus},
+    api::frost::DKGStatus,
     Client,
 };
 
@@ -93,7 +93,7 @@ impl DkgStepOutcome {
 /// a process-wide coin — the GraphQL server does — steps the account it was
 /// asked about.
 pub async fn dkg_step(
-    network: &Network,
+    network: &crate::net::rpc_upgrades::RuntimeNetwork,
     connection: &mut SqliteConnection,
     client: &mut Client,
     height: u32,
@@ -106,7 +106,7 @@ pub async fn dkg_step(
     // Effects per pass are bounded (three publishes plus three finalize
     // stages); the cap turns a would-be hot loop into an error.
     for _ in 0..16 {
-        let state = observe(network, connection, account).await?;
+        let state = observe(network.base(), connection, account).await?;
         let task = next_task(&state);
 
         // Our own unmined message is resent while it is waited on, and
@@ -143,7 +143,7 @@ pub async fn dkg_step(
         // planned from is an observe old: a sync or a peer's package landing
         // meanwhile may have moved the protocol underneath it. A stale task
         // is re-planned, never executed.
-        let fresh = observe(network, connection, account).await?;
+        let fresh = observe(network.base(), connection, account).await?;
         if !task.is_satisfied_by(&fresh) {
             tracing::info!("DKG task {task:?} no longer applies; replanning");
             continue;
@@ -161,10 +161,10 @@ pub async fn dkg_step(
 
         match task {
             DkgTask::EnsureAccounts => {
-                exec::ensure_accounts(network, connection, account, &fresh.params).await?;
+                exec::ensure_accounts(network.base(), connection, account, &fresh.params).await?;
             }
             DkgTask::PublishRound { round } => {
-                match exec::publish_round(network, connection, client, account, round, &fresh)
+                match exec::publish_round(network, height, connection, client, account, round, &fresh)
                 .await
                 {
                     Ok(()) => {}
@@ -194,7 +194,7 @@ pub async fn dkg_step(
             DkgTask::CreateFrostAccount => {
                 let broadcast = fresh.broadcast.context("broadcast account missing")?;
                 shared_address = Some(
-                    exec::create_frost_account(network, connection, account, broadcast, height)
+                    exec::create_frost_account(network.base(), connection, account, broadcast, height)
                         .await?,
                 );
             }
@@ -213,7 +213,7 @@ pub async fn dkg_step(
                 // address from the frost account's stored group key.
                 if shared_address.is_none() {
                     shared_address =
-                        Some(exec::shared_address(network, connection, frost_account).await?);
+                        Some(exec::shared_address(network.base(), connection, frost_account).await?);
                 }
                 executed.push(task);
                 return Ok(DkgStepOutcome {

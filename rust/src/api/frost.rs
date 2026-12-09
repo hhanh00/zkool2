@@ -78,7 +78,15 @@ pub async fn upgrade_frost_account(account: u32, c: &Coin) -> Result<u32> {
 pub async fn plan_frost_sweep(account: u32, c: &Coin) -> Result<PcztPackage> {
     let mut connection = c.get_connection().await?;
     let mut client = c.client().await?;
-    crate::frost::upgrade::plan_sweep(&c.network(), &mut connection, &mut client, account).await
+    let resolved = crate::net::rpc_upgrades::resolve_send_network(c, &mut client).await?;
+    crate::frost::upgrade::plan_sweep(
+        &resolved.network,
+        resolved.tip_height,
+        &mut connection,
+        &mut client,
+        account,
+    )
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]

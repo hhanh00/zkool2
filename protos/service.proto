@@ -72,6 +72,9 @@ message LightdInfo {
   uint64 estimatedHeight = 12;  // less than tip height if zcashd is syncing
   string zcashdBuild = 13;      // example: "v4.1.1-877212414"
   string zcashdSubversion = 14; // example: "/MagicBean:4.1.1/"
+  string donationAddress = 15;  // ZEC donation address for this server
+  string upgradeName = 16;      // name of next pending network upgrade, empty if none scheduled
+  uint64 upgradeHeight = 17;    // height of next pending network upgrade, 0 if none scheduled
 }
 
 // TransparentAddressBlockFilter restricts the results to the given address

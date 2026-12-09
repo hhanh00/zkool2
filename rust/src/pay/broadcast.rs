@@ -57,11 +57,10 @@ pub struct Sent {
     pub response: String,
 }
 
-/// Post a serialized transaction; a rejection is an error carrying the
-/// server's message. Network only: the chain-log writes that follow are
+/// Post a serialized transaction at `height`; a rejection is an error carrying
+/// the server's message. Network only: the chain-log writes that follow are
 /// [`record_sent`].
-pub async fn post(client: &mut Client, tx_bytes: &[u8]) -> Result<Sent> {
-    let height = client.latest_height().await?;
+pub async fn post_at_height(client: &mut Client, height: u32, tx_bytes: &[u8]) -> Result<Sent> {
     let span = span!(Level::INFO, "transaction");
     let response = client.post_transaction(height, tx_bytes).await?;
     // The server answers with the txid, or with its rejection message.
@@ -74,6 +73,14 @@ pub async fn post(client: &mut Client, tx_bytes: &[u8]) -> Result<Sent> {
         txid,
         response,
     })
+}
+
+/// Post a serialized transaction; a rejection is an error carrying the
+/// server's message. Network only: the chain-log writes that follow are
+/// [`record_sent`].
+pub async fn post(client: &mut Client, tx_bytes: &[u8]) -> Result<Sent> {
+    let height = client.latest_height().await?;
+    post_at_height(client, height, tx_bytes).await
 }
 
 /// After an acceptance: lock the notes the transaction spends, and record
@@ -128,7 +135,21 @@ pub async fn broadcast_under_session(
     tx_bytes: &[u8],
     pending: Option<Pending>,
 ) -> Result<String> {
-    let sent = post(client, tx_bytes).await?;
+    let height = client.latest_height().await?;
+    broadcast_under_session_at_height(conn, client, height, account, tx_bytes, pending).await
+}
+
+/// Like [`broadcast_under_session`], reusing an already-fetched chain tip
+/// `height` instead of issuing an extra `latest_height` RPC.
+pub async fn broadcast_under_session_at_height(
+    conn: &mut SqliteConnection,
+    client: &mut Client,
+    height: u32,
+    account: u32,
+    tx_bytes: &[u8],
+    pending: Option<Pending>,
+) -> Result<String> {
+    let sent = post_at_height(client, height, tx_bytes).await?;
     if let Err(error) = record_sent(conn, account, &sent, tx_bytes, pending).await {
         bookkeeping_failed(&sent.response, &error);
     }
