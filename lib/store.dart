@@ -1662,10 +1662,12 @@ class VotingDriveJob extends _$VotingDriveJob {
     }
   }
 
-  /// Starts the run after the ballot was confirmed. A run already live for
-  /// the round is kept rather than duplicated.
+  /// Starts the run after the ballot was confirmed, or again after it
+  /// stopped. A run already live for the round is kept rather than
+  /// duplicated; a stopped one keeps the "driving" stage with its last
+  /// status, and starts again.
   Future<void> start({required String lightwalletdUrl, required String roundName}) async {
-    if (state.stage == "starting" || state.stage == "driving") return;
+    if (state.stage == "starting" || (state.stage == "driving" && (state.status?.running ?? true))) return;
     // The run re-gathers every round input over the network before its
     // first status; reflect the start immediately so the UI is not stuck on
     // the ballot behind a closed dialog.

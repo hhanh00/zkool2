@@ -13,9 +13,11 @@ class _FakeCoin implements Coin {
 }
 
 /// A run whose status stream the test feeds, and that records cancels.
+/// Each run has its own stream, as each Rust run has its own sink.
 class _FakeDrive implements VotingDrive {
-  final statuses = StreamController<VotingDriveStatus>();
+  var statuses = StreamController<VotingDriveStatus>();
   int cancels = 0;
+  int runs = 0;
   bool running = false;
   int? account;
 
@@ -27,6 +29,7 @@ class _FakeDrive implements VotingDrive {
     required int account,
     required Coin c,
   }) {
+    if (runs++ > 0) statuses = StreamController<VotingDriveStatus>();
     running = true;
     this.account = account;
     return statuses.stream;
@@ -109,5 +112,27 @@ void main() {
     expect(driveA.cancels, 0, reason: 'a run that already stopped is not cancelled');
 
     guard.setActive(false); // leave the container clean
+  });
+
+  test('a run starts again once it stopped, and not while it is live', () async {
+    api.drives.clear();
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final job = container.read(votingDriveJobProvider('round-2', 1).notifier);
+
+    await job.start(lightwalletdUrl: 'http://lwd', roundName: 'Round 2');
+    final drive = api.drives.single;
+    expect(drive.runs, 1);
+    await job.start(lightwalletdUrl: 'http://lwd', roundName: 'Round 2');
+    expect(drive.runs, 1, reason: 'a live run is not started twice');
+
+    // The run stops, say for the group's delegation signatures; the voter
+    // resumes it from the round page.
+    drive.statuses.add(_stopped('round-2'));
+    await pumpEventQueue();
+    await job.start(lightwalletdUrl: 'http://lwd', roundName: 'Round 2');
+    expect(drive.runs, 2, reason: 'a stopped run starts again');
+
+    container.read(votingSubmissionGuardProvider.notifier).setActive(false);
   });
 }
