@@ -8,11 +8,6 @@ concurrency:
   group: voting-e2e-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  SVOTED_VERSION: v1.6.1-rc.6
-  NF_SERVER_REPOSITORY: hhanh00/vote-nullifier-pir
-  NF_SERVER_COMMIT: 8ce99cc667282c584c05df745a2b7b446e8665ec
-
 jobs:
   regtest-tools:
     if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
@@ -32,61 +27,9 @@ jobs:
       cancel-in-progress: false
       queue: max
 
-  # svoted, nf-server, grpcurl and voting-config, built once per pin and
-  # cached under tools/voting; the jobs below restore them by this job's key.
   voting-services:
     if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
-    runs-on: ubuntu-latest
-    outputs:
-      cache-key: ${{ steps.voting-services-cache.outputs.cache-primary-key }}
-    steps:
-      - name: Look up svoted and nf-server
-        id: voting-services-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: tools/voting
-          key: ${{ runner.os }}-voting-services-${{ env.SVOTED_VERSION }}-${{ env.NF_SERVER_REPOSITORY }}-${{ env.NF_SERVER_COMMIT }}-serve-grpcurl-voting-config-v5
-          lookup-only: true
-
-      - name: Download svoted and build nf-server
-        if: steps.voting-services-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p tools/voting
-          # The Linux amd64 release currently publishes svoted in the
-          # cosmovisor archive; the standalone archive is checksum-only.
-          svoted_archive="shielded-vote-${SVOTED_VERSION}-cosmovisor-v1-linux-amd64.tar.gz"
-          svoted_url="https://github.com/valargroup/vote-sdk/releases/download/${SVOTED_VERSION}/${svoted_archive}"
-          curl --fail --location --retry 5 -o "/tmp/${svoted_archive}" "$svoted_url"
-          curl --fail --location --retry 5 \
-            -o "/tmp/${svoted_archive}.sha256" "${svoted_url}.sha256"
-          (cd /tmp && sha256sum -c "${svoted_archive}.sha256")
-          tar -xzf "/tmp/${svoted_archive}" -C tools/voting
-          test -x tools/voting/bin/svoted
-          mv tools/voting/bin/svoted tools/voting/svoted
-          rmdir tools/voting/bin
-
-          git clone --no-checkout --filter=blob:none \
-            "https://github.com/$NF_SERVER_REPOSITORY.git" /tmp/vote-nullifier-pir
-          git -C /tmp/vote-nullifier-pir fetch --depth 1 origin "$NF_SERVER_COMMIT"
-          git -C /tmp/vote-nullifier-pir checkout --detach "$NF_SERVER_COMMIT"
-          cargo build --locked --release --manifest-path /tmp/vote-nullifier-pir/Cargo.toml -p nf-server --features serve
-          cp /tmp/vote-nullifier-pir/target/release/nf-server tools/voting/nf-server
-          GOBIN="$GITHUB_WORKSPACE/tools/voting" \
-            go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
-
-          # voting-config pulls the cosmos-sdk module from proxy.golang.org, so
-          # build it here, where the result is cached, instead of on every run.
-          git clone --quiet --depth 1 --branch "$SVOTED_VERSION" \
-            https://github.com/valargroup/vote-sdk.git /tmp/vote-sdk
-          go build -C /tmp/vote-sdk -o "$GITHUB_WORKSPACE/tools/voting/voting-config" ./cmd/voting-config
-
-      - name: Save svoted and nf-server
-        if: steps.voting-services-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: tools/voting
-          key: ${{ steps.voting-services-cache.outputs.cache-primary-key }}
+    uses: ./.github/workflows/voting-services-build.yml
 
   ironwood-wallet:
     if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
@@ -113,33 +56,18 @@ jobs:
           path: target/release/zkool_graphql
           key: ${{ runner.os }}-zkool-graphql-zemu-${{ hashFiles('Cargo.lock', 'rust/Cargo.toml', 'rust/src/**', 'lib/**/*.dart', 'pubspec.yaml', 'pubspec.lock') }}
 
-      - name: Restore svoted and nf-server
-        uses: actions/cache/restore@v5
-        with:
-          path: tools/voting
-          key: ${{ needs.voting-services.outputs.cache-key }}
-          fail-on-cache-miss: true
-
-      - name: Add voting services to PATH
-        run: |
-          echo "$GITHUB_WORKSPACE/tools/voting" >> "$GITHUB_PATH"
-          "$GITHUB_WORKSPACE/tools/voting/svoted" version || \
-            "$GITHUB_WORKSPACE/tools/voting/svoted" --version
-          "$GITHUB_WORKSPACE/tools/voting/nf-server" --version
-          "$GITHUB_WORKSPACE/tools/voting/grpcurl" -version
-          test -x "$GITHUB_WORKSPACE/tools/voting/voting-config"
+      - name: Install the voting services
+        uses: ./.github/actions/install-voting-services
 
       - name: Initialize local svoted chain
         run: |
           set -euo pipefail
-          git clone --quiet --depth 1 --branch "$SVOTED_VERSION" \
-            https://github.com/valargroup/vote-sdk.git tools/vote-sdk
           export PATH="$GITHUB_WORKSPACE/tools/voting:$PATH"
           export SVOTED_HOME="$GITHUB_WORKSPACE/.svoted-ci"
           export CHAIN_ID=svote-ci
           export VM_PRIVKEYS="$(openssl rand -hex 32)"
           export SVOTE_USE_DEFAULT_GENESIS_VOTE_MANAGERS=false
-          bash tools/vote-sdk/scripts/init.sh
+          bash tools/voting/vote-sdk/scripts/init.sh
 
       - name: Start local svoted chain
         run: |
@@ -194,7 +122,7 @@ jobs:
           SVOTED_HOME: ${{ github.workspace }}/.svoted-ci
           CHAIN_ID: svote-ci
           SVOTED_GRPC: 127.0.0.1:9190
-          VOTE_SDK_PROTO_ROOT: ${{ github.workspace }}/tools/vote-sdk/proto
+          VOTE_SDK_PROTO_ROOT: ${{ github.workspace }}/tools/voting/vote-sdk/proto
 
       - name: Sign and serve local voting configuration
         run: |
@@ -221,12 +149,12 @@ jobs:
           CONFIG_DIR="$config_dir" \
           VOTING_CONFIG_BIN="$GITHUB_WORKSPACE/tools/voting/voting-config" \
           GRPCURL_BIN="$GITHUB_WORKSPACE/tools/voting/grpcurl" \
-          VOTE_SDK_PROTO_ROOT="$GITHUB_WORKSPACE/tools/vote-sdk/proto" \
+          VOTE_SDK_PROTO_ROOT="$GITHUB_WORKSPACE/tools/voting/vote-sdk/proto" \
           bash "$GITHUB_WORKSPACE/scripts/configure-e2e-voting-config.sh"
           nohup python3 "$GITHUB_WORKSPACE/scripts/serve-e2e-voting-config.py" \
             --directory "$config_dir" --cert "$cert_dir/server.crt" --key "$cert_dir/server.key" \
             --grpcurl "$GITHUB_WORKSPACE/tools/voting/grpcurl" \
-            --proto-root "$GITHUB_WORKSPACE/tools/vote-sdk/proto" \
+            --proto-root "$GITHUB_WORKSPACE/tools/voting/vote-sdk/proto" \
             > voting-config.log 2>&1 &
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --cacert "$cert_dir/ca.crt" \
@@ -254,7 +182,7 @@ jobs:
         env:
           SVOTED_GRPC: 127.0.0.1:9190
           GRPCURL_BIN: ${{ github.workspace }}/tools/voting/grpcurl
-          VOTE_SDK_PROTO_ROOT: ${{ github.workspace }}/tools/vote-sdk/proto
+          VOTE_SDK_PROTO_ROOT: ${{ github.workspace }}/tools/voting/vote-sdk/proto
 
       - name: Collect service logs
         if: always()
@@ -306,24 +234,9 @@ jobs:
           key: ${{ runner.os }}-zkool-graphql-zemu-${{ hashFiles('Cargo.lock', 'rust/Cargo.toml', 'rust/src/**', 'lib/**/*.dart', 'pubspec.yaml', 'pubspec.lock') }}
           fail-on-cache-miss: true
 
-      - name: Restore svoted and nf-server
-        uses: actions/cache/restore@v5
-        with:
-          path: tools/voting
-          key: ${{ needs.voting-services.outputs.cache-key }}
-          fail-on-cache-miss: true
-
-      # The stack script takes vote-sdk's init script and protos from here.
-      # The test skips without the services, so a missing one fails here.
-      - name: Check out vote-sdk and check the services
-        run: |
-          set -euo pipefail
-          git clone --quiet --depth 1 --branch "$SVOTED_VERSION" \
-            https://github.com/valargroup/vote-sdk.git tools/voting/vote-sdk
-          for bin in svoted nf-server voting-config grpcurl; do
-            test -x "tools/voting/$bin"
-          done
-          test -d tools/voting/vote-sdk/proto
+      # The test skips without the services; the action fails instead.
+      - name: Install the voting services
+        uses: ./.github/actions/install-voting-services
 
       - name: Run the DKG and the group vote
         run: |
