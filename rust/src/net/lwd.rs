@@ -118,7 +118,17 @@ impl LwdServer for GRPCClient {
                     let len = rtx.data.len();
                     let branch_id =
                         BranchId::for_height(&network, BlockHeight::from_u32(rtx.height as u32));
-                    let tx = Transaction::read(&mut &rtx.data[..], branch_id)?;
+                    let tx = match Transaction::read(&mut &rtx.data[..], branch_id) {
+                        Ok(tx) => tx,
+                        Err(e) => {
+                            tracing::warn!(
+                                height = rtx.height,
+                                len,
+                                "taddress_txs: skipping unparseable tx (e.g. v7): {e}"
+                            );
+                            continue;
+                        }
+                    };
                     let txid = tx.txid();
                     let has_tb = tx.transparent_bundle().is_some();
                     let (n_vin, n_vout) = tx
@@ -864,6 +874,116 @@ mod producer_tests {
         let mut stream = client.mempool_stream(&Network::Test).await.unwrap();
         let (height, tx, _) = stream.next().await.unwrap().unwrap();
         assert_eq!(height, 4_726_001);
+        assert_eq!(tx.txid(), expected_txid);
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn taddress_txs_skips_unparseable_v7_transactions() {
+        use zcash_primitives::transaction::{Authorized, TransactionData, TxVersion};
+        use zcash_protocol::value::Zatoshis;
+
+        type TxStream = Pin<
+            Box<
+                dyn tokio_stream::Stream<Item = std::result::Result<RawTransaction, tonic::Status>>
+                    + Send,
+            >,
+        >;
+
+        struct MixedTaddressTxs {
+            txs: Vec<RawTransaction>,
+        }
+
+        #[async_trait]
+        impl CompactTxStreamer for MixedTaddressTxs {
+            type GetBlockRangeStream = BlockStream;
+            type GetTaddressTxidsStream = TxStream;
+            type GetMempoolTxStream = Stalled<CompactTx>;
+            type GetMempoolStreamStream = Stalled<RawTransaction>;
+            type GetAddressUtxosStreamStream = Stalled<GetAddressUtxosReply>;
+            type GetSubtreeRootsStream = Stalled<SubtreeRoot>;
+
+            async fn get_taddress_txids(
+                &self,
+                _: Request<TransparentAddressBlockFilter>,
+            ) -> std::result::Result<tonic::Response<Self::GetTaddressTxidsStream>, tonic::Status>
+            {
+                let items: Vec<_> = self.txs.iter().cloned().map(Ok).collect();
+                Ok(tonic::Response::new(Box::pin(tokio_stream::iter(items))))
+            }
+            async fn get_mempool_stream(&self, _: Request<Empty>) -> std::result::Result<tonic::Response<Self::GetMempoolStreamStream>, tonic::Status> { unimplemented!() }
+            async fn get_block_range(&self, _: Request<BlockRange>) -> std::result::Result<tonic::Response<Self::GetBlockRangeStream>, tonic::Status> { unimplemented!() }
+            async fn get_latest_block(&self, _: Request<ChainSpec>) -> std::result::Result<tonic::Response<BlockId>, tonic::Status> { unimplemented!() }
+            async fn get_block(&self, _: Request<BlockId>) -> std::result::Result<tonic::Response<CompactBlock>, tonic::Status> { unimplemented!() }
+            async fn get_transaction(&self, _: Request<TxFilter>) -> std::result::Result<tonic::Response<RawTransaction>, tonic::Status> { unimplemented!() }
+            async fn send_transaction(&self, _: Request<RawTransaction>) -> std::result::Result<tonic::Response<SendResponse>, tonic::Status> { unimplemented!() }
+            async fn get_taddress_balance(&self, _: Request<AddressList>) -> std::result::Result<tonic::Response<Balance>, tonic::Status> { unimplemented!() }
+            async fn get_taddress_balance_stream(&self, _: Request<tonic::Streaming<Address>>) -> std::result::Result<tonic::Response<Balance>, tonic::Status> { unimplemented!() }
+            async fn get_mempool_tx(&self, _: Request<Exclude>) -> std::result::Result<tonic::Response<Self::GetMempoolTxStream>, tonic::Status> { unimplemented!() }
+            async fn get_tree_state(&self, _: Request<BlockId>) -> std::result::Result<tonic::Response<TreeState>, tonic::Status> { unimplemented!() }
+            async fn get_address_utxos(&self, _: Request<GetAddressUtxosArg>) -> std::result::Result<tonic::Response<GetAddressUtxosReplyList>, tonic::Status> { unimplemented!() }
+            async fn get_subtree_roots(&self, _: Request<GetSubtreeRootsArg>) -> std::result::Result<tonic::Response<Self::GetSubtreeRootsStream>, tonic::Status> { unimplemented!() }
+            async fn get_address_utxos_stream(&self, _: Request<GetAddressUtxosArg>) -> std::result::Result<tonic::Response<Self::GetAddressUtxosStreamStream>, tonic::Status> { unimplemented!() }
+            async fn get_lightd_info(&self, _: Request<Empty>) -> std::result::Result<tonic::Response<LightdInfo>, tonic::Status> { unimplemented!() }
+            async fn ping(&self, _: Request<crate::lwd::Duration>) -> std::result::Result<tonic::Response<PingResponse>, tonic::Status> { unimplemented!() }
+        }
+
+        let fake_v7_bytes = vec![0x07, 0x00, 0x00, 0x80, 0x01, 0x02, 0x03, 0x04];
+        let valid_tx = TransactionData::<Authorized>::from_parts(
+            TxVersion::V6,
+            BranchId::Nu8,
+            0,
+            BlockHeight::from_u32(4_726_100),
+            Zatoshis::ZERO,
+            None,
+            None,
+            None,
+            None,
+        )
+        .freeze()
+        .unwrap();
+        let expected_txid = valid_tx.txid();
+        let mut valid_bytes = Vec::new();
+        valid_tx.write(&mut valid_bytes).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let svc = CompactTxStreamerServer::new(MixedTaddressTxs {
+            txs: vec![
+                RawTransaction {
+                    data: fake_v7_bytes,
+                    height: 4_726_001,
+                },
+                RawTransaction {
+                    data: valid_bytes,
+                    height: 4_726_002,
+                },
+            ],
+        });
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(svc)
+                .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
+        );
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{port}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut client = crate::lwd::compact_tx_streamer_client::CompactTxStreamerClient::new(
+            crate::net::idle::IdleTimeout::new(channel, Duration::from_secs(10)),
+        );
+        let mut stream = client
+            .taddress_txs(
+                &Network::Test,
+                "tm9ofD7kHR7AF8MsJomEzLqGcrLCBkD9gDj",
+                4_726_000,
+                4_726_010,
+            )
+            .await
+            .unwrap();
+        let (height, tx, _) = stream.next().await.unwrap().unwrap();
+        assert_eq!(height, 4_726_002);
         assert_eq!(tx.txid(), expected_txid);
         assert!(stream.next().await.is_none());
     }

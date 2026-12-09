@@ -333,11 +333,22 @@ fn evaluate_privacy(state: &State, ctx: &Context) -> (u64, u8) {
         let change = state.asset_sums[0].saturating_sub(zec_needed);
 
         if ctx.sapling_closed {
+            // ZIP 219 wallet rule: Sapling's BundleType::DEFAULT pads any
+            // Sapling spend bundle to at least 2 outputs, so reject ANY state
+            // that touches Sapling (Sapling input, Sapling recipient output, or
+            // Sapling change) alongside any external-pool input
+            // (Transparent/Orchard/Ironwood).
+            let touches_sapling = state.n_inputs[1] > 0 || ctx.n_outputs[1] > 0 || cp == 1;
+            let has_external_input =
+                state.n_inputs[0] > 0 || state.n_inputs[2] > 0 || state.n_inputs[3] > 0;
+            if touches_sapling && has_external_input {
+                continue;
+            }
             // Forbid placing change into Sapling on non-Sapling spends.
             if cp == 1 && state.n_inputs[1] == 0 {
                 continue;
             }
-            // ZIP 219: valueBalanceSapling = sapling_inputs - sapling_outputs >= 0.
+            // ZIP 219 consensus rule: valueBalanceSapling = sapling_inputs - sapling_outputs >= 0.
             let sapling_net = if cp == 1 {
                 state.balance[1] - change as i64
             } else {
@@ -612,6 +623,88 @@ pub(super) fn select_notes(
     change_pools: u8,
     sapling_closed: bool,
 ) -> Option<Selection> {
+    if !sapling_closed {
+        return select_notes_inner(
+            notes,
+            outputs,
+            f_unit,
+            migration,
+            recipient_pays_fee,
+            first_recipient_amount,
+            change_pools,
+            false,
+        )
+        .map(|(sel, _)| sel);
+    }
+
+    // ZIP 219 (NU8) wallet rule: a transaction that touches Sapling (any
+    // Sapling input, Sapling recipient output, or Sapling change) must not
+    // include inputs from outside Sapling. Partition into the two disjoint
+    // feasible subproblems — Sapling-only and non-Sapling-only — so greedy
+    // and branch-and-bound never get stuck in mixed states, and pick the best
+    // feasible solution by (privacy_cost, fee).
+    let has_sapling_output = outputs.iter().any(|o| o.pool == 1);
+    let sapling_notes: Vec<Note> = notes.iter().filter(|n| n.pool == 1).cloned().collect();
+    let sapling_candidate = if !sapling_notes.is_empty() {
+        select_notes_inner(
+            &sapling_notes,
+            outputs,
+            f_unit,
+            migration,
+            recipient_pays_fee,
+            first_recipient_amount,
+            change_pools,
+            true,
+        )
+    } else {
+        None
+    };
+
+    let external_candidate = if !has_sapling_output {
+        let external_notes: Vec<Note> = notes.iter().filter(|n| n.pool != 1).cloned().collect();
+        let external_change_pools = change_pools & !(1 << 1);
+        if !external_notes.is_empty() && external_change_pools != 0 {
+            select_notes_inner(
+                &external_notes,
+                outputs,
+                f_unit,
+                migration,
+                recipient_pays_fee,
+                first_recipient_amount,
+                external_change_pools,
+                true,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    match (sapling_candidate, external_candidate) {
+        (Some((s_sel, s_cost)), Some((e_sel, e_cost))) => {
+            if is_better_solution(s_cost, s_sel.fee, e_cost, e_sel.fee) {
+                Some(s_sel)
+            } else {
+                Some(e_sel)
+            }
+        }
+        (Some((s_sel, _)), None) => Some(s_sel),
+        (None, Some((e_sel, _))) => Some(e_sel),
+        (None, None) => None,
+    }
+}
+
+fn select_notes_inner(
+    notes: &[Note],
+    outputs: &[Output],
+    f_unit: u64,
+    migration: bool,
+    recipient_pays_fee: bool,
+    first_recipient_amount: u64,
+    change_pools: u8,
+    sapling_closed: bool,
+) -> Option<(Selection, u64)> {
     // ---- 1. Pre-filter dust ------------------------------------------------
     let total_notes = notes.len();
     let total_input_sum: u64 = notes.iter().map(|n| n.amount).sum();
@@ -831,12 +924,15 @@ pub(super) fn select_notes(
         per_pool_indices[note.pool as usize].push(note.pool_index);
     }
 
-    Some(Selection {
-        inputs,
-        per_pool_indices,
-        change_pool: best_pool,
-        fee,
-    })
+    Some((
+        Selection {
+            inputs,
+            per_pool_indices,
+            change_pool: best_pool,
+            fee,
+        },
+        best_cost,
+    ))
 }
 
 // ---------------------------------------------------------------------
@@ -1494,5 +1590,173 @@ mod tests {
         let sel = select_notes(&sapling_notes, &iw_out, 1_000, false, false, 0, ALL_CHANGE_POOLS, true)
             .expect("Sapling -> Ironwood withdrawal must succeed under ZIP 219");
         assert_eq!(sel.inputs[0].pool, 1);
+    }
+
+    #[test]
+    fn zip219_wallet_rule_forbids_mixing_sapling_with_external_inputs() {
+        // Case (a): Sapling + Ironwood/transparent inputs paying a Sapling
+        // recipient even when Sapling inputs cover the Sapling output itself
+        // (e.g. Sapling 400k + Ironwood 1M paying 400k Sapling + 300k Ironwood,
+        // or Sapling 400k + transparent 1M paying 400k Sapling where fee needs
+        // external funds).
+        for ext_pool in [0u8, 2, 3] {
+            let mixed_notes = vec![
+                Note {
+                    pool: 1,
+                    amount: 400_000,
+                    pool_index: 0,
+                    uncompressed: false,
+                    asset_index: 0,
+                },
+                Note {
+                    pool: ext_pool,
+                    amount: 1_000_000,
+                    pool_index: 0,
+                    uncompressed: false,
+                    asset_index: 0,
+                },
+            ];
+            let outputs_covering_sapling = vec![
+                Output {
+                    pool: 1,
+                    amount: 400_000,
+                    asset_index: 0,
+                },
+                Output {
+                    pool: 3,
+                    amount: 300_000,
+                    asset_index: 0,
+                },
+            ];
+            // Allowed before NU8, forbidden under ZIP 219.
+            assert!(
+                select_notes(
+                    &mixed_notes,
+                    &outputs_covering_sapling,
+                    5_000,
+                    false,
+                    false,
+                    0,
+                    ALL_CHANGE_POOLS,
+                    false,
+                )
+                .is_some(),
+                "pre-NU8 mixed spend should succeed for ext_pool={ext_pool}"
+            );
+            assert!(
+                select_notes(
+                    &mixed_notes,
+                    &outputs_covering_sapling,
+                    5_000,
+                    false,
+                    false,
+                    0,
+                    ALL_CHANGE_POOLS,
+                    true,
+                )
+                .is_none(),
+                "ZIP 219 must reject Sapling + external input (pool {ext_pool}) paying Sapling recipient"
+            );
+
+            // Case (b): Sapling + Ironwood/transparent inputs paying an Ironwood
+            // or transparent recipient (Sapling spend bundle produces 2 dummy
+            // outputs alongside an external input, violating ZIP 219).
+            for dst_pool in [0u8, 3] {
+                let notes_need_both = vec![
+                    Note {
+                        pool: 1,
+                        amount: 500_000,
+                        pool_index: 0,
+                        uncompressed: false,
+                        asset_index: 0,
+                    },
+                    Note {
+                        pool: ext_pool,
+                        amount: 500_000,
+                        pool_index: 0,
+                        uncompressed: false,
+                        asset_index: 0,
+                    },
+                ];
+                let dst_out = vec![Output {
+                    pool: dst_pool,
+                    amount: 800_000,
+                    asset_index: 0,
+                }];
+                assert!(
+                    select_notes(
+                        &notes_need_both,
+                        &dst_out,
+                        5_000,
+                        false,
+                        false,
+                        0,
+                        ALL_CHANGE_POOLS,
+                        false,
+                    )
+                    .is_some(),
+                    "pre-NU8 mixed spend to pool {dst_pool} should succeed for ext_pool={ext_pool}"
+                );
+                assert!(
+                    select_notes(
+                        &notes_need_both,
+                        &dst_out,
+                        5_000,
+                        false,
+                        false,
+                        0,
+                        ALL_CHANGE_POOLS,
+                        true,
+                    )
+                    .is_none(),
+                    "ZIP 219 must reject Sapling + external input (pool {ext_pool}) paying pool {dst_pool}"
+                );
+            }
+        }
+
+        // Pure non-Sapling or pure Sapling solutions must still be found when
+        // both pools exist in the wallet (even when the single largest note is
+        // in the unusable pool).
+        let wallet_notes = vec![
+            Note {
+                pool: 1,
+                amount: 500_000,
+                pool_index: 0,
+                uncompressed: false,
+                asset_index: 0,
+            },
+            Note {
+                pool: 3,
+                amount: 400_000,
+                pool_index: 0,
+                uncompressed: false,
+                asset_index: 0,
+            },
+            Note {
+                pool: 3,
+                amount: 300_000,
+                pool_index: 1,
+                uncompressed: false,
+                asset_index: 0,
+            },
+        ];
+        let iw_out = vec![Output {
+            pool: 3,
+            amount: 600_000,
+            asset_index: 0,
+        }];
+        let sel = select_notes(
+            &wallet_notes,
+            &iw_out,
+            5_000,
+            false,
+            false,
+            0,
+            ALL_CHANGE_POOLS,
+            true,
+        )
+        .expect("pure Ironwood subset must fund 600k Ironwood output");
+        assert!(sel.inputs.iter().all(|n| n.pool == 3));
+        assert_ne!(sel.change_pool, 1);
     }
 }

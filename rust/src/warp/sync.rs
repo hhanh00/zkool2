@@ -441,7 +441,7 @@ pub async fn warp_sync(
                         for vtx in &cb.vtx {
                             for iss in &vtx.issuances {
                                 let Some(issuance) =
-                                    decode_compact_issuance(network, cb.height as u32, iss)
+                                    decode_compact_issuance(network, cb.height as u32, iss)?
                                 else {
                                     continue;
                                 };
@@ -540,64 +540,104 @@ pub async fn warp_sync(
 /// Decode a ZSA `CompactIssuance` entry from `CompactTx` tag 10.
 ///
 /// Only `Network::ZsaRegtest` interprets tag 10 as ZSA issuances; on all other
-/// networks (Mainnet, Testnet, standard Regtest) unknown tag-10 payloads are
-/// ignored without panicking. Malformed payloads on ZSA regtest log a warning
-/// and are skipped.
+/// networks (Mainnet, Testnet, standard Regtest) unknown tag-10 payloads (e.g.
+/// `pqVin`) are ignored without error. On ZSA regtest, malformed issuance
+/// payloads return an error rather than silently corrupting tree positions.
 pub(crate) fn decode_compact_issuance(
     network: &Network,
     height: u32,
     iss: &crate::lwd::CompactIssuance,
-) -> Option<Issuance> {
+) -> Result<Option<Issuance>> {
     if !matches!(network, Network::ZsaRegtest(_)) {
-        return None;
+        return Ok(None);
     }
-    let Ok(desc_hash): Result<[u8; 32], _> = iss.asset_desc_hash.as_slice().try_into() else {
-        tracing::warn!(
-            height,
-            len = iss.asset_desc_hash.len(),
-            "ignoring malformed CompactIssuance asset_desc_hash"
-        );
-        return None;
-    };
-    let Ok(ik) = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik) else {
-        tracing::warn!(
-            height,
-            len = iss.ik.len(),
-            "ignoring malformed CompactIssuance issuer key"
-        );
-        return None;
-    };
+    let desc_hash: [u8; 32] = iss.asset_desc_hash.as_slice().try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "malformed CompactIssuance asset_desc_hash at height {height} (len={})",
+            iss.asset_desc_hash.len()
+        )
+    })?;
+    let ik = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik).map_err(|e| {
+        anyhow::anyhow!("invalid CompactIssuance issuer key at height {height}: {e:?}")
+    })?;
     let asset_id = AssetId::new_v0(&ik, &desc_hash);
     let asset_base = AssetBase::custom(&asset_id);
-    Some(Issuance {
+    Ok(Some(Issuance {
         asset_desc_hash: iss.asset_desc_hash.clone(),
         ik: iss.ik.clone(),
         asset_base: asset_base.to_bytes().to_vec(),
         finalized: iss.finalize,
         height,
-    })
+    }))
 }
 
 #[cfg(test)]
 mod issuance_tag10_tests {
     use super::*;
     use crate::api::coin::network_for_coin;
-    use crate::lwd::CompactIssuance;
+    use crate::lwd::CompactTx;
+    use prost::Message as _;
+
+    /// Wire-compatible `CompactTxIn` (`pqVin`, tag 10 on `CompactTx`).
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct CompactTxInWire {
+        #[prost(bytes = "vec", tag = "1")]
+        prevout_txid: Vec<u8>,
+        #[prost(uint32, tag = "2")]
+        prevout_index: u32,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    struct CompactTxWithPqVinWire {
+        #[prost(uint64, tag = "1")]
+        index: u64,
+        #[prost(bytes = "vec", tag = "2")]
+        hash: Vec<u8>,
+        #[prost(message, repeated, tag = "10")]
+        pq_vin: Vec<CompactTxInWire>,
+    }
 
     #[test]
-    fn non_zsa_networks_ignore_tag10_payloads_without_panicking() {
-        let foreign_tag10 = CompactIssuance {
-            asset_desc_hash: vec![0xAA; 17],
-            ik: vec![0xBB; 5],
-            finalize: false,
-            issued_amount: 0,
-            notes: vec![],
+    fn non_zsa_networks_ignore_prost_encoded_pqvin_tag10_payloads() {
+        let wire_tx = CompactTxWithPqVinWire {
+            index: 1,
+            hash: vec![0x42; 32],
+            pq_vin: vec![
+                CompactTxInWire {
+                    prevout_txid: vec![0xAB; 32],
+                    prevout_index: 0,
+                },
+                CompactTxInWire {
+                    prevout_txid: vec![0xCD; 32],
+                    prevout_index: 1,
+                },
+            ],
         };
-        assert!(decode_compact_issuance(&Network::Main, 3_700_000, &foreign_tag10).is_none());
-        assert!(decode_compact_issuance(&Network::Test, 4_726_000, &foreign_tag10).is_none());
-        assert!(decode_compact_issuance(&network_for_coin(2), 500, &foreign_tag10).is_none());
-        // Even on ZSA regtest, malformed payloads warn and return None instead of panicking.
-        assert!(decode_compact_issuance(&network_for_coin(3), 500, &foreign_tag10).is_none());
+        let wire_bytes = wire_tx.encode_to_vec();
+        let decoded = CompactTx::decode(wire_bytes.as_slice())
+            .expect("CompactTx must decode wire bytes containing tag-10 pqVin entries");
+        assert_eq!(decoded.issuances.len(), 2);
+
+        for iss in &decoded.issuances {
+            assert!(
+                decode_compact_issuance(&Network::Main, 3_700_000, iss)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                decode_compact_issuance(&Network::Test, 4_726_000, iss)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                decode_compact_issuance(&network_for_coin(2), 500, iss)
+                    .unwrap()
+                    .is_none()
+            );
+            // ZSA regtest keeps malformed tag-10 issuance decode errors fatal so
+            // tree commitment positions cannot silently drift.
+            assert!(decode_compact_issuance(&network_for_coin(3), 500, iss).is_err());
+        }
     }
 }
 

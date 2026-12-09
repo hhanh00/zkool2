@@ -665,7 +665,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     // Ironwood is active: its V3 bundle cannot pair a spend with an output.
     // Before that, an Orchard split pairs them like any other payment, and
     // the builder checks the fee exactly.
-    let selection = solve::select_notes(
+    let selection = match solve::select_notes(
         &select_notes_input,
         &select_outputs,
         cost_per_action,
@@ -674,8 +674,34 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         recipients.first().map(|r| r.amount).unwrap_or(0),
         change_pools,
         sapling_closed,
-    )
-    .ok_or_else(|| anyhow::Error::new(crate::pay::error::Error::NoFeasibleSelection))?;
+    ) {
+        Some(selection) => selection,
+        None => {
+            if sapling_closed {
+                let has_sapling_in = select_notes_input.iter().any(|n| n.pool == 1);
+                let has_external_in = select_notes_input.iter().any(|n| n.pool != 1);
+                if has_sapling_in
+                    && has_external_in
+                    && solve::select_notes(
+                        &select_notes_input,
+                        &select_outputs,
+                        cost_per_action,
+                        migration,
+                        recipient_pays_fee,
+                        recipients.first().map(|r| r.amount).unwrap_or(0),
+                        change_pools,
+                        false,
+                    )
+                    .is_some()
+                {
+                    anyhow::bail!("Spend Sapling funds separately after NU8 (ZIP 219)");
+                }
+            }
+            return Err(anyhow::Error::new(
+                crate::pay::error::Error::NoFeasibleSelection,
+            ));
+        }
+    };
 
     info!(
         "plan: select_notes succeeded — fee={}, change_pool={}, selected_inputs={}",
@@ -1577,9 +1603,18 @@ enum OrchardProvingKeyKind {
 
 fn orchard_proving_key_kind(branch_id: BranchId) -> OrchardProvingKeyKind {
     match branch_id {
+        BranchId::Sprout
+        | BranchId::Overwinter
+        | BranchId::Sapling
+        | BranchId::Blossom
+        | BranchId::Heartwood
+        | BranchId::Canopy
+        | BranchId::Nu5
+        | BranchId::Nu6
+        | BranchId::Nu6_1
+        | BranchId::Nu6_2 => OrchardProvingKeyKind::Vanilla,
         BranchId::Zsa => OrchardProvingKeyKind::Zsa,
         BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8 => OrchardProvingKeyKind::Ironwood,
-        _ => OrchardProvingKeyKind::Vanilla,
     }
 }
 
@@ -2559,6 +2594,49 @@ pub(crate) mod tests {
             let out = plan_outputs(input).unwrap();
             assert_eq!(selected_ids(&out), vec![1]);
             assert_plan_balances(&out);
+
+            // 6. Mixed Sapling + Ironwood/transparent inputs paying a Sapling
+            // recipient (even when Sapling covers the Sapling recipient output)
+            // fails with the clear ZIP 219 wallet-rule error.
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![
+                    note(1, 1, 400_000, nu8_height - 10),
+                    note(2, 3, 1_000_000, nu8_height - 10),
+                ]),
+                vec![recipient(S_ADDR, 400_000), recipient(T_ADDR, 300_000)],
+            );
+            input.height = nu8_height;
+            let err = plan_outputs(input)
+                .err()
+                .expect("mixed Sapling + Ironwood paying Sapling recipient must fail under NU8");
+            assert!(
+                err.to_string()
+                    .contains("Spend Sapling funds separately after NU8 (ZIP 219)"),
+                "{err}"
+            );
+
+            // 7. Mixed Sapling + Ironwood/transparent inputs paying an Ironwood
+            // or transparent recipient also fails with the ZIP 219 wallet-rule error.
+            for (ext_pool, dest) in [(3, T_ADDR), (0, &ua_orchard())] {
+                let mut input = plan_inputs(
+                    &n,
+                    pools(vec![
+                        note(1, 1, 500_000, nu8_height - 10),
+                        note(2, ext_pool, 500_000, nu8_height - 10),
+                    ]),
+                    vec![recipient(dest, 800_000)],
+                );
+                input.height = nu8_height;
+                let err = plan_outputs(input).err().expect(
+                    "mixed Sapling + external input paying non-Sapling recipient must fail under NU8",
+                );
+                assert!(
+                    err.to_string()
+                        .contains("Spend Sapling funds separately after NU8 (ZIP 219)"),
+                    "{err}"
+                );
+            }
         }
     }
 

@@ -330,24 +330,19 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                     let mut note_vout = actions_len;
 
                     for iss in &tx.issuances {
-                        let Ok(desc_hash): Result<[u8; 32], _> =
-                            iss.asset_desc_hash.as_slice().try_into()
-                        else {
-                            tracing::warn!(
-                                height,
-                                len = iss.asset_desc_hash.len(),
-                                "ignoring malformed CompactIssuance asset_desc_hash"
-                            );
-                            continue;
-                        };
-                        let Ok(ik) = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik) else {
-                            tracing::warn!(
-                                height,
-                                len = iss.ik.len(),
-                                "ignoring malformed CompactIssuance issuer key"
-                            );
-                            continue;
-                        };
+                        let desc_hash: [u8; 32] =
+                            iss.asset_desc_hash.as_slice().try_into().map_err(|_| {
+                                anyhow::anyhow!(
+                                    "malformed CompactIssuance asset_desc_hash at height {height} (len={})",
+                                    iss.asset_desc_hash.len()
+                                )
+                            })?;
+                        let ik =
+                            IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik).map_err(|e| {
+                                anyhow::anyhow!(
+                                    "invalid CompactIssuance issuer key at height {height}: {e:?}"
+                                )
+                            })?;
                         let asset_id = AssetId::new_v0(&ik, &desc_hash);
                         let asset_base = AssetBase::custom(&asset_id);
 
