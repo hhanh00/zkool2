@@ -11,6 +11,7 @@ miner_address = ""
 [network.testnet_parameters.activation_heights]
 "NU6.2" = 1
 "NU6.3" = 250
+"NU7" = 300
 
 [[network.testnet_parameters.lockbox_disbursements]]
 # dummy address

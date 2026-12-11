@@ -154,7 +154,7 @@ pub(crate) fn network_for_coin(coin: u8) -> Network {
                 nu6_1: Some(BlockHeight::from_u32(1)),
                 nu6_2: Some(BlockHeight::from_u32(1)),
                 nu6_3: Some(BlockHeight::from_u32(250)),
-                nu7: None,
+                nu7: Some(BlockHeight::from_u32(300)),
                 nu8: None,
                 zsa: None,
                 orchard_mode: OrchardMode::Normal,

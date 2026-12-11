@@ -15,6 +15,15 @@ BLOCKS=${BLOCKS:-300}
 # requires Ironwood to be active and so cannot run on a pre-activation chain.
 FUND=${FUND:-1}
 
+# The pinned bootstrap wallet that pays the funding transaction was released
+# before regtest activated NU7, and would sign it for NU6.3. So the funding is
+# mined below the NU7 activation height in misc/zebra.toml (300), and the rest
+# of the chain after it.
+TOTAL_BLOCKS=$BLOCKS
+if [ "$FUND" = "1" ] && [ "$BLOCKS" -gt 280 ]; then
+  BLOCKS=280
+fi
+
 zkool_security_args=()
 if [ "${ZKOOL_EXPLICIT_SECURITY_FLAGS:-0}" = "1" ]; then
   zkool_security_args+=(--allow-unauthenticated --allow-unencrypted-database)
@@ -155,6 +164,13 @@ IRONWOOD=$(echo "$BALANCE" | jq -r '.balanceByAccount.ironwood | tonumber')
 if (( $(echo "$IRONWOOD <= 0" | bc -l) )); then
     echo "Error: Expected positive Ironwood balance, got $IRONWOOD" >&2
     exit 1
+fi
+
+REST=$((TOTAL_BLOCKS - BLOCKS))
+if [ "$REST" -gt 0 ]; then
+  HEIGHT=$(height)
+  curl --data-binary "{\"jsonrpc\": \"1.0\", \"id\":\"curltest\", \"method\": \"generate\", \"params\": [${REST}] }" -H 'Content-type: application/json' http://127.0.0.1:18232/
+  wait_zaino $HEIGHT $REST
 fi
 
 pkill zkool_graphql
