@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [6.40.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.1-rc...zkool-v6.40.0-rc) (2026-12-11)
+
+
+### Features
+
+* support the NU8 network upgrade ([a35f74e](https://github.com/hhanh00/zkool2/commit/a35f74eceb7ac38c24a09d0d263384623e8ebef5))
+
+
+### Bug Fixes
+
+* **pay:** refuse a post-quantum address with its own message ([35803d1](https://github.com/hhanh00/zkool2/commit/35803d14ced317defeae1be6ecf13cd8cb3584ad))
+* **voting:** drive the round again while helper delivery is incomplete ([#1726](https://github.com/hhanh00/zkool2/issues/1726)) ([56cadef](https://github.com/hhanh00/zkool2/commit/56cadefc801fa155e2434b246de5629d951b349e))
+
 ## [6.39.1-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.0...zkool-v6.39.1-rc) (2026-12-07)
 
 
