@@ -327,7 +327,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                 let mut tx_issuance_cmxs: Vec<[u8; 32]> = Vec::new();
                 let mut note_vout = actions_len;
 
-                for iss in &tx.issuances {
+                for iss in crate::net::compact_issuances(&network, tx)? {
                     let desc_hash: [u8; 32] = iss
                         .asset_desc_hash
                         .as_slice()

@@ -134,7 +134,7 @@ impl Estimate {
 /// counted: their outputs are not notes yet.
 pub fn estimate(s: &MigrationState) -> Estimate {
     let mut e = Estimate::default();
-    if s.pair.unavailable(s.ironwood_active).is_some() {
+    if s.pair.unavailable(s.ironwood_active, s.sapling_closed).is_some() {
         return e;
     }
     let pool = s.pair.source;
@@ -192,7 +192,7 @@ pub fn planned_value(digits: &[(u64, u8)]) -> u64 {
 pub fn next_task(s: &MigrationState, p: &Pacing) -> MigrationTask {
     // A pair the chain no longer allows (Orchard as a destination once
     // Ironwood activates) ends the run; it is never retargeted.
-    if let Some(reason) = s.pair.unavailable(s.ironwood_active) {
+    if let Some(reason) = s.pair.unavailable(s.ironwood_active, s.sapling_closed) {
         return MigrationTask::Unavailable { reason };
     }
 
@@ -301,7 +301,7 @@ pub fn boundary_state(tip: u32, checkpoint: u32, bucket_size: u32) -> BoundarySt
 /// The phase to show the user, derived from the same `plan_split` the
 /// executor uses, so the display cannot claim work that will not happen.
 pub fn phase(s: &MigrationState) -> &'static str {
-    if s.pair.unavailable(s.ironwood_active).is_some() {
+    if s.pair.unavailable(s.ironwood_active, s.sapling_closed).is_some() {
         "unavailable"
     } else if !split_for(s).is_empty() {
         "splitting"
@@ -363,6 +363,7 @@ mod tests {
         MigrationState {
             pair,
             ironwood_active: true,
+            sapling_closed: false,
             tip_height: 288,
             checkpoint_height: 288,
             anchor_bucket_size: 144,

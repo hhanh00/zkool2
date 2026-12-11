@@ -93,15 +93,17 @@ pub async fn estimate_migration(
 
 /// Why the migration cannot move notes from pool `source` to pool
 /// `destination` (1 Sapling, 2 Orchard, 3 Ironwood) while Ironwood is or is
-/// not active, or `None` if it can. The rule the run itself applies every
+/// not active, and Sapling is or is not closed to other pools' funds, or
+/// `None` if it can. The rule the run itself applies every
 /// cycle, so the page offers exactly the pairs that will run.
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn migration_pair_unavailable(
     source: u8,
     destination: u8,
     ironwood_active: bool,
+    sapling_closed: bool,
 ) -> Option<String> {
-    crate::migrate::PoolPair::new(source, destination).unavailable(ironwood_active)
+    crate::migrate::PoolPair::new(source, destination).unavailable(ironwood_active, sapling_closed)
 }
 
 #[cfg_attr(feature = "flutter", frb(opaque))]

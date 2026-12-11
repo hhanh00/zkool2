@@ -59,8 +59,9 @@ impl PoolPair {
     /// Transparent is never a side: a transparent input publishes its address
     /// and amount, and a transparent output deshields, so denominating and
     /// pacing would protect nothing. Ironwood retires Orchard as a
-    /// destination, and does not exist before it activates.
-    pub fn unavailable(&self, ironwood_active: bool) -> Option<String> {
+    /// destination, and does not exist before it activates. NU8 closes
+    /// Sapling to value from other pools (`sapling_closed`).
+    pub fn unavailable(&self, ironwood_active: bool, sapling_closed: bool) -> Option<String> {
         for pool in [self.source, self.destination] {
             if !(1..=3).contains(&pool) {
                 return Some(format!(
@@ -73,6 +74,9 @@ impl PoolPair {
             return Some(
                 "Orchard no longer accepts migrated notes now that Ironwood is active".into(),
             );
+        }
+        if sapling_closed && self.destination == 1 && !self.is_split_only() {
+            return Some("Sapling no longer accepts migrated notes now that NU8 is active".into());
         }
         if !ironwood_active && (self.source == 3 || self.destination == 3) {
             return Some("Ironwood is not active yet".into());
@@ -287,26 +291,33 @@ mod tests {
     fn test_pair_validity_across_activation() {
         let pair = |s, d| PoolPair::new(s, d);
         // After Ironwood: anything shielded, except into Orchard.
-        assert!(pair(2, 3).unavailable(true).is_none());
-        assert!(pair(1, 3).unavailable(true).is_none());
-        assert!(pair(3, 1).unavailable(true).is_none());
-        assert!(pair(2, 1).unavailable(true).is_none());
-        assert!(pair(1, 2).unavailable(true).is_some());
-        assert!(pair(3, 2).unavailable(true).is_some());
+        assert!(pair(2, 3).unavailable(true, false).is_none());
+        assert!(pair(1, 3).unavailable(true, false).is_none());
+        assert!(pair(3, 1).unavailable(true, false).is_none());
+        assert!(pair(2, 1).unavailable(true, false).is_none());
+        assert!(pair(1, 2).unavailable(true, false).is_some());
+        assert!(pair(3, 2).unavailable(true, false).is_some());
         // Split-only Orchard is still a split, not a move into Orchard.
-        assert!(pair(2, 2).unavailable(true).is_none());
+        assert!(pair(2, 2).unavailable(true, false).is_none());
         // Before Ironwood: Sapling and Orchard only.
-        assert!(pair(1, 2).unavailable(false).is_none());
-        assert!(pair(2, 1).unavailable(false).is_none());
-        assert!(pair(1, 1).unavailable(false).is_none());
-        assert!(pair(2, 3).unavailable(false).is_some());
-        assert!(pair(3, 3).unavailable(false).is_some());
+        assert!(pair(1, 2).unavailable(false, false).is_none());
+        assert!(pair(2, 1).unavailable(false, false).is_none());
+        assert!(pair(1, 1).unavailable(false, false).is_none());
+        assert!(pair(2, 3).unavailable(false, false).is_some());
+        assert!(pair(3, 3).unavailable(false, false).is_some());
+        // From NU8 nothing moves into Sapling; its own split still runs, and
+        // it can be left.
+        assert!(pair(3, 1).unavailable(true, true).is_some());
+        assert!(pair(2, 1).unavailable(true, true).is_some());
+        assert!(pair(1, 1).unavailable(true, true).is_none());
+        assert!(pair(1, 3).unavailable(true, true).is_none());
+        assert!(pair(2, 3).unavailable(true, true).is_none());
         // Never transparent, on either side.
         for active in [false, true] {
-            assert!(pair(0, 3).unavailable(active).is_some());
-            assert!(pair(1, 0).unavailable(active).is_some());
-            assert!(pair(0, 0).unavailable(active).is_some());
-            assert!(pair(4, 1).unavailable(active).is_some());
+            assert!(pair(0, 3).unavailable(active, false).is_some());
+            assert!(pair(1, 0).unavailable(active, false).is_some());
+            assert!(pair(0, 0).unavailable(active, false).is_some());
+            assert!(pair(4, 1).unavailable(active, false).is_some());
         }
     }
 

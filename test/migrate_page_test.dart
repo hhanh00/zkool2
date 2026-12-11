@@ -28,9 +28,10 @@ class _Api implements RustLibApi {
   /// Mirrors `PoolPair::unavailable` in rust/src/migrate/mod.rs, whose own
   /// tests pin the rule; here it only feeds the page.
   @override
-  String? crateApiMigrateMigrationPairUnavailable({required int source, required int destination, required bool ironwoodActive}) {
+  String? crateApiMigrateMigrationPairUnavailable({required int source, required int destination, required bool ironwoodActive, required bool saplingClosed}) {
     if (![source, destination].every((p) => p >= 1 && p <= 3)) return "not shielded";
     if (ironwoodActive && destination == 2 && source != destination) return "Orchard retired";
+    if (saplingClosed && destination == 1 && source != destination) return "Sapling closed";
     if (!ironwoodActive && (source == 3 || destination == 3)) return "Ironwood not active";
     return null;
   }
@@ -98,6 +99,7 @@ void main() {
     List<TxNote> notes = const [],
     int spendPools = _allKeys,
     bool ironwoodActive = true,
+    bool saplingClosed = false,
     (int, int)? pair,
   }) async {
     await tester.binding.setSurfaceSize(const Size(800, 1600));
@@ -106,6 +108,7 @@ void main() {
       overrides: [
         lifecycleProvider.overrideWith(_Unlocked.new),
         ironwoodActiveProvider.overrideWith((ref) async => ironwoodActive),
+        saplingClosedProvider.overrideWith((ref) async => saplingClosed),
         accountSpendPoolsProvider(1).overrideWith((ref) async => spendPools),
         accountProvider(1).overrideWith((ref) async => AccountData(
               account: _account(),
@@ -163,6 +166,16 @@ void main() {
     expect(choosable('migrate_destination'), {Pool.sapling, Pool.ironwood}, reason: 'Sapling cannot move into Orchard');
     await choose(tester, 'migrate_source', 'Orc');
     expect(choosable('migrate_destination'), {Pool.sapling, Pool.orchard, Pool.ironwood});
+  });
+
+  testWidgets('after NU8, Sapling takes only its own split', (tester) async {
+    await open(tester, notes: [_note(1, 1), _note(2, 3)], saplingClosed: true);
+    expect(shown('migrate_source'), {Pool.sapling, Pool.orchard, Pool.ironwood});
+
+    await choose(tester, 'migrate_source', 'Iwd');
+    expect(choosable('migrate_destination'), {Pool.ironwood}, reason: 'nothing moves into Sapling');
+    await choose(tester, 'migrate_source', 'Sap');
+    expect(choosable('migrate_destination'), {Pool.sapling, Pool.ironwood}, reason: 'Sapling can still be left');
   });
 
   testWidgets('before Ironwood, Ironwood is not offered', (tester) async {

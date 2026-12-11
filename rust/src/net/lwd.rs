@@ -10,7 +10,7 @@ use zcash_protocol::consensus::{BlockHeight, BranchId};
 use crate::{
     api::{coin::Network, network::LWDInfo},
     lwd::*,
-    net::LwdServer,
+    net::{read_transaction, LwdServer},
     GRPCClient, Hash32,
 };
 
@@ -55,7 +55,7 @@ impl LwdServer for GRPCClient {
             .into_inner();
         let height = rtx.height as u32;
         let branch_id = BranchId::for_height(network, BlockHeight::from_u32(height));
-        let tx = Transaction::read(&mut &rtx.data[..], branch_id)?;
+        let tx = read_transaction(&mut &rtx.data[..], branch_id)?;
         Ok((height, tx))
     }
 
@@ -118,7 +118,7 @@ impl LwdServer for GRPCClient {
                     let len = rtx.data.len();
                     let branch_id =
                         BranchId::for_height(&network, BlockHeight::from_u32(rtx.height as u32));
-                    let tx = Transaction::read(&mut &rtx.data[..], branch_id)?;
+                    let tx = read_transaction(&mut &rtx.data[..], branch_id)?;
                     let txid = tx.txid();
                     let has_tb = tx.transparent_bundle().is_some();
                     let (n_vin, n_vout) = tx
@@ -172,7 +172,7 @@ impl LwdServer for GRPCClient {
                     let len = rtx.data.len();
                     let branch_id =
                         BranchId::for_height(&network, BlockHeight::from_u32(rtx.height as u32));
-                    let tx = Transaction::read(&mut &rtx.data[..], branch_id)?;
+                    let tx = read_transaction(&mut &rtx.data[..], branch_id)?;
                     if sender.send(Ok((rtx.height as u32, tx, len))).await.is_err() {
                         break;
                     }

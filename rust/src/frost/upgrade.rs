@@ -235,6 +235,7 @@ pub async fn plan_sweep(
         recipient_pays_fee: true,
         confirmations: 0,
         category: None,
+        use_v7: false,
     };
     plan_transaction(network, connection, client, account, &request, &PlanMode::Standard).await
 }

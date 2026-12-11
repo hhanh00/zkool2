@@ -12,6 +12,11 @@ pub enum Error {
     /// wait rather than a hard failure.
     #[error("No feasible note selection found")]
     NoFeasibleSelection,
+    /// The notes would pay for this, but only by adding value to the Sapling
+    /// pool, which ZIP 219 forbids from NU8. Waiting does not help, so it is
+    /// not a [`Error::NoFeasibleSelection`].
+    #[error("This payment would move ZEC into the Sapling pool, which the network no longer allows. A Sapling address can only be paid from Sapling funds: ask the recipient for an Ironwood or transparent address")]
+    SaplingPoolClosed,
     #[error("No Signing Key")]
     NoSigningKey,
     #[error(transparent)]

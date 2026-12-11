@@ -1547,6 +1547,11 @@ final ironwoodActiveProvider = FutureProvider<bool>((ref) async {
   return await isIronwoodActive(c: coinContext.coin);
 });
 
+/// Whether NU8 has closed Sapling to funds from other pools.
+final saplingClosedProvider = FutureProvider<bool>((ref) async {
+  return await isSaplingClosed(c: coinContext.coin);
+});
+
 /// The shielded pools whose spending key the account holds, as a pool mask.
 final accountSpendPoolsProvider = FutureProvider.family<int, int>((ref, account) async {
   return await getAccountSpendPools(account: account, c: coinContext.coin);

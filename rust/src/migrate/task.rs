@@ -73,7 +73,7 @@ impl MigrationTask {
     pub fn is_satisfied_by(&self, s: &MigrationState) -> bool {
         // An upgrade activating between planning and broadcast can retire
         // the pair; nothing is spent once it has.
-        let pair_runs = s.pair.unavailable(s.ironwood_active).is_none();
+        let pair_runs = s.pair.unavailable(s.ironwood_active, s.sapling_closed).is_none();
         match self {
             MigrationTask::WaitDelay { .. }
             | MigrationTask::WaitBoundary { .. }

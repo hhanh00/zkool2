@@ -33,6 +33,8 @@ pub struct MigrationState {
     /// Whether Ironwood is active at the tip, which decides whether `pair`
     /// may run at all.
     pub ironwood_active: bool,
+    /// NU8 is active: Sapling takes no value from another pool.
+    pub sapling_closed: bool,
     pub tip_height: u32,
     pub checkpoint_height: u32,
     pub anchor_bucket_size: u32,
@@ -175,6 +177,7 @@ pub async fn observe(
     Ok(MigrationState {
         pair,
         ironwood_active,
+        sapling_closed: crate::pay::plan::is_sapling_closed(network, tip_height),
         tip_height,
         checkpoint_height,
         anchor_bucket_size,

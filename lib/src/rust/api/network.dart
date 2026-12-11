@@ -18,6 +18,10 @@ Future<void> initDatadir({required String directory}) =>
 Future<bool> isIronwoodActive({required Coin c}) =>
     RustLib.instance.api.crateApiNetworkIsIronwoodActive(c: c);
 
+/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8).
+Future<bool> isSaplingClosed({required Coin c}) =>
+    RustLib.instance.api.crateApiNetworkIsSaplingClosed(c: c);
+
 Future<int> getCurrentHeight({required Coin c}) =>
     RustLib.instance.api.crateApiNetworkGetCurrentHeight(c: c);
 

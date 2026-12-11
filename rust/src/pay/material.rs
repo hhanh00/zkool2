@@ -561,6 +561,7 @@ mod tests {
             ironwood_active: true,
             orchard_note_version: NoteVersion::V3,
             price: None,
+            use_v7: false,
         };
         let sel = plan.spend_selection();
         assert_eq!(
