@@ -15,13 +15,19 @@ use tracing::debug;
 use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec};
 use zcash_note_encryption::note_bytes::NoteBytesData;
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ovk};
-use zcash_primitives::transaction::components::sapling::zip212_enforcement;
+use zcash_primitives::transaction::{
+    components::sapling::zip212_enforcement,
+    fees::transparent::{InputSize, OutputView as _},
+};
 use zcash_protocol::memo::Memo;
 
 use crate::{
     api::coin::Network,
     db::{orchard_viewing_keys, sapling_viewing_keys},
-    pay::fee::{script_sig_pushes_uncompressed_key, FeeManager},
+    pay::{
+        fee::{script_sig_pushes_uncompressed_key, FeeManager},
+        pq_output_address,
+    },
     Client,
 };
 
@@ -330,8 +336,13 @@ pub async fn decrypt_tx(
         for vin in bundle.vin().iter() {
             fee_manager.add_transparent_input(script_sig_pushes_uncompressed_key(vin.script_sig()));
         }
+        for input in bundle.pq_inputs() {
+            if let InputSize::Known(size) = InputSize::from(input) {
+                fee_manager.add_transparent_input_size(size as u64);
+            }
+        }
         for (vout, output) in bundle.vout().iter().enumerate() {
-            fee_manager.add_output(0);
+            fee_manager.add_transparent_output(output.serialized_size() as u64);
             let address = output
                 .recipient_address()
                 .map(|addr| addr.encode(network))
@@ -341,6 +352,19 @@ pub async fn decrypt_tx(
                 vout: vout as u32,
                 value: output.value().into_u64(),
                 address,
+            });
+        }
+        for (index, output) in bundle.pq_outputs().iter().enumerate() {
+            fee_manager.add_transparent_output(output.serialized_size() as u64);
+            // Post-quantum outputs are numbered after the legacy ones.
+            let Some(vout) = bundle.pq_output_index(index) else {
+                continue;
+            };
+            outputs.push(DecryptedOutput {
+                pool: 0,
+                vout,
+                value: output.value().into_u64(),
+                address: pq_output_address(output).encode(network),
             });
         }
     }

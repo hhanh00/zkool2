@@ -61,7 +61,8 @@ pub struct Payment {
     /// Build a v7 transaction (ZIP 248) instead of v6. Needs NU8, and an
     /// account that signs with its own keys. Leave it out for an ordinary
     /// payment: v6 stays valid, and a recipient's wallet that was not updated
-    /// for NU8 cannot read v7.
+    /// for NU8 cannot read v7. Paying a post-quantum address makes a v7
+    /// transaction without this.
     pub use_v7: Option<bool>,
 }
 

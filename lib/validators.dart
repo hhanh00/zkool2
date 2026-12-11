@@ -20,17 +20,26 @@ String? validKey(String? key, {required Coin c, bool restore = false}) {
   return null;
 }
 
-const postQuantumUnsupported = "Post-quantum addresses are not supported yet";
+/// Whether a payment to [address] can carry a memo. Transparent outputs, the
+/// post-quantum ones included, have none.
+bool takesMemo(String address, {required Coin c}) =>
+    !isValidTransparentAddress(address: address, c: c) && !isPostQuantumAddress(address: address, c: c);
 
 String? validAddress(String? address) {
   if ((address == null || address.isEmpty)) {
     return null;
   }
   if (!isValidAddress(address: address, c: coinContext.coin)) {
-    if (isPostQuantumAddress(address: address, c: coinContext.coin)) return postQuantumUnsupported;
     return "Invalid Address";
   }
   return null;
+}
+
+/// An address that messages can be sent to, in memos.
+String? validMemoAddress(String? address) {
+  final error = validAddress(address);
+  if (error != null || address == null || address.isEmpty) return error;
+  return takesMemo(address, c: coinContext.coin) ? null : "This address cannot receive memos";
 }
 
 String? validPaymentURI(String? uri) {
@@ -61,7 +70,7 @@ String? validAddressOrPaymentURI(String? s) {
     return null;
   }
   final checkAddress = validAddress(s);
-  if (checkAddress == null || checkAddress == postQuantumUnsupported) return checkAddress;
+  if (checkAddress == null) return null;
   final checkURI = validPaymentURI(s);
   if (checkURI == null) return null;
   return "Invalid Address or Payment URI";

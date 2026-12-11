@@ -26,6 +26,7 @@ const _me = 'u1me';
 const _alice = 'u1alice';
 const _bob = 'u1bob';
 const _carol = 'u1carol';
+const _postQuantum = 'tu1pq';
 
 class _FakeCoin implements Coin {
   @override
@@ -52,10 +53,11 @@ class _Api implements RustLibApi {
   Future<List<ZsaHolding>> crateApiZsaListZsaHoldings({required int account, required Coin c}) async => [];
 
   @override
-  bool crateApiKeyIsValidAddress({required String address, required Coin c}) => address.startsWith('u1');
+  bool crateApiKeyIsValidAddress({required String address, required Coin c}) =>
+      address.startsWith('u1') || address == _postQuantum;
 
   @override
-  bool crateApiKeyIsPostQuantumAddress({required String address, required Coin c}) => false;
+  bool crateApiKeyIsPostQuantumAddress({required String address, required Coin c}) => address == _postQuantum;
 
   @override
   bool crateApiKeyIsValidTransparentAddress({required String address, required Coin c}) => false;
@@ -213,6 +215,15 @@ void main() {
     await memoThenAddress(tester, '!bob');
     final recipient = await queue(tester);
     expect(recipient.address, _bob);
+    expect(recipient.userMemo, isNull);
+  });
+
+  testWidgets('a memo typed before a post-quantum address is not sent to it', (tester) async {
+    await openSend(tester);
+    await memoThenAddress(tester, _postQuantum);
+    expect(field('memo').hitTestable(), findsNothing, reason: 'a post-quantum output has no memo');
+    final recipient = await queue(tester);
+    expect(recipient.address, _postQuantum);
     expect(recipient.userMemo, isNull);
   });
 

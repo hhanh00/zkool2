@@ -58,16 +58,15 @@ pub fn is_valid_key(key: &str, c: &Coin) -> bool {
 }
 
 /// Whether `address` can be paid from the wallet's network: it parses, it
-/// is for this network, it is not Sprout (#1542) and it has more than a
-/// post-quantum receiver. The same test the
+/// is for this network and it is not Sprout (#1542). The same test the
 /// OpenAlias resolver applies to a published address.
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn is_valid_address(address: &str, c: &Coin) -> bool {
     crate::openalias::validate_zcash_address(address, c.network().network_type())
 }
 
-/// Whether `address` is refused by [`is_valid_address`] only because it has
-/// nothing but a post-quantum receiver.
+/// Whether the only receiver of `address` is a post-quantum one (ZIP 273).
+/// It is paid with a transparent output, so it takes no memo.
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn is_post_quantum_address(address: &str, c: &Coin) -> bool {
     crate::openalias::is_post_quantum_only(address, c.network().network_type())
