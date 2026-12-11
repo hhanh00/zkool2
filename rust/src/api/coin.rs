@@ -91,6 +91,7 @@ impl Coin {
         backfill_diversifier_index(&mut connection).await?;
         crate::account::clear_unusable_use_internal(&mut connection).await?;
         crate::account::backfill_transparent_change_addresses(&network, &mut connection).await?;
+        crate::transparent_keys::backfill_pq_addresses(&network, &mut connection).await?;
 
         // Voting state lives in a sidecar database beside the wallet file, not
         // in this pool, so its schema is created here rather than by

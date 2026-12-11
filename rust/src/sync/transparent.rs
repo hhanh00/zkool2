@@ -8,7 +8,8 @@ use sqlx::{sqlite::SqliteRow, Row};
 use tokio_util::sync::CancellationToken;
 use tokio_stream::StreamExt;
 use tracing::debug;
-use zcash_transparent::address::TransparentAddress;
+use zcash_keys::address::TransparentReceiver;
+use zcash_transparent::bundle::OutPoint;
 
 use crate::api::coin::Network;
 
@@ -17,7 +18,8 @@ use crate::Client;
 use super::chain_log::{self, NoteKey, NoteRow, SpendRow, TransactionRow};
 use sqlx::Connection;
 
-use zcash_keys::encoding::AddressCodec;
+use crate::pay::plan::get_transparent_receiver;
+use crate::transparent_keys::{post_quantum_start, transparent_outputs};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn transparent_sync(
@@ -74,12 +76,17 @@ pub(crate) async fn transparent_sync(
             debug!("Canceling sync");
             anyhow::bail!("Sync canceled");
         }
-        let my_address = TransparentAddress::decode(&network, &address_row.1)?;
+        let my_address = get_transparent_receiver(network, &address_row.1)?;
+        // A server asked about a post-quantum address before NU8 may not know
+        // what it is, and there is nothing to find.
+        let start_height = match (&my_address, post_quantum_start(network)) {
+            (TransparentReceiver::Legacy(_), _) => start_height,
+            (_, Some(nu8)) if nu8 <= end_height => start_height.max(nu8),
+            _ => continue,
+        };
         debug!(
-            "transparent_sync: scanning account {} address {} (decoded: {:?})",
-            account,
-            address_row.1,
-            my_address.encode(network)
+            "transparent_sync: scanning account {} address {}",
+            account, address_row.1
         );
         let mut txs = client
             .taddress_txs(network, &address_row.1, start_height, end_height)
@@ -137,14 +144,13 @@ pub(crate) async fn transparent_sync(
                             debug!(
                                 "transparent_sync: tx {} has transparent bundle: {} vins, {} vouts",
                                 transaction.txid(),
-                                transparent_bundle.vin().len(),
-                                transparent_bundle.vout().len()
+                                transparent_bundle.input_count(),
+                                transparent_bundle.output_count()
                             );
 
-                            let vins = transparent_bundle.vin();
-                            for vin in vins.iter() {
+                            for prevout in transparent_bundle.prevouts() {
                                 // The "nullifier" of a transparent input is the outpoint
-                                let nf = chain_log::outpoint_key(vin.prevout());
+                                let nf = chain_log::outpoint_key(prevout);
 
                                 let row =
                                     chain_log::find_note(&mut db_tx, *account, NoteKey::Nullifier(&nf))
@@ -174,56 +180,39 @@ pub(crate) async fn transparent_sync(
                                 }
                             }
 
-                            let vouts = transparent_bundle.vout();
-                            for (i, vout) in vouts.iter().enumerate() {
-                                let vout_value = vout.value().into_u64();
-                                if let Some(vout_addr) = vout.recipient_address() {
-                                    let vout_addr_encoded = vout_addr.encode(network);
-                                    let my_addr_encoded = my_address.encode(network);
-                                    let is_match = vout_addr == my_address;
+                            for (vout, value, to) in transparent_outputs(transparent_bundle) {
+                                debug!(
+                                    "transparent_sync: tx {} vout[{}] value={} match={}",
+                                    transaction.txid(),
+                                    vout,
+                                    value,
+                                    to == my_address,
+                                );
+                                if to == my_address {
+                                    // It is for me
+                                    // add a new note entry
+                                    let nf =
+                                        chain_log::outpoint_key(&OutPoint::new(transaction.txid().into(), vout));
+                                    let note = chain_log::record_note(
+                                        &mut db_tx,
+                                        *account,
+                                        &NoteRow {
+                                            id_tx,
+                                            height,
+                                            pool: 0,
+                                            nullifier: &nf,
+                                            value: value as i64,
+                                            taddress: Some(address_row.0),
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .await?;
                                     debug!(
-                                        "transparent_sync: tx {} vout[{}] value={} recipient={} my_address={} match={}",
+                                        "transparent_sync: tx {} vout[{}] NOTE CREATED value={} new={}",
                                         transaction.txid(),
-                                        i,
-                                        vout_value,
-                                        vout_addr_encoded,
-                                        my_addr_encoded,
-                                        is_match,
-                                    );
-                                    if is_match {
-                                        // It is for me
-                                        // add a new note entry
-                                        let mut nf = transaction.txid().as_ref().to_vec();
-                                        nf.extend_from_slice(&(i as u32).to_le_bytes());
-
-                                        let note = chain_log::record_note(
-                                            &mut db_tx,
-                                            *account,
-                                            &NoteRow {
-                                                id_tx,
-                                                height,
-                                                pool: 0,
-                                                nullifier: &nf,
-                                                value: vout_value as i64,
-                                                taddress: Some(address_row.0),
-                                                ..Default::default()
-                                            },
-                                        )
-                                        .await?;
-                                        debug!(
-                                            "transparent_sync: tx {} vout[{}] NOTE CREATED value={} new={}",
-                                            transaction.txid(),
-                                            i,
-                                            vout_value,
-                                            note.is_some()
-                                        );
-                                    }
-                                } else {
-                                    debug!(
-                                        "transparent_sync: tx {} vout[{}] value={} has NO recipient address (script cannot be decoded)",
-                                        transaction.txid(),
-                                        i,
-                                        vout_value,
+                                        vout,
+                                        value,
+                                        note.is_some()
                                     );
                                 }
                             }
@@ -255,10 +244,11 @@ pub(crate) async fn transparent_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transparent_keys::PQ_SCOPE;
     use crate::{
         lwd::CompactBlock,
         net::{read_transaction, LwdServer},
-        pay::plan::tests::assembly::{paid, transparent_tx_at},
+        pay::plan::tests::assembly::{paid, post_quantum_tx, transparent_tx_at},
     };
     use std::collections::HashMap;
     use tokio_stream::wrappers::ReceiverStream;
@@ -360,6 +350,39 @@ mod tests {
             assert_eq!(*value, amount as i64);
             assert_eq!(outpoint[..32], tx.txid().as_ref()[..]);
         }
+        Ok(())
+    }
+    /// A payment to a post-quantum address is a coin like any other, under
+    /// the number the output has after the legacy ones.
+    #[tokio::test]
+    async fn a_payment_to_a_post_quantum_address_is_found() -> Result<()> {
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        let source = crate::transparent_keys::tests::seed_source();
+        let addr = source.derive(&network, PQ_SCOPE, 4).await?;
+        sqlx::query(
+            "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+             VALUES (1, ?, 4, ?, ?)",
+        )
+        .bind(PQ_SCOPE)
+        .bind(&addr.pk)
+        .bind(&addr.address)
+        .execute(&mut db)
+        .await?;
+        let bytes = post_quantum_tx(&addr.address);
+        let txid = read_transaction(&mut &bytes[..], BranchId::Nu8)?.txid();
+        let history = HashMap::from([(addr.address, vec![(361, bytes)])]);
+        let mut client: Client = Box::new(History(history));
+        let cancel = CancellationToken::new();
+        transparent_sync(&network, &mut db, &mut client, &[1], 300, 370, cancel).await?;
+
+        let notes: Vec<(u32, i64, u32, Vec<u8>)> =
+            sqlx::query_as("SELECT pool, value, taddress, nullifier FROM notes WHERE account = 1")
+                .fetch_all(&mut db)
+                .await?;
+        let outpoint = chain_log::outpoint_key(&OutPoint::new(txid.into(), 1));
+        assert_eq!(notes, [(0, paid().1 as i64, 1, outpoint)]);
         Ok(())
     }
 }

@@ -37,6 +37,7 @@ use crate::{
     },
     key::{get_account_ufvk, xpub},
     pay::pool::{POOL_IRONWOOD, POOL_ORCHARD, POOL_SAPLING, POOL_TRANSPARENT},
+    transparent_keys::PQ_SCOPE,
 };
 
 const ORCHARD_SECRET_NOTE: &str = "Not shown: the Orchard spending key has no standard encoding \
@@ -87,7 +88,13 @@ pub async fn get_account_key_tree(
     let tkeys = select_account_transparent(connection, account, dindex).await?;
     let skeys = select_account_sapling(network, connection, account).await?;
     let okeys = select_account_orchard(connection, account).await?;
-    let addresses = list_transparent_address_keys(connection, account).await?;
+    // A post-quantum address has no key to show: it comes from the seed alone
+    // and no text form of its keys exists.
+    let addresses = list_transparent_address_keys(connection, account)
+        .await?
+        .into_iter()
+        .filter(|a| u32::from(a.scope) != PQ_SCOPE)
+        .collect::<Vec<_>>();
     let seed = crate::account::get_account_seed(connection, account).await?;
     let frost = is_frost(connection, account).await?;
     let incoming_only = is_incoming_only(connection, account).await?;

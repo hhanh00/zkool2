@@ -150,14 +150,18 @@ fn orchard_asset_name(proprietary: &BTreeMap<String, Vec<u8>>, asset: Option<Ass
         })
 }
 
+/// The receiver a post-quantum output pays.
+pub fn pq_output_receiver<V>(output: &pq::Output<V>) -> PqP2shReceiver {
+    PqP2shReceiver::from_parts(
+        PqScheme::from_u8(output.scheme().to_byte()),
+        *output.commitment().as_bytes(),
+    )
+}
+
 /// The unified address whose only receiver is the one `output` pays. This is
 /// not always the address the sender was given: that one may carry an expiry.
 pub fn pq_output_address<V>(output: &pq::Output<V>) -> UnifiedAddress {
-    let receiver = PqP2shReceiver::from_parts(
-        PqScheme::from_u8(output.scheme().to_byte()),
-        *output.commitment().as_bytes(),
-    );
-    UnifiedAddress::from_pq_p2sh_receiver(None, receiver, None, None)
+    UnifiedAddress::from_pq_p2sh_receiver(None, pq_output_receiver(output), None, None)
 }
 
 /// The user-facing address of a shielded PCZT output: the user address set by

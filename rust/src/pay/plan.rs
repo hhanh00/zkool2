@@ -1458,8 +1458,9 @@ impl TryFromAddress for MyTransparentAddress {
     }
 }
 
-/// The receiver in `address` that a transparent output pays.
-fn get_transparent_receiver(network: &Network, address: &str) -> Result<TransparentReceiver> {
+/// The receiver in `address`, a payee's or a stored one, that a transparent
+/// output pays.
+pub(crate) fn get_transparent_receiver(network: &Network, address: &str) -> Result<TransparentReceiver> {
     if let Ok(ua) = UnifiedAddress::decode(network, address) {
         if let Some(pq) = ua.pq_p2sh() {
             return Ok(TransparentReceiver::PqP2sh(*pq));
@@ -1536,6 +1537,7 @@ pub async fn fetch_unspent_notes_grouped_by_pool(
         LEFT JOIN transparent_address_accounts t ON a.taddress = t.id_taddress
         WHERE b.id_note IS NULL AND a.account = ?
         AND locked = 0
+        AND COALESCE(t.scope, 0) != 2
         ORDER BY a.pool",
     )
     .bind(account)
@@ -1579,7 +1581,8 @@ pub async fn fetch_unspent_notes_by_pool(
         LEFT JOIN assets ast ON a.id_asset = ast.id_asset
         LEFT JOIN transparent_address_accounts t ON a.taddress = t.id_taddress
         WHERE b.id_note IS NULL AND a.account = ?
-        AND locked = 0",
+        AND locked = 0
+        AND COALESCE(t.scope, 0) != 2",
     )
     .bind(account)
     .map(|row: SqliteRow| {
@@ -1916,6 +1919,23 @@ pub(crate) mod tests {
             let mut bytes = vec![];
             tx.write(&mut bytes).unwrap();
             bytes
+        }
+
+        /// A payment to the post-quantum `address` at height 360, signed and
+        /// extracted: its output 0 is the change and output 1 the payment.
+        pub(crate) fn post_quantum_tx(address: &str) -> Vec<u8> {
+            let n = regtest();
+            let recipient = Recipient {
+                address: address.to_string(),
+                amount: PAID,
+                ..Recipient::default()
+            };
+            let plan = transparent_plan_for(&n, 360, vec![recipient]);
+            let m = material(&n, true);
+            let package =
+                assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                    .unwrap();
+            signed_tx(&package)
         }
 
         /// Version and consensus branch follow the height, and v7 is only
