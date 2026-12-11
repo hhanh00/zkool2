@@ -7,13 +7,13 @@ inputs:
     required: false
     default: 'false'
   zebra-version:
-    description: Zebra git tag (7.0.0 or later has the final NU7 branch id)
+    description: Zebra git tag (8.0.0-rc.0 or later knows NU8 and v7 transactions)
     required: false
-    default: v7.3.0
+    default: v8.0.0-rc.0
   lightwalletd-revision:
-    description: lightwalletd git revision (v0.6.3; v0.5 refuses NU7 blocks)
+    description: zcashlabs/lightwalletd git revision (v0.6.3 stalls on a block with a v7 transaction)
     required: false
-    default: becbf995922d54a778ca360bfc3c743677679ab1
+    default: 71e29867842efaa461ea2972ffb5a4b8c4021730
   bootstrap-zkool-version:
     description: Released ZKool tag used only to create regtest fixture state
     required: false
@@ -55,7 +55,7 @@ runs:
           --features=internal-miner \
           --root "$tool_root" \
           zebrad
-        git clone https://github.com/zecrocks/lightwalletd.git "$lwd_source"
+        git clone https://github.com/zcashlabs/lightwalletd.git "$lwd_source"
         git -C "$lwd_source" checkout --detach "$LIGHTWALLETD_REVISION"
         mkdir -p tools/bin
         go build -C "$lwd_source" -o "$GITHUB_WORKSPACE/tools/bin/lightwalletd" .

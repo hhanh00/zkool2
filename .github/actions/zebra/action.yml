@@ -10,8 +10,15 @@ inputs:
   DESTINATION_ADDRESS:
     required: true
   BLOCKS:
+    description: >-
+      Chain height; the chain ends 10 blocks above it. The default is past NU8
+      (350 in misc/zebra.toml). 300 starts under NU7.
     required: false
-    default: "300"
+    default: "360"
+  SAPLING:
+    description: ZEC of the funding that goes to the SEED wallet's Sapling address.
+    required: false
+    default: "2"
 runs:
   using: "composite"
   steps:
@@ -27,6 +34,7 @@ runs:
         ./example/sh/mine.sh
       env:
         BLOCKS: ${{ inputs.BLOCKS }}
+        SAPLING: ${{ inputs.SAPLING }}
         MINER_SEED: ${{ inputs.MINER_SEED }}
         MINER_ADDRESS: ${{ inputs.MINER_ADDRESS }}
         SEED: ${{ inputs.SEED }}

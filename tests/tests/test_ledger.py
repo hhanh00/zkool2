@@ -8,6 +8,7 @@ import pytest
 from gql import GraphQLRequest, gql
 from gql.transport.exceptions import TransportQueryError
 
+from test_nu7 import rpc
 from utils import (
     cleanup_test_files,
     dump_server_log,
@@ -176,6 +177,10 @@ async def test_ledger_import_and_payments_via_graphql(
                 mined = await mine_blocks(rpc_url, 5)
                 assert not mined.get("error"), mined
                 await asyncio.wait_for(wait_for_blocks(client, height, 5), timeout=120)
+                # The Ledger app signs v6, whichever upgrade is active. A v6
+                # transaction starts with its version and the overwintered bit.
+                raw = await rpc(rpc_url, "getrawtransaction", [txid, 0])
+                assert raw.startswith("06000080"), f"{txid} is not v6: {raw[:8]}"
                 # A returned txid alone does not prove consensus acceptance.
                 result = await client.execute_async(GraphQLRequest(gql("""
                     mutation ($account: Int!) { synchronizeAccount(idAccount: $account) }
