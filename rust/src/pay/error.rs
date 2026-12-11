@@ -17,6 +17,9 @@ pub enum Error {
     /// not a [`Error::NoFeasibleSelection`].
     #[error("This payment would move ZEC into the Sapling pool, which the network no longer allows. A Sapling address can only be paid from Sapling funds: ask the recipient for an Ironwood or transparent address")]
     SaplingPoolClosed,
+    /// The only receiver in the address is a post-quantum one (ZIP 273).
+    #[error("This is a post-quantum address, which zkool cannot pay yet")]
+    PostQuantumAddress,
     #[error("No Signing Key")]
     NoSigningKey,
     #[error(transparent)]

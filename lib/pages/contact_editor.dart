@@ -227,8 +227,7 @@ class ContactEditPageState extends ConsumerState<ContactEditPage> {
                 initialValue: row.initial,
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Address is required';
-                  if (validAddress(v) != null) return 'Invalid address';
-                  return null;
+                  return validAddress(v);
                 },
               ),
             ),
