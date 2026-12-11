@@ -328,6 +328,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
 
     if (status == null) {
       final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
+      final saplingClosed = ref.watch(saplingClosedProvider).value ?? false;
       final spendPoolsValue = ref.watch(accountSpendPoolsProvider(widget.account));
       final spendPools = spendPoolsValue.value ?? 0;
       final notes = ref.watch(accountProvider(widget.account)).value?.notes ?? const <TxNote>[];
@@ -335,7 +336,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
       // Only pairs the run will accept, between pools this account can
       // spend from: the planner's own rule decides.
       bool runs(int source, int destination) =>
-          migrationPairUnavailable(source: source, destination: destination, ironwoodActive: ironwoodActive) == null;
+          migrationPairUnavailable(source: source, destination: destination, ironwoodActive: ironwoodActive, saplingClosed: saplingClosed) == null;
       int mask(Iterable<int> pools) => pools.fold(0, (m, p) => m | (1 << p));
       final keyed = _shieldedPools.where((p) => spendPools & (1 << p) != 0).toList();
       final sources = keyed.where((p) => keyed.any((q) => runs(p, q))).toList();

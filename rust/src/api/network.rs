@@ -22,6 +22,13 @@ pub async fn is_ironwood_active(c: &Coin) -> Result<bool> {
     Ok(network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height)))
 }
 
+/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8).
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn is_sapling_closed(c: &Coin) -> Result<bool> {
+    let height = c.client().await?.latest_height().await?;
+    Ok(crate::pay::plan::is_sapling_closed(&c.network(), height))
+}
+
 pub async fn get_current_height(c: &Coin) -> Result<u32> {
     let mut client = c.client().await?;
     let height = client.latest_height().await?;

@@ -28,7 +28,7 @@ use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
 use zcash_note_encryption::Domain;
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, default_tx_expiry_delta},
-    TxId,
+    TxId, TxVersion,
 };
 use zcash_proofs::prover::LocalTxProver;
 use zcash_protocol::{
@@ -248,6 +248,10 @@ pub struct PaymentRequest {
     pub confirmations: u32,
     /// Budget category to record on the transaction.
     pub category: Option<u32>,
+    /// Build a v7 transaction (ZIP 248) instead of the v6 every payment uses.
+    /// v6 stays valid under NU8 and nothing zkool sends needs v7, while a
+    /// recipient's wallet that was not updated cannot read it.
+    pub use_v7: bool,
 }
 
 /// How many blocks past the planning height a FROST group's transaction stays
@@ -345,6 +349,8 @@ pub(crate) struct PlanOutputs {
     pub ironwood_active: bool,
     pub orchard_note_version: orchard::NoteVersion,
     pub price: Option<f64>,
+    /// Build the transaction as v7, not v6; see [`PaymentRequest::use_v7`].
+    pub use_v7: bool,
 }
 
 /// Pure note-selection and output-planning core of [`plan_transaction`].
@@ -358,6 +364,13 @@ pub(crate) struct PlanOutputs {
 /// How many distinct ZSA assets one payment may name: the solver's asset
 /// index is a `u8` with 0 reserved for ZEC.
 pub const MAX_ZSA_ASSETS: usize = u8::MAX as usize - 1;
+
+/// Whether a transaction built at `height` may no longer add value to the
+/// Sapling pool (ZIP 219, from NU8). It may still spend Sapling notes, and pay
+/// or take change in Sapling up to what it spends there.
+pub fn is_sapling_closed(network: &Network, height: u32) -> bool {
+    network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(height))
+}
 
 pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     let PlanInputs {
@@ -373,6 +386,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         src_pools,
         recipient_pays_fee,
         confirmations,
+        use_v7,
         ..
     } = request;
     let smart_transparent = matches!(mode, PlanMode::ShieldOneAddress);
@@ -628,16 +642,28 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     // Ironwood is active: its V3 bundle cannot pair a spend with an output.
     // Before that, an Orchard split pairs them like any other payment, and
     // the builder checks the fee exactly.
-    let selection = solve::select_notes(
-        &select_notes_input,
-        &select_outputs,
-        cost_per_action,
-        migration && ironwood_active,
-        recipient_pays_fee,
-        recipients.first().map(|r| r.amount).unwrap_or(0),
-        change_pools,
-    )
-    .ok_or_else(|| anyhow::Error::new(crate::pay::error::Error::NoFeasibleSelection))?;
+    let select = |sapling_closed| {
+        solve::select_notes(
+            &select_notes_input,
+            &select_outputs,
+            cost_per_action,
+            migration && ironwood_active,
+            recipient_pays_fee,
+            recipients.first().map(|r| r.amount).unwrap_or(0),
+            change_pools,
+            sapling_closed,
+        )
+    };
+    let sapling_closed = is_sapling_closed(network, height);
+    let selection = select(sapling_closed).ok_or_else(|| {
+        // Tell a wallet that is short of funds from one that has them, but
+        // would have to move some into Sapling.
+        if sapling_closed && select(false).is_some() {
+            crate::pay::error::Error::SaplingPoolClosed
+        } else {
+            crate::pay::error::Error::NoFeasibleSelection
+        }
+    })?;
 
     info!(
         "plan: select_notes succeeded — fee={}, change_pool={}, selected_inputs={}",
@@ -781,6 +807,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         ironwood_active,
         orchard_note_version,
         price,
+        use_v7,
     })
 }
 
@@ -801,6 +828,9 @@ pub async fn plan_transaction(
     );
     let input_pools = fetch_unspent_notes_by_pool(connection, account).await?;
     let height = client.latest_height().await?;
+    if request.use_v7 {
+        check_can_use_v7(network, connection, account, height).await?;
+    }
     // The transaction lands in the block after the tip at the earliest, so
     // that is the height the ZIP 2009 fee schedule is read at.
     let cost_per_action =
@@ -848,6 +878,29 @@ pub async fn plan_transaction(
     assemble_pczt(network, height, plan, &material, issuance, category, expiry_delta)
 }
 
+/// Why `account` cannot be given a v7 transaction at `height`, as an error.
+async fn check_can_use_v7(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    account: u32,
+    height: u32,
+) -> Result<()> {
+    anyhow::ensure!(
+        network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(height)),
+        "v7 transactions are not valid before NU8 activates"
+    );
+    let hw = crate::db::get_account_hw(connection, account).await?;
+    anyhow::ensure!(
+        !crate::ledger::HwKind::from_hw(hw).is_ledger(),
+        "a Ledger account cannot sign a v7 transaction"
+    );
+    anyhow::ensure!(
+        !crate::frost::is_group_account(connection, account).await?,
+        "a FROST group cannot sign a v7 transaction"
+    );
+    Ok(())
+}
+
 /// Build the unsigned PCZT for `plan` out of `material`, targeting
 /// `target_height` and expiring `expiry_delta` blocks after it. Touches
 /// neither the database nor the network: everything a spend or an output
@@ -869,6 +922,7 @@ pub(crate) fn assemble_pczt(
         has_pool,
         ironwood_active,
         price,
+        use_v7,
         ..
     } = plan;
     let SpendMaterial {
@@ -913,6 +967,9 @@ pub(crate) fn assemble_pczt(
     };
     let mut builder = Builder::new(network, BlockHeight::from_u32(target_height), build_config)
         .with_expiry_height(BlockHeight::from_u32(target_height.saturating_add(expiry_delta)));
+    if use_v7 {
+        builder.propose_version::<Infallible>(TxVersion::V7)?;
+    }
 
     event!(Level::INFO, "Adding Inputs");
 
@@ -1510,8 +1567,19 @@ enum OrchardProvingKeyKind {
 fn orchard_proving_key_kind(branch_id: BranchId) -> OrchardProvingKeyKind {
     match branch_id {
         BranchId::Zsa => OrchardProvingKeyKind::Zsa,
-        BranchId::Nu6_3 | BranchId::Nu7 => OrchardProvingKeyKind::Ironwood,
-        _ => OrchardProvingKeyKind::Vanilla,
+        BranchId::Nu6_3 | BranchId::Nu7 | BranchId::Nu8 => OrchardProvingKeyKind::Ironwood,
+        // Listed, so that the next upgrade does not compile until its circuit
+        // is chosen here.
+        BranchId::Sprout
+        | BranchId::Overwinter
+        | BranchId::Sapling
+        | BranchId::Blossom
+        | BranchId::Heartwood
+        | BranchId::Canopy
+        | BranchId::Nu5
+        | BranchId::Nu6
+        | BranchId::Nu6_1
+        | BranchId::Nu6_2 => OrchardProvingKeyKind::Vanilla,
     }
 }
 
@@ -1555,6 +1623,10 @@ pub(crate) mod tests {
     fn official_nu7_selects_ironwood_not_zsa() {
         assert_eq!(
             orchard_proving_key_kind(BranchId::Nu7),
+            OrchardProvingKeyKind::Ironwood,
+        );
+        assert_eq!(
+            orchard_proving_key_kind(BranchId::Nu8),
             OrchardProvingKeyKind::Ironwood,
         );
     }
@@ -1702,11 +1774,56 @@ pub(crate) mod tests {
         /// A planner-built package spending one transparent coin, for the
         /// signer tests that mutate it.
         pub(crate) fn transparent_package() -> PcztPackage {
+            transparent_package_at(300, false)
+        }
+
+        fn assemble_at(height: u32, use_v7: bool) -> Result<PcztPackage> {
             let n = regtest();
-            let plan = transparent_plan(&n, 300);
+            let mut plan = transparent_plan(&n, height);
+            plan.use_v7 = use_v7;
             let m = material(&n, true);
-            assemble_pczt(&n, 300, plan, &m, None, Some(4), BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
-                .unwrap()
+            assemble_pczt(&n, height, plan, &m, None, Some(4), BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+        }
+
+        /// The same package built at `height`, as v7 when `use_v7`.
+        pub(crate) fn transparent_package_at(height: u32, use_v7: bool) -> PcztPackage {
+            assemble_at(height, use_v7).unwrap()
+        }
+
+        /// The address [`transparent_package`] pays, and how much.
+        pub(crate) fn paid() -> (String, u64) {
+            (recipient_address(&regtest()), PAID)
+        }
+
+        /// That payment signed and extracted, as a node would serve it.
+        pub(crate) fn transparent_tx_at(height: u32, use_v7: bool) -> Vec<u8> {
+            use pczt::roles::{signer::Signer, spend_finalizer::SpendFinalizer};
+            let pczt = Pczt::parse(&transparent_package_at(height, use_v7).pczt).unwrap();
+            let mut signer = Signer::new(pczt).unwrap();
+            let sighash = signer.transparent_sighash(0).unwrap();
+            let sk = SecretKey::from_secret_bytes([1u8; 32]).unwrap();
+            let sig = secp256k1::ecdsa::sign(secp256k1::Message::from_digest(sighash), &sk);
+            signer.append_transparent_signature(0, sig).unwrap();
+            let pczt = SpendFinalizer::new(signer.finish()).finalize_spends().unwrap();
+            let tx = TransactionExtractor::new(pczt).extract(UnwrapErr(SysRng)).unwrap();
+            let mut bytes = vec![];
+            tx.write(&mut bytes).unwrap();
+            bytes
+        }
+
+        /// Version and consensus branch follow the height, and v7 is only
+        /// built when asked for.
+        #[test]
+        fn a_payment_is_v6_unless_v7_is_asked_for() {
+            let header = |package: PcztPackage| {
+                let pczt = Pczt::parse(&package.pczt).unwrap();
+                let g = pczt.global();
+                (*g.tx_version(), BranchId::try_from(*g.consensus_branch_id()).unwrap())
+            };
+            assert_eq!(header(transparent_package_at(349, false)), (6, BranchId::Nu7));
+            assert_eq!(header(transparent_package_at(350, false)), (6, BranchId::Nu8));
+            assert_eq!(header(transparent_package_at(350, true)), (7, BranchId::Nu8));
+            assert!(assemble_at(349, true).is_err(), "v7 is not valid before NU8");
         }
 
         #[test]
@@ -2348,6 +2465,49 @@ pub(crate) mod tests {
                 Err(e) => e,
             };
             assert!(is_no_feasible_selection(&err));
+        }
+
+        /// From NU8 a payment into Sapling from another pool names the
+        /// reason; it is not the "wait for change" a FROST round retries on.
+        #[test]
+        fn funding_sapling_from_another_pool_is_refused_from_nu8() {
+            let n = crate::api::coin::Coin::new(Some(2)).network();
+            let sapling = sapling_addr().encode(&n);
+            let plan_at = |height: u32, note_pool: u8, amount: u64| {
+                let mut input = plan_inputs(
+                    &n,
+                    pools(vec![note(1, note_pool, amount, 100)]),
+                    vec![recipient(&sapling, 100_000)],
+                );
+                input.height = height;
+                plan_outputs(input)
+            };
+            let error = |result: Result<PlanOutputs>| result.err().expect("refused");
+
+            assert_plan_balances(&plan_at(349, 3, 1_000_000).unwrap());
+            for pool in [0, 2, 3] {
+                let err = error(plan_at(350, pool, 1_000_000));
+                assert!(err.to_string().contains("into the Sapling pool"), "{err}");
+                assert!(!is_no_feasible_selection(&err));
+            }
+            assert_plan_balances(&plan_at(350, 1, 1_000_000).unwrap());
+            // Short of funds is still just that.
+            assert!(is_no_feasible_selection(&error(plan_at(350, 3, 50_000))));
+        }
+
+        /// Shielding a transparent address into Sapling is the same move.
+        #[test]
+        fn shielding_into_sapling_is_refused_from_nu8() {
+            let n = crate::api::coin::Coin::new(Some(2)).network();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 0, 1_000_000, 100)]),
+                vec![recipient(&sapling_addr().encode(&n), 0)],
+            );
+            input.height = 350;
+            input.mode = PlanMode::ShieldOneAddress;
+            let err = plan_outputs(input).err().expect("refused");
+            assert!(err.to_string().contains("into the Sapling pool"), "{err}");
         }
     }
 

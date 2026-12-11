@@ -435,7 +435,7 @@ pub async fn warp_sync(
                 // messages (same transaction ordering guarantee).
                 for cb in &bs {
                     for vtx in &cb.vtx {
-                        for iss in &vtx.issuances {
+                        for iss in crate::net::compact_issuances(network, vtx)? {
                             let desc_hash: [u8; 32] =
                                 iss.asset_desc_hash.as_slice().try_into().unwrap();
                             let ik = IssueValidatingKey::<ZSASchnorr>::decode(&iss.ik)

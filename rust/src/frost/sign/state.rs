@@ -326,7 +326,7 @@ pub(super) fn get_sighash(pczt: pczt::Pczt) -> Vec<u8> {
     pczt::roles::signer::Signer::new(pczt)
         .unwrap()
         .shielded_sighash()
-        .expect("a v5 or v6 transaction has one shielded sighash")
+        .expect("a session starts with a v5 or v6 transaction, which has one shielded sighash")
         .to_vec()
 }
 

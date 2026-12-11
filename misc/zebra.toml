@@ -12,6 +12,7 @@ miner_address = ""
 "NU6.2" = 1
 "NU6.3" = 250
 "NU7" = 300
+"NU8" = 350
 
 [[network.testnet_parameters.lockbox_disbursements]]
 # dummy address

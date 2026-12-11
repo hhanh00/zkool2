@@ -52,11 +52,16 @@ pub async fn check_group_pczt(
     account: u32,
     pczt: &PcztPackage,
 ) -> Result<()> {
+    let parsed = Pczt::parse(&pczt.pczt).map_err(|e| anyhow!("invalid transaction: {e:?}"))?;
+    // v7 gives every action its own hash to sign (ZIP 248); a session signs
+    // one hash for all of them, and is named after it.
+    if *parsed.global().tx_version() == zcash_protocol::constants::V7_TX_VERSION {
+        bail!("A FROST group cannot sign a v7 transaction; prepare it as v6");
+    }
     let ours = get_orchard_vk(&mut *connection, account)
         .await?
         .context("this account has no Orchard viewing key")?
         .to_bytes();
-    let parsed = Pczt::parse(&pczt.pczt).map_err(|e| anyhow!("invalid transaction: {e:?}"))?;
     let mut spends = 0;
     let mut foreign = false;
     let mut check = |bundle: &orchard::pczt::Bundle| {
@@ -399,6 +404,21 @@ mod guard_tests {
             assert!(m.contains("coordinator id must be between 1 and 3"), "{m}");
         }
         assert!(!in_sign(&mut db).await.unwrap());
+    }
+
+    /// v7 has no single hash for the group to sign.
+    #[tokio::test]
+    async fn a_v7_transaction_is_refused_before_the_session_starts() {
+        use crate::pay::plan::tests::assembly::transparent_package_at;
+        let mut db = wallet().await;
+        group(&mut db, 1).await;
+        let v7 = transparent_package_at(360, true);
+        let m = message(init_sign(&mut db, 1, 2, 1, &v7).await).await;
+        assert!(m.contains("cannot sign a v7 transaction"), "{m}");
+        assert!(!in_sign(&mut db).await.unwrap());
+        let v6 = transparent_package_at(360, false);
+        let m = message(init_sign(&mut db, 1, 2, 1, &v6).await).await;
+        assert!(!m.contains("v7"), "{m}");
     }
 
     /// #1549: a DKG and a signing session never run together.

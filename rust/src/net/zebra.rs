@@ -36,7 +36,14 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// and the full answer.
 const SLOW_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-use crate::{api::coin::Network, lwd::*, net::LwdServer, IntoAnyhow};
+use prost::Message as _;
+
+use crate::{
+    api::coin::Network,
+    lwd::*,
+    net::{read_transaction, LwdServer},
+    IntoAnyhow,
+};
 
 #[derive(Clone)]
 pub struct ZebraClient {
@@ -258,7 +265,7 @@ impl LwdServer for ZebraClient {
             .as_u64()
             .ok_or_else(|| anyhow::anyhow!("Invalid response from node: No height field"))?;
         let branch_id = BranchId::for_height(network, BlockHeight::from_u32(height as u32));
-        let tx = Transaction::read(&mut hex::decode(data)?.as_slice(), branch_id)?;
+        let tx = read_transaction(&mut hex::decode(data)?.as_slice(), branch_id)?;
         Ok((height as u32, tx))
     }
 
@@ -392,7 +399,7 @@ pub fn parse_block(
     let tx_count = read_compact_u32(&mut block_bytes)?;
     let mut vtx = vec![];
     for ivtx in 0..tx_count {
-        let tx = Transaction::read(&mut block_bytes, branch_id)?;
+        let tx = read_transaction(&mut block_bytes, branch_id)?;
         let txid = tx.txid().as_ref().to_vec();
         let tx_data = tx.into_data();
         // Skip fully transparent transactions
@@ -459,13 +466,14 @@ pub fn parse_block(
                         rseed: note.rseed().as_bytes().to_vec(),
                     })
                     .collect();
-                issuances.push(CompactIssuance {
+                let issuance = CompactIssuance {
                     asset_desc_hash: action.asset_desc_hash().to_vec(),
                     finalize: action.is_finalized(),
                     ik: ik.clone(),
                     issued_amount,
                     notes,
-                });
+                };
+                issuances.push(issuance.encode_to_vec());
             }
         }
 

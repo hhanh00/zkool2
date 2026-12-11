@@ -58,6 +58,7 @@ pub async fn prepare(
         recipient_pays_fee: options.recipient_pays_fee,
         confirmations: 0,
         category: options.category,
+        use_v7: false,
     };
     let mode = if options.smart_transparent {
         PlanMode::ShieldOneAddress

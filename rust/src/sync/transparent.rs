@@ -251,3 +251,115 @@ pub(crate) async fn transparent_sync(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        lwd::CompactBlock,
+        net::{read_transaction, LwdServer},
+        pay::plan::tests::assembly::{paid, transparent_tx_at},
+    };
+    use std::collections::HashMap;
+    use tokio_stream::wrappers::ReceiverStream;
+    use tonic::async_trait;
+    use zcash_primitives::transaction::{Transaction, TxVersion};
+    use zcash_protocol::consensus::BranchId;
+
+    /// A server with a transaction history per address, as raw bytes.
+    struct History(HashMap<String, Vec<(u32, Vec<u8>)>>);
+
+    #[async_trait]
+    impl LwdServer for History {
+        type CompactBlockStream = ReceiverStream<Result<CompactBlock>>;
+        type TransactionStream = ReceiverStream<Result<(u32, Transaction, usize)>>;
+
+        async fn latest_height(&mut self) -> Result<u32> {
+            unimplemented!()
+        }
+        async fn block(&mut self, _: &Network, _: u32) -> Result<CompactBlock> {
+            unimplemented!()
+        }
+        async fn block_range(
+            &mut self,
+            _: &Network,
+            _: u32,
+            _: u32,
+        ) -> Result<Self::CompactBlockStream> {
+            unimplemented!()
+        }
+        async fn transaction(&mut self, _: &Network, _: &[u8]) -> Result<(u32, Transaction)> {
+            unimplemented!()
+        }
+        async fn post_transaction(&mut self, _: u32, _: &[u8]) -> Result<String> {
+            unimplemented!()
+        }
+        async fn taddress_txs(
+            &mut self,
+            network: &Network,
+            taddress: &str,
+            _: u32,
+            _: u32,
+        ) -> Result<Self::TransactionStream> {
+            let (tx, rx) = tokio::sync::mpsc::channel(10);
+            for (height, bytes) in self.0.get(taddress).into_iter().flatten() {
+                let branch = BranchId::for_height(network, (*height).into());
+                let read = read_transaction(&mut &bytes[..], branch);
+                tx.send(read.map(|t| (*height, t, bytes.len()))).await.unwrap();
+            }
+            Ok(ReceiverStream::new(rx))
+        }
+        async fn mempool_stream(&mut self, _: &Network) -> Result<Self::TransactionStream> {
+            unimplemented!()
+        }
+        async fn tree_state(&mut self, _: u32) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+            unimplemented!()
+        }
+    }
+
+    /// Anyone may pay a transparent address with a v7 transaction, whatever
+    /// this wallet sends itself.
+    #[tokio::test]
+    async fn a_payment_is_found_in_a_v7_transaction_as_in_a_v6_one() -> Result<()> {
+        for (use_v7, version) in [(false, TxVersion::V6), (true, TxVersion::V7)] {
+            let network = crate::api::coin::Coin::new(Some(2)).network();
+            let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+            crate::db::create_schema(&mut db).await?;
+            let (address, amount) = paid();
+            sqlx::query(
+                "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+                 VALUES (1, 0, 0, x'00', ?)",
+            )
+            .bind(&address)
+            .execute(&mut db)
+            .await?;
+            let bytes = transparent_tx_at(360, use_v7);
+            let tx = read_transaction(&mut &bytes[..], BranchId::Nu8)?;
+            assert_eq!(tx.version(), version);
+
+            let history = HashMap::from([(address, vec![(361, bytes)])]);
+            let mut client: Client = Box::new(History(history));
+            transparent_sync(
+                &network,
+                &mut db,
+                &mut client,
+                &[1],
+                300,
+                370,
+                CancellationToken::new(),
+            )
+            .await?;
+
+            let notes: Vec<(u32, i64, u32, Vec<u8>)> =
+                sqlx::query_as("SELECT pool, value, height, nullifier FROM notes WHERE account = 1")
+                    .fetch_all(&mut db)
+                    .await?;
+            let [(0, value, 361, outpoint)] = &notes[..] else {
+                panic!("one coin expected, got {notes:?}");
+            };
+            assert_eq!(*value, amount as i64);
+            assert_eq!(outpoint[..32], tx.txid().as_ref()[..]);
+        }
+        Ok(())
+    }
+}

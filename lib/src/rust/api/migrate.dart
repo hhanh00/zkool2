@@ -24,16 +24,19 @@ Future<MigrationEstimate> estimateMigration(
 
 /// Why the migration cannot move notes from pool `source` to pool
 /// `destination` (1 Sapling, 2 Orchard, 3 Ironwood) while Ironwood is or is
-/// not active, or `None` if it can. The rule the run itself applies every
+/// not active, and Sapling is or is not closed to other pools' funds, or
+/// `None` if it can. The rule the run itself applies every
 /// cycle, so the page offers exactly the pairs that will run.
 String? migrationPairUnavailable(
         {required int source,
         required int destination,
-        required bool ironwoodActive}) =>
+        required bool ironwoodActive,
+        required bool saplingClosed}) =>
     RustLib.instance.api.crateApiMigrateMigrationPairUnavailable(
         source: source,
         destination: destination,
-        ironwoodActive: ironwoodActive);
+        ironwoodActive: ironwoodActive,
+        saplingClosed: saplingClosed);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<NoteMigration>>
 abstract class NoteMigration implements RustOpaqueInterface {

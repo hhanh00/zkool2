@@ -139,6 +139,28 @@ async fn send_command<D: Device>(
     Ok(())
 }
 
+/// Names the likely cause when the app itself turns an NU8 transaction down:
+/// the app signs v6 under NU8 from version 3.12.0 and refuses the branch ID
+/// before it. A refusal by the user is left as it is.
+fn explain_refusal(reviewed: Result<()>, branch_id: u32) -> Result<()> {
+    let nu8 = u32::from(zcash_protocol::consensus::BranchId::Nu8);
+    reviewed.map_err(|e| {
+        let by_app = matches!(
+            e.downcast_ref::<LedgerError>(),
+            Some(LedgerError::Execute(..))
+        );
+        if by_app && branch_id == nu8 {
+            e.context(
+                "The Zcash app on the Ledger did not accept this transaction. The NU8 \
+                 network upgrade needs version 3.12.0 of the app or later: update the app \
+                 and try again",
+            )
+        } else {
+            e
+        }
+    })
+}
+
 /// The app addresses a spend by a one-byte parameter, so a package index
 /// that does not fit is refused before any APDU: narrowing it would ask the
 /// device to sign one action and apply the signature to another (#1480).
@@ -596,13 +618,17 @@ where
         vec![data]
     };
 
-    send_command(ledger, INS_PCZT_HEADER, header, false).await?;
-    send_command(ledger, INS_PCZT_TRANSPARENT_INPUT, input_packets, false).await?;
-    send_command(ledger, INS_PCZT_TRANSPARENT_OUTPUT, output_packets, false).await?;
-    // V6 defers the review to the ironwood command: it is always sent, even
-    // with 0 actions, and its last packet carries P2_FINISHED.
-    send_command(ledger, INS_PCZT_ORCHARD_ACTION, orchard_packets, false).await?;
-    send_command(ledger, INS_PCZT_IRONWOOD_ACTION, ironwood_packets, true).await?;
+    let reviewed = async {
+        send_command(ledger, INS_PCZT_HEADER, header, false).await?;
+        send_command(ledger, INS_PCZT_TRANSPARENT_INPUT, input_packets, false).await?;
+        send_command(ledger, INS_PCZT_TRANSPARENT_OUTPUT, output_packets, false).await?;
+        // V6 defers the review to the ironwood command: it is always sent, even
+        // with 0 actions, and its last packet carries P2_FINISHED.
+        send_command(ledger, INS_PCZT_ORCHARD_ACTION, orchard_packets, false).await?;
+        send_command(ledger, INS_PCZT_IRONWOOD_ACTION, ironwood_packets, true).await
+    }
+    .await;
+    explain_refusal(reviewed, *pczt.global().consensus_branch_id())?;
 
     // ── Collect signatures ────────────────────────────────────────────────
     progress("Signing on Ledger".to_string()).await;
@@ -711,7 +737,21 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::ledger_index;
+    use super::{explain_refusal, ledger_index, LedgerError};
+    use zcash_protocol::consensus::BranchId;
+
+    #[test]
+    fn an_nu8_transaction_the_app_turns_down_says_to_update_the_app() {
+        let app = || Err(LedgerError::Execute(0x6a80, 1).into());
+        let text = |result, branch: BranchId| {
+            format!("{:#}", explain_refusal(result, u32::from(branch)).unwrap_err())
+        };
+        assert!(text(app(), BranchId::Nu8).contains("update the app"));
+        assert!(!text(app(), BranchId::Nu7).contains("update the app"));
+        let user = Err(anyhow::anyhow!("the transaction was refused on the Ledger device"));
+        assert!(!text(user, BranchId::Nu8).contains("update the app"));
+        assert!(explain_refusal(Ok(()), u32::from(BranchId::Nu8)).is_ok());
+    }
 
     #[test]
     fn a_spend_index_above_a_byte_is_refused_before_any_apdu() {

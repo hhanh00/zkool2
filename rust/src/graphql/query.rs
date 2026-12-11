@@ -480,6 +480,7 @@ pub async fn prepare_tx(
         recipient_pays_fee: payment.recipient_pays_fee.unwrap_or_default(),
         confirmations: payment.confirmations.map(|v| v as u32).unwrap_or_default(),
         category: None,
+        use_v7: payment.use_v7.unwrap_or_default(),
     };
     let pczt = crate::pay::plan::plan_transaction(
         &network,

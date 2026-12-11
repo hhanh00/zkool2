@@ -58,6 +58,11 @@ pub struct Payment {
     pub src_pools: Option<i32>,
     pub recipient_pays_fee: Option<bool>,
     pub confirmations: Option<i32>,
+    /// Build a v7 transaction (ZIP 248) instead of v6. Needs NU8, and an
+    /// account that signs with its own keys. Leave it out for an ordinary
+    /// payment: v6 stays valid, and a recipient's wallet that was not updated
+    /// for NU8 cannot read v7.
+    pub use_v7: Option<bool>,
 }
 
 #[derive(GraphQLObject)]

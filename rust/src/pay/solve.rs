@@ -107,6 +107,11 @@ struct Context<'a> {
     /// restricts a ZSA bundle (assets or issuance) to Orchard, so that the
     /// pool the solver prices is the pool the change lands in (#1562).
     change_pools: u8,
+    /// ZIP 219, from NU8: a transaction may not add value to Sapling.
+    sapling_closed: bool,
+    /// The first recipient, who pays the fee when `recipient_pays_fee`, is
+    /// paid in Sapling.
+    first_recipient_in_sapling: bool,
 }
 
 /// Every pool may take the change.
@@ -280,6 +285,20 @@ fn is_feasible(state: &State, ctx: &Context, fee: u64) -> bool {
     true
 }
 
+/// Whether the Sapling outputs, change included, are worth more than the
+/// Sapling spends (ZIP 219's `vSaplingPoolBalance < 0`).
+fn adds_to_sapling(state: &State, ctx: &Context, change_pool: u8, change: u64, fee: u64) -> bool {
+    let mut outputs = ctx.output_amounts[1];
+    if ctx.recipient_pays_fee && ctx.first_recipient_in_sapling {
+        outputs = outputs.saturating_sub(fee);
+    }
+    if change_pool == 1 {
+        outputs = outputs.saturating_add(change);
+    }
+    let spends = state.balance[1] + ctx.output_amounts[1] as i64;
+    outputs > spends.max(0) as u64
+}
+
 fn fee_for_change_pool(state: &State, ctx: &Context, change_pool: u8) -> u64 {
     compute_fee(
         state.t_in_size,
@@ -327,6 +346,10 @@ fn evaluate_privacy(state: &State, ctx: &Context) -> (u64, u8) {
             ctx.asset_output_amounts[0].saturating_add(fee)
         };
         let change = state.asset_sums[0].saturating_sub(zec_needed);
+
+        if ctx.sapling_closed && adds_to_sapling(state, ctx, cp, change, fee) {
+            continue;
+        }
 
         // Turnstile: transparent value + per-pool shielded imbalance.
         // All transparent value passes through the turnstile.
@@ -581,7 +604,9 @@ impl Ord for QueueItem {
 ///
 /// Returns `None` when the available notes cannot cover the outputs plus
 /// the required fee (or when `recipient_pays_fee` and the fee exceeds
-/// `first_recipient_amount`).
+/// `first_recipient_amount`), or when `sapling_closed` and they could only do
+/// so by adding value to the Sapling pool.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select_notes(
     notes: &[Note],
     outputs: &[Output],
@@ -590,6 +615,7 @@ pub(super) fn select_notes(
     recipient_pays_fee: bool,
     first_recipient_amount: u64,
     change_pools: u8,
+    sapling_closed: bool,
 ) -> Option<Selection> {
     // ---- 1. Pre-filter dust ------------------------------------------------
     let total_notes = notes.len();
@@ -664,6 +690,8 @@ pub(super) fn select_notes(
         recipient_pays_fee,
         first_recipient_amount,
         change_pools,
+        sapling_closed,
+        first_recipient_in_sapling: outputs.first().is_some_and(|o| o.pool == 1),
     };
 
     // ---- 5. Greedy baseline -----------------------------------------------
@@ -891,7 +919,7 @@ mod tests {
 
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Total input >= total output + fee
@@ -945,7 +973,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Should only use the non-dust note
@@ -977,7 +1005,7 @@ mod tests {
             asset_index: 1,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("sub-fee-unit ZSA note should remain selectable");
 
         assert!(sel
@@ -1019,7 +1047,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient has 200_000, fee will be well under that
-        let sel = select_notes(&notes, &outputs, f_unit, false, true, 200_000, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, f_unit, false, true, 200_000, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // With recipient_pays_fee, target = output_sum (no fee added)
@@ -1072,7 +1100,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient only has 1_000 zats — fee will exceed that
-        let result = select_notes(&notes, &outputs, f_unit, false, true, 1_000, ALL_CHANGE_POOLS);
+        let result = select_notes(&notes, &outputs, f_unit, false, true, 1_000, ALL_CHANGE_POOLS, false);
         // Should still work if it can find a change pool where fee <= 1000,
         // but with 4 pools and enough notes the min fee is >= 10000.
         // This may or may not find a solution depending on fee structure.
@@ -1101,7 +1129,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let result = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS);
+        let result = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false);
         assert!(
             result.is_none(),
             "should return None for insufficient funds"
@@ -1136,7 +1164,7 @@ mod tests {
                 amount: 150_000,
                 asset_index: 0,
             }];
-            select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+            select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
                 .expect("feasible")
                 .fee
         };
@@ -1179,6 +1207,8 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: ALL_CHANGE_POOLS,
+            sapling_closed: false,
+            first_recipient_in_sapling: false,
         };
         let state = State {
             asset_sums: vec![200_000_000, 499_500],
@@ -1226,7 +1256,7 @@ mod tests {
             asset_index: 1,
         }];
 
-        let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("ZSA transfer should be selectable");
 
         // One ZEC spend pairs with ZEC change. The ZSA spend needs one
@@ -1250,6 +1280,8 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: ALL_CHANGE_POOLS,
+            sapling_closed: false,
+            first_recipient_in_sapling: false,
         };
         let state = State {
             asset_sums: vec![100_000],
@@ -1287,6 +1319,8 @@ mod tests {
             recipient_pays_fee: false,
             first_recipient_amount: 0,
             change_pools: 1 << 2,
+            sapling_closed: false,
+            first_recipient_in_sapling: false,
         };
         let state = State {
             asset_sums: vec![100_000],
@@ -1340,7 +1374,7 @@ mod tests {
             asset_index: 0,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("Orchard-only inputs should fund a Sapling output");
 
         assert!(
@@ -1384,7 +1418,7 @@ mod tests {
             },
         ];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS)
+        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should fund both outputs");
 
         let total_input: u64 = sel.inputs.iter().map(|n| n.amount).sum();
@@ -1418,6 +1452,128 @@ mod tests {
             asset_index: 0,
         }];
 
-        assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS).is_none());
+        assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false).is_none());
+    }
+
+    fn zec(pool: u8, amount: u64) -> Note {
+        Note {
+            pool,
+            amount,
+            pool_index: 0,
+            uncompressed: false,
+            asset_index: 0,
+        }
+    }
+
+    fn pay(pool: u8, amount: u64) -> Output {
+        Output {
+            pool,
+            amount,
+            asset_index: 0,
+        }
+    }
+
+    /// What `sel` adds to the Sapling pool: outputs and change, less spends.
+    fn sapling_deposit(sel: &Selection, outputs: &[Output], recipient_pays_fee: bool) -> i64 {
+        let sum = |pool: Option<u8>| -> i64 {
+            let of_pool = |p: u8| pool.is_none_or(|pool| pool == p);
+            let paid: u64 = outputs.iter().filter(|o| of_pool(o.pool)).map(|o| o.amount).sum();
+            let spent: u64 = sel.inputs.iter().filter(|n| of_pool(n.pool)).map(|n| n.amount).sum();
+            paid as i64 - spent as i64
+        };
+        let fee = sel.fee as i64;
+        let mut deposit = sum(Some(1));
+        if recipient_pays_fee && outputs[0].pool == 1 {
+            deposit -= fee;
+        }
+        if sel.change_pool == 1 {
+            deposit += -sum(None) - if recipient_pays_fee { 0 } else { fee };
+        }
+        deposit
+    }
+
+    /// From NU8 a Sapling address can only be paid from Sapling notes.
+    #[test]
+    fn a_closed_sapling_pool_takes_nothing_from_other_pools() {
+        let select = |notes: &[Note], outputs: &[Output], closed| {
+            select_notes(notes, outputs, 1_000, false, false, 0, ALL_CHANGE_POOLS, closed)
+        };
+        let outputs = [pay(1, 100_000)];
+        for other in [0, 2, 3] {
+            let notes = [zec(other, 1_000_000)];
+            assert!(select(&notes, &outputs, false).is_some());
+            assert!(select(&notes, &outputs, true).is_none(), "from pool {other}");
+            // A little Sapling does not let the rest in.
+            let notes = [zec(other, 1_000_000), zec(1, 50_000)];
+            assert!(select(&notes, &outputs, true).is_none());
+        }
+        // Enough Sapling pays it, whatever else the wallet holds.
+        let notes = [zec(3, 1_000_000), zec(1, 150_000)];
+        let sel = select(&notes, &outputs, true).unwrap();
+        assert!(!sel.per_pool_indices[1].is_empty());
+        assert!(sapling_deposit(&sel, &outputs, false) <= 0);
+        // Another pool may pay the fee when Sapling covers the amount alone.
+        let notes = [zec(3, 1_000_000), zec(1, 100_000)];
+        let sel = select(&notes, &outputs, true).unwrap();
+        assert_eq!(sapling_deposit(&sel, &outputs, false), 0);
+        // Sapling still leaves freely, and takes its own change back.
+        let notes = [zec(1, 1_000_000)];
+        assert!(select(&notes, &[pay(3, 100_000)], true).is_some());
+        assert!(select(&notes, &[pay(0, 100_000)], true).is_some());
+    }
+
+    /// The fee taken off a Sapling recipient leaves that much less to fund.
+    #[test]
+    fn a_sapling_recipient_paying_the_fee_is_funded_by_its_own_amount() {
+        let notes = [zec(1, 100_000)];
+        let outputs = [pay(1, 100_000)];
+        let sel =
+            select_notes(&notes, &outputs, 1_000, false, true, 100_000, ALL_CHANGE_POOLS, true)
+                .unwrap();
+        assert_eq!(sapling_deposit(&sel, &outputs, true), -(sel.fee as i64));
+    }
+
+    /// Over many wallets: a selection under the rule never adds to Sapling,
+    /// and one is refused only when the Sapling notes held do not cover the
+    /// Sapling outputs.
+    #[test]
+    fn the_sapling_rule_holds_for_every_mix_of_pools() {
+        let amounts = [0u64, 40_000, 130_000];
+        let (mut paid, mut refused) = (0, 0);
+        for holdings in 0..3usize.pow(4) {
+            let notes: Vec<Note> = (0..4u32)
+                .map(|p| zec(p as u8, amounts[holdings / 3usize.pow(p) % 3]))
+                .filter(|n| n.amount > 0)
+                .collect();
+            let held: u64 = notes.iter().filter(|n| n.pool == 1).map(|n| n.amount).sum();
+            for (to, recipient_pays_fee) in (0..4).flat_map(|to| [(to, false), (to, true)]) {
+                let outputs = [pay(to, 90_000), pay(1, 20_000)];
+                let owed: u64 = outputs.iter().filter(|o| o.pool == 1).map(|o| o.amount).sum();
+                let select = |closed| {
+                    select_notes(
+                        &notes,
+                        &outputs,
+                        1_000,
+                        false,
+                        recipient_pays_fee,
+                        90_000,
+                        ALL_CHANGE_POOLS,
+                        closed,
+                    )
+                };
+                match select(true) {
+                    Some(sel) => {
+                        assert!(sapling_deposit(&sel, &outputs, recipient_pays_fee) <= 0);
+                        paid += 1;
+                    }
+                    None if select(false).is_some() => {
+                        assert!(held < owed, "refused with {held} held for {owed}");
+                        refused += 1;
+                    }
+                    None => {}
+                }
+            }
+        }
+        assert!(paid > 50 && refused > 50, "paid {paid}, refused {refused}");
     }
 }
