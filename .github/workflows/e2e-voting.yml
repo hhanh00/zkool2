@@ -49,6 +49,8 @@ jobs:
           SEED: "invite couch cloud pave stuff cabbage usual rigid dragon warm cable price fame warfare next swallow worth opera suggest flame patch undo position arctic"
           DESTINATION_ADDRESS: uregtest1ur83jamvhc5pwe8xzlu9d8ur4mxmny385mhlurxh5z00e6vhcf9zk0dncar334n0ucskdya9ytdrvzucprqjrhy7hd6rkklp0q6eyxp5
           BLOCKS: "350"
+          # The tally check counts every ZEC of the funding as Ironwood.
+          SAPLING: "0"
 
       - name: Restore checked-out ZKool GraphQL
         uses: actions/cache/restore@v5

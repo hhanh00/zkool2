@@ -9,10 +9,11 @@ seconds otherwise, for the run's confirmation and anchor waits),
 and checks from its own wallet on the same seed that the Sapling funds
 reached Ironwood.
 
-Sapling can still be funded after Ironwood activates, so unlike
-test_migration.py this runs on the shared UI-test chain. The seed is fixed,
-so on a long-lived chain it carries earlier runs' notes: the checks are
-relative to what the seed held before this run.
+Unlike test_migration.py this runs on the shared UI-test chain. That chain is
+past NU8, where Sapling takes only Sapling funds: the funding wallet holds
+some from example/sh/mine.sh. The seed is fixed, so on a long-lived chain it
+carries earlier runs' notes: the checks are relative to what the seed held
+before this run.
 """
 
 import asyncio

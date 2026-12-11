@@ -15,6 +15,11 @@ BLOCKS=${BLOCKS:-300}
 # requires Ironwood to be active and so cannot run on a pre-activation chain.
 FUND=${FUND:-1}
 
+# How much ZEC of the funding goes to the wallet's Sapling address. NU8 (350 in
+# misc/zebra.toml) lets no other pool pay into Sapling, so tests that need
+# Sapling notes on a chain past it take them from here. Set to 0 for none.
+SAPLING=${SAPLING:-2}
+
 # The pinned bootstrap wallet that pays the funding transaction was released
 # before regtest activated NU7, and would sign it for NU6.3. So the funding is
 # mined below the NU7 activation height in misc/zebra.toml (300), and the rest
@@ -131,16 +136,25 @@ echo "Selected $NOTE_COUNT mature note(s)"
 TOTAL=$(echo "$NOTES" | jq '[.[].value | tonumber] | add')
 echo "Total: $TOTAL"
 
-# Pay
+# Pay. The first recipient pays the fee.
+WALLET_SAPLING=$(gql 'query Address($id: Int!) { addressByAccount(idAccount: $id) { sapling } }' \
+    "$(jq -n --argjson id "$WALLET" '{id: $id}')" | jq -r '.addressByAccount.sapling')
+RECIPIENTS=$(jq -n \
+    --arg addr "$DESTINATION_ADDRESS" \
+    --arg saddr "$WALLET_SAPLING" \
+    --argjson total "$TOTAL" \
+    --argjson sapling "$SAPLING" \
+    '[{address: $addr, amount: ($total - $sapling | tostring)}]
+     + if $sapling > 0 then [{address: $saddr, amount: ($sapling | tostring)}] else [] end')
+
 TXID=$(gql 'mutation Pay($id: Int!, $payment: Payment!) {
     pay(idAccount: $id, payment: $payment)
 }' "$(jq -n \
     --argjson id "$MINER" \
-    --arg addr "$DESTINATION_ADDRESS" \
-    --arg total "$TOTAL" \
+    --argjson recipients "$RECIPIENTS" \
     --argjson thresh "$MATURITY_THRESHOLD" \
     '{id: $id, payment: {
-        recipients: [{address: $addr, amount: $total}],
+        recipients: $recipients,
         recipientPaysFee: true,
         confirmations: $thresh
     }}')" | jq -r '.pay')
