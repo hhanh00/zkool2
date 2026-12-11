@@ -141,7 +141,7 @@ fn spawn_approval_driver() {
 pub async fn ledger_get_ufvk() -> LedgerResult<()> {
     use std::str::FromStr as _;
 
-    use zcash_address::unified::{Encoding as _, Fvk, Ufvk};
+    use zcash_address::unified::{Encoding as _, Fvk, Revision, Ufvk, Uitem};
     use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
     use zip32::AccountId;
 
@@ -158,14 +158,15 @@ pub async fn ledger_get_ufvk() -> LedgerResult<()> {
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("usk derivation failed: {e}")))?;
     let uvk = usk.to_unified_full_viewing_key();
     let items = vec![
-        Fvk::P2pkh(uvk.transparent().unwrap().serialize().try_into().unwrap()),
-        Fvk::Orchard(uvk.orchard().unwrap().to_bytes()),
+        Uitem::Data(Fvk::P2pkh(uvk.p2pkh().unwrap().serialize().try_into().unwrap())),
+        Uitem::Data(Fvk::Orchard(uvk.orchard().unwrap().to_bytes())),
     ];
     let expected = UnifiedFullViewingKey::parse(
-        &Ufvk::try_from_items(items).map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?,
+        &Ufvk::try_from_items(Revision::R0, items).map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?,
     )
     .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?
-    .encode(&network);
+    .encode(&network)
+    .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?;
 
     spawn_approval_driver();
 
@@ -201,7 +202,7 @@ pub async fn ledger_account_import() -> LedgerResult<()> {
     use std::str::FromStr as _;
 
     use sqlx::Connection as _;
-    use zcash_address::unified::Encoding as _;
+    use zcash_address::unified::{Encoding as _, Fvk, Revision, Ufvk, Uitem};
     use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
     use zip32::AccountId;
 
@@ -267,16 +268,18 @@ pub async fn ledger_account_import() -> LedgerResult<()> {
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("usk derivation failed: {e}")))?;
     let uvk = usk.to_unified_full_viewing_key();
     let expected = UnifiedFullViewingKey::parse(
-        &zcash_address::unified::Ufvk::try_from_items(vec![
-            zcash_address::unified::Fvk::Orchard(uvk.orchard().unwrap().to_bytes()),
-            zcash_address::unified::Fvk::P2pkh(
-                uvk.transparent().unwrap().serialize().try_into().unwrap(),
-            ),
-        ])
+        &Ufvk::try_from_items(
+            Revision::R0,
+            vec![
+                Uitem::Data(Fvk::Orchard(uvk.orchard().unwrap().to_bytes())),
+                Uitem::Data(Fvk::P2pkh(uvk.p2pkh().unwrap().serialize().try_into().unwrap())),
+            ],
+        )
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?,
     )
     .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?
-    .encode(&network);
+    .encode(&network)
+    .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?;
 
     println!("db ufvk  : {ufvk}");
     println!("expected : {expected}");
@@ -359,7 +362,7 @@ pub async fn ledger_official_sign() -> LedgerResult<()> {
     let seed = mnemonic.to_seed("");
     let usk = UnifiedSpendingKey::from_seed(&network, &seed, AccountId::try_from(0).unwrap())
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("usk derivation failed: {e}")))?;
-    let tsk = usk.transparent();
+    let tsk = usk.transparent().unwrap();
     let tvk = tsk.to_account_pubkey();
     let (tpk, taddr) = crate::account::derive_transparent_address(&tvk, 0, 0, false)
         .map_err(|e| LedgerError::Anyhow(e))?;
@@ -377,7 +380,7 @@ pub async fn ledger_official_sign() -> LedgerResult<()> {
     // witness at position 0 of an otherwise-empty tree: the siblings are the
     // empty subtrees of each height.
     use incrementalmerkletree::Hashable as _;
-    let fvk = orchard::keys::FullViewingKey::from(usk.orchard());
+    let fvk = orchard::keys::FullViewingKey::from(usk.orchard().unwrap());
     let spend_recipient = fvk.address_at(
         zip32::DiversifierIndex::from(0u32),
         orchard::keys::Scope::External,
@@ -442,15 +445,13 @@ pub async fn ledger_official_sign() -> LedgerResult<()> {
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("add change: {e:?}")))?;
 
     let r = builder
-        .build_for_pczt(UnwrapErr(SysRng), &FeeRule::standard(), |_: &AssetBase| {
-            false
-        })
+        .build_for_pczt(UnwrapErr(SysRng), &FeeRule::standard())
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("build_for_pczt: {e:?}")))?;
     let pczt = Creator::build_from_parts(r.pczt_parts)
         .ok_or_else(|| LedgerError::Protocol("creator returned no pczt".into()))?;
 
-    let (pczt, _) = IoFinalizer::new(pczt)
-        .finalize_io()
+    let pczt = IoFinalizer::new(pczt)
+        .finalize_io(UnwrapErr(SysRng))
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("io finalizer: {e:?}")))?;
 
     let ironwood_index = r.ironwood_meta.spend_action_index(0).unwrap();
@@ -524,7 +525,7 @@ pub async fn ledger_official_sign() -> LedgerResult<()> {
     crate::db::store_account_orchard_vk(
         &mut connection,
         account,
-        &orchard::keys::FullViewingKey::from(usk.orchard()),
+        &orchard::keys::FullViewingKey::from(usk.orchard().unwrap()),
     )
     .await
     .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("{e}")))?;

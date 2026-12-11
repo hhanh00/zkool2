@@ -376,7 +376,7 @@ mod tests {
     use crate::sync::chain_log::{self, NoteRow, TransactionRow};
     use secp256k1::SecretKey;
     use sqlx::Connection;
-    use zcash_transparent::keys::AccountPrivKey;
+    use zcash_keys::keys::transparent::AccountPrivKey;
 
     const T_ADDR: &str = "t1VmmGiyjVNeCjxDZzg7vZmd99WyzVby9yC";
 
@@ -441,8 +441,7 @@ mod tests {
         let id_tx = chain_log::record_transaction(&mut db, 1, &TransactionRow::chain(&[9], 100, 0))
             .await?
             .unwrap();
-        let mut nf = vec![];
-        outpoint().write(&mut nf)?;
+        let nf = chain_log::outpoint_key(&outpoint());
         chain_log::record_note(
             &mut db,
             1,

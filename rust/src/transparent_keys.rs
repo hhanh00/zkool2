@@ -16,7 +16,7 @@
 use anyhow::{anyhow, Result};
 use sqlx::SqliteConnection;
 use zcash_keys::encoding::AddressCodec;
-use zcash_transparent::keys::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
+use zcash_keys::keys::transparent::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
 
 use crate::account::{
     derive_transparent_address, derive_transparent_address_from_ivk, derive_transparent_sk,
@@ -171,7 +171,7 @@ pub(crate) mod tests {
         .unwrap()
         .to_seed("");
         let usk = UnifiedSpendingKey::from_seed(&Network::Main, &seed, AccountId::ZERO).unwrap();
-        let xsk = usk.transparent().clone();
+        let xsk = usk.transparent().unwrap().clone();
         (xsk.to_account_pubkey(), xsk)
     }
 

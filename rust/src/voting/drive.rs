@@ -137,8 +137,10 @@ fn sign_delegation_request(
             message: format!("account spending key derivation failed: {error}"),
         }
     })?;
-    let sk = usk.orchard().clone();
-    let ask = orchard::keys::SpendAuthorizingKey::from(&sk);
+    let sk = usk.orchard().ok_or_else(|| VotingError::InvalidInput {
+        message: "account spending key has no Orchard key".to_string(),
+    })?;
+    let ask = orchard::keys::SpendAuthorizingKey::from(sk);
     let alpha = Option::<halo2_proofs::pasta::pallas::Scalar>::from(
         halo2_proofs::pasta::pallas::Scalar::from_repr(request.alpha),
     )

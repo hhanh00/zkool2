@@ -8,7 +8,7 @@
 
 use orchard;
 use sapling_crypto;
-use zcash_transparent::keys::TransparentKeyScope;
+use zcash_keys::keys::transparent::TransparentKeyScope;
 use zip32;
 
 // ── ScopeExt ──────────────────────────────────────────────────────────────

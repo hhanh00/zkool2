@@ -521,7 +521,7 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
 /// keys are decoded where the address is derived from them.
 fn check_imported_keys(network: &Network, io_account: &IOAccount) -> Result<()> {
     use orchard::keys::{FullViewingKey, IncomingViewingKey, SpendingKey};
-    use zcash_transparent::keys::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
+    use zcash_keys::keys::transparent::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
 
     fn sized<const N: usize>(what: &str, blob: &HexBytes) -> Result<[u8; N]> {
         blob.0

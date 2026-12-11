@@ -182,7 +182,6 @@ async fn main() -> Result<()> {
     } = config;
 
     if let Some(hex) = decode_tx {
-        use zcash_primitives::transaction::OrchardBundle;
         use zcash_primitives::transaction::Transaction;
         use zcash_protocol::consensus::BranchId;
         let bytes = hex::decode(hex.trim())?;
@@ -202,10 +201,7 @@ async fn main() -> Result<()> {
                 eprintln!("Sapling: {}", tx.sapling_bundle().is_some());
                 let oa = tx
                     .orchard_bundle()
-                    .map(|b| match b {
-                        OrchardBundle::OrchardVanilla(b) => b.actions().len(),
-                        OrchardBundle::OrchardZSA(b) => b.actions().len(),
-                    })
+                    .map(|b| b.actions().len())
                     .unwrap_or(0);
                 let iw = tx
                     .ironwood_bundle()

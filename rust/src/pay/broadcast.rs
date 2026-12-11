@@ -13,7 +13,7 @@
 use anyhow::{anyhow, Result};
 use sqlx::{Connection, SqliteConnection};
 use tracing::{error, info, span, Level};
-use zcash_primitives::transaction::{OrchardBundle, Transaction};
+use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::BranchId;
 
 use crate::api::pay::PcztPackage;
@@ -198,10 +198,8 @@ fn spent_nullifiers(tx_bytes: &[u8]) -> Result<Option<Vec<Vec<u8>>>> {
     // in the `nullifier` column, so collect them all and lock the matches.
     let mut nullifiers: Vec<Vec<u8>> = vec![];
     if let Some(tbundle) = tx_data.transparent_bundle() {
-        for v in tbundle.vin.iter() {
-            let mut nf = vec![];
-            v.prevout().write(&mut nf)?;
-            nullifiers.push(nf);
+        for v in tbundle.vin().iter() {
+            nullifiers.push(crate::sync::chain_log::outpoint_key(v.prevout()));
         }
     }
     if let Some(sbundle) = tx_data.sapling_bundle() {
@@ -210,17 +208,8 @@ fn spent_nullifiers(tx_bytes: &[u8]) -> Result<Option<Vec<Vec<u8>>>> {
         }
     }
     if let Some(obundle) = tx_data.orchard_bundle() {
-        match obundle {
-            OrchardBundle::OrchardVanilla(b) => {
-                for v in b.actions().iter() {
-                    nullifiers.push(v.nullifier().to_bytes().to_vec());
-                }
-            }
-            OrchardBundle::OrchardZSA(b) => {
-                for v in b.actions().iter() {
-                    nullifiers.push(v.nullifier().to_bytes().to_vec());
-                }
-            }
+        for v in obundle.actions().iter() {
+            nullifiers.push(v.nullifier().to_bytes().to_vec());
         }
     }
     if let Some(iwbundle) = tx_data.ironwood_bundle() {
@@ -244,7 +233,6 @@ mod tests {
     use tonic::async_trait;
     use zcash_primitives::transaction::{Authorized, TransactionData, TxVersion};
     use zcash_protocol::consensus::BlockHeight;
-    use zcash_protocol::value::Zatoshis;
     use zcash_transparent::bundle::{Bundle, OutPoint, TxIn};
 
     /// A lightwalletd that answers every post with a fixed response.
@@ -296,28 +284,29 @@ mod tests {
     const TXID: &str = "0102030405060708091011121314151617181920212223242526272829303132";
 
     /// A v5 transaction spending one transparent outpoint and nothing else.
-    #[allow(deprecated)] // TxIn has no constructor for a spend
     fn spend_of(outpoint: OutPoint) -> Vec<u8> {
-        let bundle = Bundle {
-            vin: vec![TxIn {
-                prevout: outpoint,
-                script_sig: Default::default(),
-                sequence: 0xffff_ffff,
-            }],
-            vout: vec![],
-            authorization: zcash_transparent::bundle::Authorized,
-        };
+        let bundle = Bundle::from_parts(
+            vec![TxIn::from_parts(
+                outpoint,
+                Default::default(),
+                0xffff_ffff,
+            )],
+            vec![],
+            vec![],
+            vec![],
+            zcash_transparent::bundle::Authorized,
+        );
         let tx = TransactionData::<Authorized>::from_parts(
             TxVersion::V5,
             BranchId::Nu5,
             0,
             BlockHeight::from_u32(0),
-            Zatoshis::ZERO,
             Some(bundle),
             None,
             None,
             None,
         )
+        .unwrap()
         .freeze()
         .unwrap();
         let mut bytes = vec![];
@@ -331,8 +320,7 @@ mod tests {
         let id_tx = chain_log::record_transaction(&mut db, 1, &TransactionRow::chain(&[9], 100, 0))
             .await?
             .unwrap();
-        let mut nf = vec![];
-        outpoint.write(&mut nf)?;
+        let nf = chain_log::outpoint_key(outpoint);
         chain_log::record_note(
             &mut db,
             1,

@@ -15,7 +15,7 @@ use tracing::debug;
 use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec};
 use zcash_note_encryption::note_bytes::NoteBytesData;
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ovk};
-use zcash_primitives::transaction::{components::sapling::zip212_enforcement, OrchardBundle};
+use zcash_primitives::transaction::components::sapling::zip212_enforcement;
 use zcash_protocol::memo::Memo;
 
 use crate::{
@@ -308,7 +308,7 @@ pub async fn decrypt_tx(
     let (height, tx) = client.transaction(network, txid).await?;
 
     // Extract raw ZSA enc_ciphertexts before consuming tx with into_data()
-    let zsa_raw_ciphertexts = tx.zsa_action_enc_ciphertexts.clone();
+    let zsa_raw_ciphertexts = tx.zsa_action_enc_ciphertexts().to_vec();
 
     let tx_data = tx.into_data();
 
@@ -327,10 +327,10 @@ pub async fn decrypt_tx(
     let domain = SaplingDomain::new(zip212_enforcement);
 
     if let Some(bundle) = tx_data.transparent_bundle() {
-        for vin in bundle.vin.iter() {
+        for vin in bundle.vin().iter() {
             fee_manager.add_transparent_input(script_sig_pushes_uncompressed_key(vin.script_sig()));
         }
-        for (vout, output) in bundle.vout.iter().enumerate() {
+        for (vout, output) in bundle.vout().iter().enumerate() {
             fee_manager.add_output(0);
             let address = output
                 .recipient_address()
@@ -477,12 +477,7 @@ pub async fn decrypt_tx(
     }
 
     if let Some(bundle) = tx_data.orchard_bundle() {
-        match bundle {
-            OrchardBundle::OrchardVanilla(b) => {
-                process_orchard_memo!(b, 2, OrchardDomain);
-            }
-            OrchardBundle::OrchardZSA(_) => {}
-        }
+        process_orchard_memo!(bundle, 2, OrchardDomain);
     }
     if let Some(bundle) = tx_data.ironwood_bundle() {
         debug!(
