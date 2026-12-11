@@ -65,7 +65,7 @@ use zcash_keys::{
     address::UnifiedAddress, encoding::AddressCodec as _, keys::UnifiedAddressRequest,
 };
 use zcash_protocol::consensus::Parameters;
-use zcash_transparent::keys::{
+use zcash_keys::keys::transparent::{
     AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _, NonHardenedChildIndex,
     TransparentKeyScope,
 };
@@ -527,7 +527,9 @@ async fn derive_account_keys(
             keys.dindex = dindex;
 
             if pools & POOL_TRANSPARENT != 0 {
-                let tsk = usk.transparent();
+                let tsk = usk
+                    .transparent()
+                    .ok_or_else(|| anyhow!("spending key has no transparent key"))?;
                 let tvk = tsk.to_account_pubkey();
                 let addresses =
                     external_transparent_addrs(network, &tvk, Some(tsk), dindex).await?;
@@ -539,7 +541,9 @@ async fn derive_account_keys(
                 });
             }
             if pools & POOL_SAPLING != 0 {
-                let sxsk = usk.sapling();
+                let sxsk = usk
+                    .sapling()
+                    .ok_or_else(|| anyhow!("spending key has no sapling key"))?;
                 let sxvk = sxsk.to_diversifiable_full_viewing_key();
                 let address = derive_sapling_address(network, &sxvk, dindex);
                 keys.sapling = Some(SaplingKeys {
@@ -550,7 +554,9 @@ async fn derive_account_keys(
                 });
             }
             if pools & (POOL_ORCHARD | POOL_IRONWOOD) != 0 {
-                let oxsk = usk.orchard();
+                let oxsk = usk
+                    .orchard()
+                    .ok_or_else(|| anyhow!("spending key has no orchard key"))?;
                 keys.orchard = Some(OrchardKeys {
                     sk: Some(oxsk.clone()),
                     vk: Some(FullViewingKey::from(oxsk)),
@@ -950,7 +956,7 @@ mod new_account_tests {
         assert!(classify_key(&NETWORK, HwKind::Software, &master_xpub).is_err());
 
         let usk = usk();
-        let sxsk = usk.sapling();
+        let sxsk = usk.sapling().unwrap();
         let sxsk_str = zcash_keys::encoding::encode_extended_spending_key(
             zcash_keys::constants::hrp_sapling_extended_spending_key(NETWORK.network_type()),
             sxsk,
@@ -1048,6 +1054,7 @@ mod new_account_tests {
         // Transparent alone: the external chain's xpub imports the same way.
         let xpub = usk()
             .transparent()
+            .unwrap()
             .to_account_pubkey()
             .derive_external_ivk()
             .unwrap()
@@ -1186,6 +1193,8 @@ mod new_account_tests {
             .unwrap()
             .transparent()
             .unwrap()
+            .legacy()
+            .unwrap()
             .encode(&NETWORK)
     }
 
@@ -1230,6 +1239,44 @@ mod new_account_tests {
             [0u8, 1, 2].iter().all(|p| incoming_rows.iter().any(|r| r.pool == *p)),
             "every pool the account has is listed"
         );
+    }
+
+    /// The index of the Sapling change address comes from the internal key and
+    /// can lie past the account's own. Its amounts are listed all the same.
+    #[tokio::test]
+    async fn sapling_change_past_the_accounts_index_is_listed() {
+        use crate::sync::chain_log::{self, NoteRow, TransactionRow};
+        let mut db = sqlx::SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        crate::db::create_schema(&mut db).await.unwrap();
+        let ufvk = usk().to_unified_full_viewing_key().encode(&NETWORK).unwrap();
+        let account = watch_account(&mut db, ufvk, "full").await;
+        let past = get_account_dindex(&mut db, account).await.unwrap() as i64 + 5;
+        let id_tx =
+            chain_log::record_transaction(&mut db, account, &TransactionRow::chain(&[9], 100, 0))
+                .await
+                .unwrap()
+                .unwrap();
+        for (nullifier, value, diversifier_index) in [(&[1u8], 5000, Some(past)), (&[2], 300, None)] {
+            chain_log::record_note(
+                &mut db,
+                account,
+                &NoteRow {
+                    id_tx,
+                    height: 100,
+                    pool: 1,
+                    scope: Some(1),
+                    nullifier,
+                    value,
+                    diversifier_index,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let stats = crate::db::fetch_shielded_slot_stats(&mut db, account).await.unwrap();
+        let stats: Vec<_> = stats.iter().map(|s| (s.pool, s.scope, s.dindex, s.amount)).collect();
+        assert_eq!(stats, [(1, 1, 0, 5300)]);
     }
 
     /// The full change address carries the transparent receiver of the
@@ -1446,6 +1493,7 @@ mod new_account_tests {
             nu6_2: Some(BlockHeight::from_u32(1)),
             nu6_3: Some(BlockHeight::from_u32(250)),
             nu7: None,
+            nu8: None,
             zsa: None,
             orchard_mode: OrchardMode::Normal,
         })
@@ -1487,7 +1535,7 @@ mod new_account_tests {
         println!("XPUB_CHANGE = {:?}", xpub_at(&format!("m/44'/{coin}'/0'/1")));
 
         let usk = UnifiedSpendingKey::from_seed(&network, &seed, AccountId::ZERO).unwrap();
-        let tsk = usk.transparent();
+        let tsk = usk.transparent().unwrap();
         let tvk = tsk.to_account_pubkey();
         let sk0: [u8; 32] = derive_transparent_sk(tsk, 0, 0).unwrap().try_into().unwrap();
         let sk0 = SecretKey::from_secret_bytes(sk0).unwrap();
@@ -1502,7 +1550,7 @@ mod new_account_tests {
         println!("T0_ADDRESS = {:?}", t0.encode(&network));
         println!("T0_UNCOMPRESSED_ADDRESS = {:?}", t0_uncompressed.encode(&network));
 
-        let sxsk = usk.sapling();
+        let sxsk = usk.sapling().unwrap();
         println!(
             "SAPLING_SK = {:?}",
             zcash_keys::encoding::encode_extended_spending_key(

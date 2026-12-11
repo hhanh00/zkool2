@@ -12,15 +12,15 @@ path = "src/graphql-cli.rs"
 required-features = ["graphql"]
 
 [dependencies]
-zcash-trees = { git = "https://github.com/hhanh00/zcash-trees.git", rev = "dbae0a20aac5c88105c920da9fc4dcece35b58f0" }
+zcash-trees = { git = "https://github.com/hhanh00/zcash-trees.git", rev = "770a3951df43490981cfd32b1a6d0177fa92486b" }
 # Fork of upstream v5.4.1 (branch merge/upstream-v5.4.1): the zakura-wallet-lib
 # facade is dropped and the ZSA Orchard adaptations live there. 5.4.1 accepts
 # a round snapshotted on the NU7 branch; 5.1.0 accepted NU6.3 only. Kept in the
 # build although zkool's voting modules are cut out, so dependency breakage
 # surfaces now rather than at re-enable time.
-zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "d636ca4366d93d4800ff78a3d549f7232482c2f0", default-features = false, features = ["lrz"] }
+zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "5677e9ee55161ad851f8f7319f3a4f7d3e77d204", default-features = false, features = ["lrz"] }
 # Tree-sync HTTP transport from the same pinned revision as zcash_voting.
-vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "d636ca4366d93d4800ff78a3d549f7232482c2f0", default-features = false }
+vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "5677e9ee55161ad851f8f7319f3a4f7d3e77d204", default-features = false }
 # Round binding hotkey secrets are zeroized on drop.
 zeroize = "1"
 flutter_rust_bridge = { version = "=2.12.0", optional = true }
@@ -90,20 +90,20 @@ tower = "0.5"
 qrcode = "0.14.1"
 raptorq = "=2.0.0"
 
-orchard = {version = "0.16", features = ["unstable-frost"]}
-pczt = {version = "0.10", features = ["zcp-builder", "io-finalizer", "prover", "signer", "spend-finalizer", "tx-extractor", "transparent", "sapling", "orchard", "zip-233", "zsa"]}
-zcash_address = "0.14"
-zcash_encoding = "0.5"
-zcash_keys = {version = "0.17", features = ["sapling", "orchard", "transparent-inputs"]}
+orchard = {version = "0.17.0-pre.0", features = ["unstable-frost"]}
+pczt = {version = "0.10", features = ["zcp-builder", "io-finalizer", "prover", "signer", "spend-finalizer", "tx-extractor", "transparent", "sapling", "orchard", "zsa"]}
+zcash_address = "0.15.0-pre.0"
+zcash_encoding = "0.6.0-pre.0"
+zcash_keys = {version = "0.18.0-pre.0", features = ["sapling", "orchard", "transparent-inputs"]}
 zcash_note_encryption = "0.5.1"
 # Batched Orchard and Ironwood key agreement for trial decryption (the
 # `zakura-udon` feature). Variable-time in the incoming viewing key.
 zakura-udon = { version = "0.3", optional = true }
-zcash_primitives = {version = "0.31", features = ["transparent-inputs", "zsa", "non-standard-fees"]}
-zcash_proofs = {version = "0.31", features = ["download-params"]}
-zcash_protocol = {version = "0.11", features = ["local-consensus"]}
-zcash_script = "0.6"
-zcash_transparent = {version = "0.11", features = ["transparent-inputs"]}
+zcash_primitives = {version = "0.32.0-pre.0", features = ["transparent-inputs", "zsa", "non-standard-fees"]}
+zcash_proofs = {version = "0.32.0-pre.0", features = ["download-params"]}
+zcash_protocol = {version = "0.12.0-pre.1", features = ["local-consensus"]}
+zcash_script = "0.7.0-pre.0"
+zcash_transparent = {version = "0.13.0-pre.0", features = ["transparent-inputs"]}
 zip321 = "0.10"
 
 frost-rerandomized = "2.1.0"
@@ -131,7 +131,7 @@ halo2_proofs = "0.4"
 jubjub = "0.11"
 ripemd = "0.1"
 rustls = {version = "0.23", default-features = false, features = ["ring"]}
-sapling-crypto = "0.9"
+sapling-crypto = "0.10.0-pre.0"
 secp256k1 = "0.33"
 sha2 = "0.10"
 tonic = {version = "0.14.0", features = ["tls-webpki-roots"]}

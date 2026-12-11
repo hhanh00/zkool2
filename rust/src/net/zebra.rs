@@ -20,7 +20,6 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_rustls::TlsConnector;
 use webpki_roots::TLS_SERVER_ROOTS;
-use zcash_primitives::transaction::OrchardBundle;
 use zcash_primitives::{block::BlockHeader, transaction::Transaction};
 
 use byteorder::{ReadBytesExt, LE};
@@ -437,12 +436,7 @@ pub fn parse_block(
         }
         let mut actions = vec![];
         if let Some(orchard_bundle) = tx_data.orchard_bundle() {
-            match orchard_bundle {
-                OrchardBundle::OrchardVanilla(b) => push_actions!(b, actions),
-                OrchardBundle::OrchardZSA(_b) => {
-                    // TODO: ZSA compact action extraction
-                }
-            }
+            push_actions!(orchard_bundle, actions);
         }
         let mut ironwood_actions = vec![];
         if let Some(ironwood_bundle) = tx_data.ironwood_bundle() {

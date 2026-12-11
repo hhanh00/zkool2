@@ -29,6 +29,7 @@ use anyhow::{anyhow, ensure, Result};
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqliteConnection, Transaction};
 use tracing::debug;
 use zcash_protocol::consensus::{NetworkUpgrade, Parameters};
+use zcash_transparent::bundle::OutPoint;
 use zcash_trees::types::{BlockHeader, Issuance};
 
 use crate::account::has_pool;
@@ -92,6 +93,11 @@ pub enum NoteKey<'a> {
     /// Shielded nullifier or transparent outpoint.
     Nullifier(&'a [u8]),
     Cmx(&'a [u8]),
+}
+
+/// The key of a transparent note: the outpoint as a transaction encodes it.
+pub fn outpoint_key(outpoint: &OutPoint) -> Vec<u8> {
+    [&outpoint.hash()[..], &outpoint.n().to_le_bytes()].concat()
 }
 
 #[derive(Clone, Debug)]

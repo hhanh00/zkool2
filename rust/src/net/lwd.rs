@@ -123,7 +123,7 @@ impl LwdServer for GRPCClient {
                     let has_tb = tx.transparent_bundle().is_some();
                     let (n_vin, n_vout) = tx
                         .transparent_bundle()
-                        .map(|tb| (tb.vin.len(), tb.vout.len()))
+                        .map(|tb| (tb.vin().len(), tb.vout().len()))
                         .unwrap_or((0, 0));
                     debug!(
                         "LWD raw_tx: height={} branch_id={:?} txid={} size={} has_transparent={} n_vin={} n_vout={} raw_hex_first120={}",

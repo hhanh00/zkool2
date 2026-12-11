@@ -28,7 +28,6 @@ use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
 use zcash_note_encryption::Domain;
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, default_tx_expiry_delta},
-    txid::{to_txid, TxIdDigester},
     TxId,
 };
 use zcash_proofs::prover::LocalTxProver;
@@ -1013,7 +1012,7 @@ pub(crate) fn assemble_pczt(
                     // O->O self-send: use change output to avoid dummy-spend
                     // fee inflation (Orchard V3 disables cross-address transfers).
                     if let Some(ref fvk) = ovk {
-                        builder.add_orchard_change_output::<Infallible>(
+                        builder.add_orchard_change_output_with_asset::<Infallible>(
                             fvk.clone(),
                             Some(fvk.to_ovk(Scope::External)),
                             to,
@@ -1025,7 +1024,7 @@ pub(crate) fn assemble_pczt(
                         anyhow::bail!("No orchard key for migration change output");
                     }
                 } else {
-                    builder.add_orchard_output::<Infallible>(
+                    builder.add_orchard_output_with_asset::<Infallible>(
                         ovk.as_ref().map(|ovk| ovk.to_ovk(Scope::External)),
                         to,
                         value,
@@ -1077,7 +1076,6 @@ pub(crate) fn assemble_pczt(
                             Some(fvk.to_ovk(Scope::External)),
                             to,
                             Zatoshis::const_from_u64(change),
-                            AssetBase::zatoshi(),
                             MemoBytes::empty(),
                         )?;
                     } else {
@@ -1088,7 +1086,6 @@ pub(crate) fn assemble_pczt(
                         ovk.as_ref().map(|ovk| ovk.to_ovk(Scope::External)),
                         to,
                         Zatoshis::const_from_u64(change),
-                        AssetBase::zatoshi(),
                         MemoBytes::empty(),
                     )?;
                 }
@@ -1124,11 +1121,7 @@ pub(crate) fn assemble_pczt(
         builder.set_zsa_builder(zsa);
     }
 
-    let r = builder.build_for_pczt(
-        UnwrapErr(SysRng),
-        &fee_rule(cost_per_action),
-        |_asset: &AssetBase| false,
-    )?;
+    let r = builder.build_for_pczt(UnwrapErr(SysRng), &fee_rule(cost_per_action))?;
     let sapling_meta = &r.sapling_meta;
     let ironwood_meta = &r.ironwood_meta;
 
@@ -1204,19 +1197,17 @@ pub(crate) fn assemble_pczt(
         pczt
     };
 
-    let (pczt, shielded_sighash) = IoFinalizer::new(pczt)
-        .finalize_io(UnwrapErr(SysRng))
-        .unwrap();
-    info!("IO Finalized");
-
-    // Issuer phase 2: sign the issue bundle
+    let finalizer = IoFinalizer::new(pczt);
     let pczt = if let Some(info) = issuance {
+        let (pczt, shielded_sighash) = finalizer.finalize_io_zsa(UnwrapErr(SysRng)).unwrap();
+        // Issuer phase 2: sign the issue bundle
         Issuer::new(pczt)
             .sign(&info.isk, shielded_sighash)
             .map_err(|e| anyhow!("Issuer (phase 2/sign) failed: {e:?}"))?
     } else {
-        pczt
+        finalizer.finalize_io(UnwrapErr(SysRng)).unwrap()
     };
+    info!("IO Finalized");
 
     let orchard_indices = pczt
         .orchard()
@@ -1266,12 +1257,8 @@ fn encode_memo(recipient: &Recipient) -> Result<Option<MemoBytes>> {
 /// cannot change it. Building the same payment again gives a new txid.
 pub fn pczt_txid(package: &PcztPackage) -> Result<TxId> {
     let pczt = Pczt::parse(&package.pczt).map_err(|error| anyhow!("invalid PCZT: {error:?}"))?;
-    let effects = pczt
-        .into_effects()
-        .map_err(|error| anyhow!("the PCZT's effects are not final: {error:?}"))?;
-    let digests = effects.digest(TxIdDigester);
-    to_txid(effects.version(), effects.consensus_branch_id(), &digests)
-        .ok_or_else(|| anyhow!("a transaction before v5 has no txid until it is signed"))
+    pczt.txid()
+        .map_err(|error| anyhow!("the PCZT has no final txid: {error:?}"))
 }
 
 pub async fn extract_transaction(package: &PcztPackage) -> Result<Vec<u8>> {
@@ -1323,6 +1310,7 @@ impl TryFromAddress for MyTransparentAddress {
     ) -> std::result::Result<Self, ConversionError<Self::Error>> {
         let ua = UnifiedAddress::try_from(data).unwrap();
         ua.transparent()
+            .and_then(|receiver| receiver.legacy())
             .map(|v| MyTransparentAddress(*v))
             .ok_or(ConversionError::User(()))
     }

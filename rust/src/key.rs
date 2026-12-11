@@ -13,10 +13,8 @@ use zcash_keys::{
     keys::{UnifiedFullViewingKey, UnifiedIncomingViewingKey},
 };
 use zcash_protocol::consensus::Parameters as _;
-use zcash_transparent::{
-    address::TransparentAddress,
-    keys::{AccountPubKey, IncomingViewingKey as _},
-};
+use zcash_keys::keys::transparent::{AccountPubKey, IncomingViewingKey as _};
+use zcash_transparent::address::TransparentAddress;
 
 use crate::{
     bip38,

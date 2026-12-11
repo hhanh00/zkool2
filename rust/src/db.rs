@@ -25,7 +25,7 @@ use zcash_keys::{
 };
 use zcash_protocol::consensus::NetworkUpgrade;
 use zcash_protocol::consensus::Parameters;
-use zcash_transparent::keys::{
+use zcash_keys::keys::transparent::{
     AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _,
 };
 
@@ -2436,25 +2436,31 @@ pub struct ShieldedSlotStats {
 
 /// Batch query: tx stats for ALL shielded address slots (Sapling + Orchard).
 /// Groups notes+spends by (pool, scope, diversifier_index).
+///
+/// Sapling change is all on one address, whose index comes from the internal
+/// key and can lie past the account's own, where the list has no row. It is
+/// counted at index 0, where notes stored before that index was known are.
 pub async fn fetch_shielded_slot_stats(
     connection: &mut SqliteConnection,
     account: u32,
 ) -> Result<Vec<ShieldedSlotStats>> {
     let rows = sqlx::query(
-        "SELECT sub.pool, sub.scope, sub.diversifier_index,
+        "SELECT sub.pool, sub.scope, sub.dindex,
                 SUM(sub.value), COUNT(sub.tx), COALESCE(MAX(t.time), 0)
         FROM (
-            SELECT pool, scope, diversifier_index, tx, value
+            SELECT pool, scope, tx, value,
+                IIF(pool = 1 AND scope = 1, 0, diversifier_index) AS dindex
             FROM notes WHERE account = ?1 AND pool IN (1, 2) AND id_asset IS NULL
             UNION ALL
-            SELECT n.pool, n.scope, n.diversifier_index, s.tx, s.value
+            SELECT n.pool, n.scope, s.tx, s.value,
+                IIF(n.pool = 1 AND n.scope = 1, 0, n.diversifier_index)
             FROM spends s
             JOIN notes n ON s.id_note = n.id_note AND s.account = n.account
             WHERE s.pool IN (1, 2) AND n.account = ?1 AND n.id_asset IS NULL
         ) sub
         JOIN transactions t ON t.id_tx = sub.tx AND t.account = ?1
-        GROUP BY sub.pool, sub.scope, sub.diversifier_index
-        ORDER BY sub.pool, sub.scope, sub.diversifier_index",
+        GROUP BY sub.pool, sub.scope, sub.dindex
+        ORDER BY sub.pool, sub.scope, sub.dindex",
     )
     .bind(account)
     .map(|row: SqliteRow| {

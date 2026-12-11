@@ -22,7 +22,7 @@ use sqlx::SqliteConnection;
 use zcash_address::unified::{Encoding as _, Ivk, Revision, Uitem, Uivk};
 use zcash_keys::encoding::{encode_extended_full_viewing_key, encode_extended_spending_key};
 use zcash_protocol::consensus::Parameters as _;
-use zcash_transparent::keys::IncomingViewingKey as _;
+use zcash_keys::keys::transparent::IncomingViewingKey as _;
 
 use crate::{
     api::{
@@ -371,7 +371,7 @@ mod tests {
     use secp256k1::PublicKey;
     use sqlx::Connection as _;
     use zcash_keys::keys::UnifiedSpendingKey;
-    use zcash_transparent::keys::NonHardenedChildIndex;
+    use zcash_keys::keys::transparent::NonHardenedChildIndex;
     use zip32::AccountId;
 
     const MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -428,7 +428,7 @@ mod tests {
     fn sapling_sk_string() -> String {
         encode_extended_spending_key(
             zcash_keys::constants::hrp_sapling_extended_spending_key(NETWORK.network_type()),
-            usk().sapling(),
+            usk().sapling().unwrap(),
         )
     }
 
@@ -436,7 +436,7 @@ mod tests {
     fn sapling_vk_string() -> String {
         encode_extended_full_viewing_key(
             zcash_keys::constants::hrp_sapling_extended_full_viewing_key(NETWORK.network_type()),
-            &usk().sapling().to_extended_full_viewing_key(),
+            &usk().sapling().unwrap().to_extended_full_viewing_key(),
         )
     }
 
@@ -451,6 +451,7 @@ mod tests {
     fn external_sk(index: u32) -> SecretKey {
         usk()
             .transparent()
+            .unwrap()
             .derive_external_secret_key(NonHardenedChildIndex::from_index(index).unwrap())
             .unwrap()
     }
@@ -484,7 +485,7 @@ mod tests {
         assert_eq!(xpub.attrs().depth, 3);
         assert_eq!(
             xpub.public_key().serialize(),
-            usk().transparent().to_account_pubkey().serialize()[32..]
+            usk().transparent().unwrap().to_account_pubkey().serialize()[32..]
         );
 
         // Every stored address, external then change, with its WIF and key.
@@ -587,7 +588,7 @@ mod tests {
         let decoded = zcash_keys::keys::UnifiedFullViewingKey::decode(&NETWORK, ufvk).unwrap();
         assert_eq!(
             decoded.sapling().unwrap().to_bytes(),
-            usk().sapling().to_diversifiable_full_viewing_key().to_bytes()
+            usk().sapling().unwrap().to_diversifiable_full_viewing_key().to_bytes()
         );
         assert!(decoded.p2pkh().is_none() && decoded.orchard().is_none());
     }

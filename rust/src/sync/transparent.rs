@@ -137,15 +137,14 @@ pub(crate) async fn transparent_sync(
                             debug!(
                                 "transparent_sync: tx {} has transparent bundle: {} vins, {} vouts",
                                 transaction.txid(),
-                                transparent_bundle.vin.len(),
-                                transparent_bundle.vout.len()
+                                transparent_bundle.vin().len(),
+                                transparent_bundle.vout().len()
                             );
 
-                            let vins = &transparent_bundle.vin;
+                            let vins = transparent_bundle.vin();
                             for vin in vins.iter() {
                                 // The "nullifier" of a transparent input is the outpoint
-                                let mut nf = vec![];
-                                vin.prevout().write(&mut nf)?;
+                                let nf = chain_log::outpoint_key(vin.prevout());
 
                                 let row =
                                     chain_log::find_note(&mut db_tx, *account, NoteKey::Nullifier(&nf))
@@ -175,7 +174,7 @@ pub(crate) async fn transparent_sync(
                                 }
                             }
 
-                            let vouts = &transparent_bundle.vout;
+                            let vouts = transparent_bundle.vout();
                             for (i, vout) in vouts.iter().enumerate() {
                                 let vout_value = vout.value().into_u64();
                                 if let Some(vout_addr) = vout.recipient_address() {

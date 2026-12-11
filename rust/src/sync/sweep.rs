@@ -184,7 +184,6 @@ mod tests {
     use tonic::async_trait;
     use zcash_primitives::transaction::{Transaction, TransactionData, TxVersion};
     use zcash_protocol::consensus::{BlockHeight, BranchId};
-    use zcash_protocol::value::Zatoshis;
 
     /// A lightwalletd that knows which addresses have history and nothing else.
     struct UsedAddresses(HashSet<String>);
@@ -195,12 +194,12 @@ mod tests {
             BranchId::Nu5,
             0,
             BlockHeight::from_u32(0),
-            Zatoshis::ZERO,
             None,
             None,
             None,
             None,
         )
+        .unwrap()
         .freeze()
         .unwrap()
     }

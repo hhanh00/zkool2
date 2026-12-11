@@ -322,14 +322,11 @@ pub(super) async fn load_pczt_pkg(connection: &mut SqliteConnection) -> Result<P
 }
 
 pub(super) fn get_sighash(pczt: pczt::Pczt) -> Vec<u8> {
-    use zcash_primitives::transaction::sighash::{PrecomputedSighashData, SignableInput};
-    let tx = pczt.into_effects().unwrap();
-    // Selects the v5, v6 or ZSA signature hash from the transaction itself.
-    let sighash_data =
-        PrecomputedSighashData::new_zip244(tx).expect("a PCZT holds a v5 or later transaction");
-    sighash_data
-        .signature_hash(&SignableInput::Shielded)
-        .as_ref()
+    // The signer selects the v5, v6 or ZSA signature hash from the transaction itself.
+    pczt::roles::signer::Signer::new(pczt)
+        .unwrap()
+        .shielded_sighash()
+        .expect("a v5 or v6 transaction has one shielded sighash")
         .to_vec()
 }
 

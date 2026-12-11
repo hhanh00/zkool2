@@ -576,7 +576,9 @@ pub fn broadcast_sk(network: &Network, addresses: &[String]) -> Result<SpendingK
     let mnemonic = Mnemonic::from_str(&broadcast_seed(addresses))?;
     let seed = mnemonic.to_seed("");
     let usk = UnifiedSpendingKey::from_seed(network, &seed, AccountId::ZERO)?;
-    Ok(usk.orchard().clone())
+    usk.orchard()
+        .cloned()
+        .context("spending key has no orchard key")
 }
 
 /// The broadcast account of one signing session: a child of the group's
@@ -604,7 +606,9 @@ pub fn session_broadcast_sk(
         .update(txid)
         .finalize();
     let usk = UnifiedSpendingKey::from_seed(network, seed.as_bytes(), AccountId::ZERO)?;
-    Ok(usk.orchard().clone())
+    usk.orchard()
+        .cloned()
+        .context("spending key has no orchard key")
 }
 
 #[cfg(test)]

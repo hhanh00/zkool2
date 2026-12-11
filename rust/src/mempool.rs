@@ -12,8 +12,7 @@ use tokio_util::sync::CancellationToken;
 use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::transaction::{
-    components::sapling::zip212_enforcement, Authorized, OrchardBundle, Transaction,
-    TransactionData,
+    components::sapling::zip212_enforcement, Authorized, Transaction, TransactionData,
 };
 use zcash_protocol::memo::Memo;
 use zcash_transparent::address::TransparentAddress;
@@ -184,9 +183,8 @@ pub async fn decode_raw_transaction(
     let mut notes = vec![];
 
     if let Some(tbundle) = tx_data.transparent_bundle() {
-        for v in tbundle.vin.iter() {
-            let mut nf = vec![];
-            v.prevout().write(&mut nf)?;
+        for v in tbundle.vin().iter() {
+            let nf = crate::sync::chain_log::outpoint_key(v.prevout());
             let spent_amount = sqlx::query(
                 "SELECT a.id_account, a.name, n.value, n.pool, n.scope, n.diversifier, m.memo_text
                 FROM notes n
@@ -210,7 +208,7 @@ pub async fn decode_raw_transaction(
             .await?;
             notes.extend(spent_amount);
         }
-        for v in tbundle.vout.iter() {
+        for v in tbundle.vout().iter() {
             if let Some(vout_address) = v.recipient_address() {
                 if let Some((account, name, _)) = tkeys.iter().find(|(_, _, a)| a == &vout_address)
                 {
@@ -344,14 +342,7 @@ pub async fn decode_raw_transaction(
     }
 
     if let Some(obundle) = tx_data.orchard_bundle() {
-        match obundle {
-            OrchardBundle::OrchardVanilla(b) => {
-                process_orchard_bundle!(b, 2, OrchardDomain);
-            }
-            OrchardBundle::OrchardZSA(_b) => {
-                // TODO: ZSA mempool processing
-            }
-        }
+        process_orchard_bundle!(obundle, 2, OrchardDomain);
     }
     if let Some(iwbundle) = tx_data.ironwood_bundle() {
         process_orchard_bundle!(iwbundle, 3, IronwoodDomain);
