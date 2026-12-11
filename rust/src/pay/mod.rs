@@ -12,7 +12,7 @@ use sqlx::SqliteConnection;
 use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
 use zcash_note_encryption::Domain;
 use zcash_protocol::consensus::BranchId;
-use zcash_transparent::address::TransparentAddress;
+use zcash_transparent::{address::TransparentAddress, bundle::pq};
 
 pub mod broadcast;
 pub use broadcast::{
@@ -105,7 +105,7 @@ impl InputNote {
     }
 }
 
-use zcash_address::unified::Receiver;
+use zcash_address::unified::{PqP2shReceiver, PqScheme, Receiver};
 
 /// A single receiver alternative within a decomposed recipient.
 /// Stores the raw `Receiver` to avoid wasteful encode→decode round-trips.
@@ -148,6 +148,16 @@ fn orchard_asset_name(proprietary: &BTreeMap<String, Vec<u8>>, asset: Option<Ass
             Some(asset) if asset != AssetBase::zatoshi() => hex::encode(&asset.to_bytes()[..8]),
             _ => "ZEC".to_string(),
         })
+}
+
+/// The unified address whose only receiver is the one `output` pays. This is
+/// not always the address the sender was given: that one may carry an expiry.
+pub fn pq_output_address<V>(output: &pq::Output<V>) -> UnifiedAddress {
+    let receiver = PqP2shReceiver::from_parts(
+        PqScheme::from_u8(output.scheme().to_byte()),
+        *output.commitment().as_bytes(),
+    );
+    UnifiedAddress::from_pq_p2sh_receiver(None, receiver, None, None)
 }
 
 /// The user-facing address of a shielded PCZT output: the user address set by
@@ -247,6 +257,36 @@ impl TxPlan {
                         asset_name: "ZEC".to_string(),
                     });
                     fee -= o.value().into_u64() as i64;
+                }
+                for i in bundle.pq_inputs().iter() {
+                    let value = i.coin().value().into_u64();
+                    inputs.push(TxPlanIn {
+                        pool: 0,
+                        amount: Some(value),
+                        asset_name: "ZEC".to_string(),
+                    });
+                    fee += value as i64;
+                }
+                for o in bundle.pq_outputs().iter() {
+                    let value = o.txout().value().into_u64();
+                    let paid = pq_output_address(o.txout());
+                    // The address the sender was given, as long as it is the
+                    // one this output really pays.
+                    let address = o
+                        .user_address()
+                        .filter(|address| {
+                            UnifiedAddress::decode(network, address)
+                                .is_ok_and(|given| given.pq_p2sh() == paid.pq_p2sh())
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| paid.encode(network));
+                    outputs.push(TxPlanOut {
+                        pool: 0,
+                        amount: value,
+                        address,
+                        asset_name: "ZEC".to_string(),
+                    });
+                    fee -= value as i64;
                 }
                 Ok::<_, pczt::roles::verifier::TransparentError<()>>(())
             })

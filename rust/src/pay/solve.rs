@@ -48,6 +48,8 @@ pub(super) struct Output {
     /// Asset index: 0 = ZEC, 1+ = ZSA asset. Only notes of the same
     /// asset_index can satisfy this output.
     pub asset_index: u8,
+    /// Transparent only: the ZIP 317 size of the output, in bytes.
+    pub t_size: u64,
 }
 
 /// Result of a successful coin-selection run.
@@ -98,6 +100,7 @@ struct Context<'a> {
     asset_output_amounts: Vec<u64>, // required output amount per asset (index 0 = ZEC)
     output_amounts: [u64; N_POOLS], // output value per pool (zats)
     n_outputs: [u32; N_POOLS], // number of fixed recipient outputs per pool
+    t_out_size: u64,   // ZIP 317 size of the fixed transparent outputs (bytes)
     orchard_asset_outputs: Vec<u32>, // fixed Orchard recipient outputs per asset
     f_unit: u64,       // COST_PER_ACTION (5000)
     migration: bool,   // orchard fee = inputs+outputs instead of max
@@ -167,8 +170,10 @@ impl BudgetTracker {
 ///
 /// `orchard_actions` overrides the ordinary global input/output maximum for
 /// ZSA bundles, whose spends and outputs must instead be paired per asset.
+#[allow(clippy::too_many_arguments)]
 fn compute_fee(
     t_in_size: u64,
+    t_out_size: u64,
     n_inputs: &[u32; N_POOLS],
     n_outputs: &[u32; N_POOLS],
     change_pool: u8,
@@ -180,10 +185,12 @@ fn compute_fee(
     let mut n_outs = *n_outputs;
     n_outs[cp] = n_outs[cp].saturating_add(1); // ZEC change output
 
-    // Transparent: max(ceil(input bytes / 150), outputs), no padding
+    // Transparent: max(ceil(input bytes / 150), ceil(output bytes / 34)), no
+    // padding. Transparent change is always P2PKH.
+    let t_change_size = if cp == 0 { super::fee::P2PKH_OUTPUT_SIZE } else { 0 };
     let t = t_in_size
         .div_ceil(super::fee::P2PKH_INPUT_SIZE)
-        .max(n_outs[0] as u64);
+        .max((t_out_size + t_change_size).div_ceil(super::fee::P2PKH_OUTPUT_SIZE));
 
     // Sapling: if any activity, max(inputs, outputs, 2)
     let s: u64 = if n_inputs[1] > 0 || n_outs[1] > 0 {
@@ -302,6 +309,7 @@ fn adds_to_sapling(state: &State, ctx: &Context, change_pool: u8, change: u64, f
 fn fee_for_change_pool(state: &State, ctx: &Context, change_pool: u8) -> u64 {
     compute_fee(
         state.t_in_size,
+        ctx.t_out_size,
         &state.n_inputs,
         &ctx.n_outputs,
         change_pool,
@@ -643,6 +651,7 @@ pub(super) fn select_notes(
     // ---- 2. Build output aggregates ---------------------------------------
     let mut output_amounts = [0u64; N_POOLS];
     let mut n_outputs = [0u32; N_POOLS];
+    let mut t_out_size = 0u64;
     let mut output_sum = 0u64;
 
     // Derive n_assets and per-asset output amounts from outputs
@@ -655,6 +664,9 @@ pub(super) fn select_notes(
         if p < N_POOLS {
             output_amounts[p] = output_amounts[p].saturating_add(o.amount);
             n_outputs[p] = n_outputs[p].saturating_add(1);
+            if p == 0 {
+                t_out_size = t_out_size.saturating_add(o.t_size);
+            }
             if p == 2 {
                 orchard_asset_outputs[o.asset_index as usize] =
                     orchard_asset_outputs[o.asset_index as usize].saturating_add(1);
@@ -684,6 +696,7 @@ pub(super) fn select_notes(
         asset_output_amounts,
         output_amounts,
         n_outputs,
+        t_out_size,
         orchard_asset_outputs,
         f_unit,
         migration,
@@ -849,6 +862,7 @@ pub(super) fn select_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pay::fee::P2PKH_OUTPUT_SIZE;
 
     #[test]
     fn test_select_notes_basic() {
@@ -909,11 +923,13 @@ mod tests {
                 pool: 1,
                 amount: 150_000,
                 asset_index: 0,
+                t_size: P2PKH_OUTPUT_SIZE,
             },
             Output {
                 pool: 2,
                 amount: 100_000,
                 asset_index: 0,
+                t_size: P2PKH_OUTPUT_SIZE,
             },
         ];
 
@@ -970,6 +986,7 @@ mod tests {
             pool: 2,
             amount: 500_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
         let f_unit = 5_000u64;
 
@@ -1003,6 +1020,7 @@ mod tests {
             pool: 2,
             amount: 1,
             asset_index: 1,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
 
         let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
@@ -1043,6 +1061,7 @@ mod tests {
             pool: 2,
             amount: 150_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
         let f_unit = 5_000u64;
 
@@ -1096,6 +1115,7 @@ mod tests {
             pool: 2,
             amount: 150_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
         let f_unit = 5_000u64;
 
@@ -1126,6 +1146,7 @@ mod tests {
             pool: 2,
             amount: 1_000_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
         let f_unit = 5_000u64;
 
@@ -1163,6 +1184,7 @@ mod tests {
                 pool: 0,
                 amount: 150_000,
                 asset_index: 0,
+                t_size: P2PKH_OUTPUT_SIZE,
             }];
             select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
                 .expect("feasible")
@@ -1182,7 +1204,7 @@ mod tests {
         // Total logical = max(2+3,2) = 5, fee = 25000
         let n_inputs: [u32; 4] = [0, 2, 1, 0];
         let n_outputs: [u32; 4] = [0, 1, 2, 0];
-        let fee = compute_fee(0, &n_inputs, &n_outputs, 2, 5_000, false, None);
+        let fee = compute_fee(0, 0, &n_inputs, &n_outputs, 2, 5_000, false, None);
         // With change in pool 2: n_outputs[2] becomes 3
         // Sapling: max(2,1,2) = 2
         // Orchard: max(1,3,2) = 3
@@ -1201,6 +1223,7 @@ mod tests {
             asset_output_amounts: vec![0, 1_000],
             output_amounts: [0, 0, 1_000, 0],
             n_outputs: [0, 0, 1, 0],
+            t_out_size: 0,
             orchard_asset_outputs: vec![0, 1],
             f_unit: 5_000,
             migration: false,
@@ -1254,6 +1277,7 @@ mod tests {
             pool: 2,
             amount: 1_000,
             asset_index: 1,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
 
         let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
@@ -1274,6 +1298,7 @@ mod tests {
             asset_output_amounts: vec![40_000],
             output_amounts: [40_000, 0, 0, 0],
             n_outputs: [2, 0, 0, 0],
+            t_out_size: 2 * P2PKH_OUTPUT_SIZE,
             orchard_asset_outputs: vec![0],
             f_unit: 5_000,
             migration: false,
@@ -1313,6 +1338,7 @@ mod tests {
             asset_output_amounts: vec![40_000],
             output_amounts: [40_000, 0, 0, 0],
             n_outputs: [2, 0, 0, 0],
+            t_out_size: 2 * P2PKH_OUTPUT_SIZE,
             orchard_asset_outputs: vec![0],
             f_unit: 5_000,
             migration: false,
@@ -1372,6 +1398,7 @@ mod tests {
             pool: 1,
             amount: 250_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
 
         let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
@@ -1410,11 +1437,13 @@ mod tests {
                 pool: 1,
                 amount: 700_000,
                 asset_index: 0,
+                t_size: P2PKH_OUTPUT_SIZE,
             },
             Output {
                 pool: 2,
                 amount: 300_000,
                 asset_index: 0,
+                t_size: P2PKH_OUTPUT_SIZE,
             },
         ];
 
@@ -1450,6 +1479,7 @@ mod tests {
             pool: 2,
             amount: 1_000_000,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }];
 
         assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false).is_none());
@@ -1470,6 +1500,7 @@ mod tests {
             pool,
             amount,
             asset_index: 0,
+            t_size: P2PKH_OUTPUT_SIZE,
         }
     }
 

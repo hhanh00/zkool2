@@ -23,11 +23,18 @@ use rand_core::UnwrapErr;
 use sapling_crypto::PaymentAddress;
 use sqlx::{sqlite::SqliteRow, Row, SqliteConnection};
 use tracing::{event, info, span, Level};
-use zcash_address::{unified::Receiver, ConversionError, TryFromAddress, ZcashAddress};
-use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
+use zcash_address::{
+    unified::{PqP2shReceiver, Receiver},
+    ConversionError, TryFromAddress, ZcashAddress,
+};
+use zcash_keys::{
+    address::{TransparentReceiver, UnifiedAddress},
+    encoding::AddressCodec as _,
+};
 use zcash_note_encryption::Domain;
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, default_tx_expiry_delta},
+    fees::transparent::OutputView as _,
     TxId, TxVersion,
 };
 use zcash_proofs::prover::LocalTxProver;
@@ -40,7 +47,7 @@ use zcash_protocol::{PoolType, ShieldedPool};
 use zcash_transparent::{
     address::TransparentAddress,
     builder::{SpendInfo, TransparentInputInfo},
-    bundle::TxOut,
+    bundle::{pq, TxOut},
     pczt::Bip32Derivation,
 };
 use zip321::{Payment, TransactionRequest};
@@ -143,6 +150,7 @@ fn build_zsa_builder(info: &IssuanceInfo, oaddress: orchard::Address) -> Result<
 /// - Pre-ironwood: Ironwood removed → max S/O
 /// - Post-ironwood: Orchard removed → max S/I
 /// - Single-pool address → 1 receiver as-is
+/// - UA with nothing shielded but a post-quantum receiver → that receiver
 /// Returns 1 or 2 ReceiverOptions (OR alternatives).
 /// Prefer O/I over S, returning exactly 1 shielded receiver.
 fn decompose_address(
@@ -167,8 +175,12 @@ fn decompose_address(
                 remaining: 0,
             });
         }
-        if ua.has_pq_p2sh() {
-            return Err(crate::pay::error::Error::PostQuantumAddress.into());
+        if let Some(pq) = ua.pq_p2sh() {
+            return Ok(ReceiverOption {
+                receiver: Receiver::PqP2sh(*pq),
+                pool: 0,
+                remaining: 0,
+            });
         }
         anyhow::bail!("Address has no shielded receivers");
     }
@@ -251,9 +263,10 @@ pub struct PaymentRequest {
     pub confirmations: u32,
     /// Budget category to record on the transaction.
     pub category: Option<u32>,
-    /// Build a v7 transaction (ZIP 248) instead of the v6 every payment uses.
-    /// v6 stays valid under NU8 and nothing zkool sends needs v7, while a
-    /// recipient's wallet that was not updated cannot read it.
+    /// Build a v7 transaction (ZIP 248) even if the payment does not need one.
+    /// Only a post-quantum output does; everything else is v6, which stays
+    /// valid under NU8, because a recipient's wallet that was not updated
+    /// cannot read v7.
     pub use_v7: bool,
 }
 
@@ -352,8 +365,11 @@ pub(crate) struct PlanOutputs {
     pub ironwood_active: bool,
     pub orchard_note_version: orchard::NoteVersion,
     pub price: Option<f64>,
-    /// Build the transaction as v7, not v6; see [`PaymentRequest::use_v7`].
+    /// Build the transaction as v7, not v6: it was asked for (see
+    /// [`PaymentRequest::use_v7`]) or an output is post-quantum.
     pub use_v7: bool,
+    /// An output is post-quantum (ZIP 273).
+    pub pays_post_quantum: bool,
 }
 
 /// Pure note-selection and output-planning core of [`plan_transaction`].
@@ -609,18 +625,30 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         })
         .collect();
 
+    // A post-quantum output needs a v7 transaction and is bigger than a
+    // P2PKH one, which the fee depends on.
+    let mut pays_post_quantum = false;
     let select_outputs: Vec<solve::Output> = pool_prefs
         .iter()
         .zip(decomposed.iter())
         .map(|(&pool, dr)| {
             let asset_index = resolve_asset_index(&dr.asset_base, zec_key, &zsa_index);
-            solve::Output {
+            let t_size = if pool == 0 {
+                let to = get_transparent_receiver(network, &dr.address)?;
+                pays_post_quantum |= matches!(to, TransparentReceiver::PqP2sh(_));
+                transparent_output_size(&to)
+            } else {
+                0
+            };
+            Ok(solve::Output {
                 pool,
                 amount: dr.amount,
                 asset_index,
-            }
+                t_size,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
+    let use_v7 = use_v7 || pays_post_quantum;
 
     info!(
         "plan: calling select_notes — {} input notes, {} outputs, migration={}, recipient_pays_fee={}, first_recipient={}",
@@ -811,6 +839,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         orchard_note_version,
         price,
         use_v7,
+        pays_post_quantum,
     })
 }
 
@@ -831,9 +860,6 @@ pub async fn plan_transaction(
     );
     let input_pools = fetch_unspent_notes_by_pool(connection, account).await?;
     let height = client.latest_height().await?;
-    if request.use_v7 {
-        check_can_use_v7(network, connection, account, height).await?;
-    }
     // The transaction lands in the block after the tip at the earliest, so
     // that is the height the ZIP 2009 fee schedule is read at.
     let cost_per_action =
@@ -851,6 +877,9 @@ pub async fn plan_transaction(
         request: request.clone(),
         mode: mode.clone(),
     })?;
+    if plan.use_v7 {
+        check_can_use_v7(network, connection, account, height, plan.pays_post_quantum).await?;
+    }
 
     // ── Fetch tree states and anchors ────────────────────────────────────
     let h = crate::sync::get_db_height(connection, account).await?;
@@ -882,25 +911,40 @@ pub async fn plan_transaction(
 }
 
 /// Why `account` cannot be given a v7 transaction at `height`, as an error.
+/// It names the post-quantum address when that is what needs v7.
 async fn check_can_use_v7(
     network: &Network,
     connection: &mut SqliteConnection,
     account: u32,
     height: u32,
+    pays_post_quantum: bool,
 ) -> Result<()> {
-    anyhow::ensure!(
-        network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(height)),
-        "v7 transactions are not valid before NU8 activates"
-    );
+    let refuse = |v7: &'static str, post_quantum: &'static str| -> Result<()> {
+        if pays_post_quantum {
+            Err(crate::pay::error::Error::PostQuantumAddress(post_quantum).into())
+        } else {
+            Err(anyhow!(v7))
+        }
+    };
+    if !network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(height)) {
+        return refuse(
+            "v7 transactions are not valid before NU8 activates",
+            "cannot be paid before the NU8 network upgrade activates",
+        );
+    }
     let hw = crate::db::get_account_hw(connection, account).await?;
-    anyhow::ensure!(
-        !crate::ledger::HwKind::from_hw(hw).is_ledger(),
-        "a Ledger account cannot sign a v7 transaction"
-    );
-    anyhow::ensure!(
-        !crate::frost::is_group_account(connection, account).await?,
-        "a FROST group cannot sign a v7 transaction"
-    );
+    if crate::ledger::HwKind::from_hw(hw).is_ledger() {
+        return refuse(
+            "a Ledger account cannot sign a v7 transaction",
+            "a Ledger account cannot pay yet",
+        );
+    }
+    if crate::frost::is_group_account(connection, account).await? {
+        return refuse(
+            "a FROST group cannot sign a v7 transaction",
+            "a FROST group cannot pay yet",
+        );
+    }
     Ok(())
 }
 
@@ -1030,6 +1074,8 @@ pub(crate) fn assemble_pczt(
     // ── Add outputs ──────────────────────────────────────────────────────
     event!(Level::INFO, "Adding Outputs");
     let mut n_outputs: [usize; NUM_POOLS as usize] = [0; NUM_POOLS as usize];
+    // The addresses of the post-quantum outputs, in output order.
+    let mut pq_addresses: Vec<String> = vec![];
 
     for r in &recipient_states {
         let pool = r.pool_mask.to_best_pool().unwrap();
@@ -1040,10 +1086,15 @@ pub(crate) fn assemble_pczt(
         match pool {
             0 => {
                 if value != Zatoshis::ZERO {
-                    let to = get_transparent_address(network, &r.recipient.address)?;
-                    builder
-                        .add_transparent_output(&to, value)
-                        .map_err(|e: zcash_transparent::builder::Error| anyhow!(e))?;
+                    match get_transparent_receiver(network, &r.recipient.address)? {
+                        TransparentReceiver::Legacy(to) => builder
+                            .add_transparent_output(&to, value)
+                            .map_err(|e: zcash_transparent::builder::Error| anyhow!(e))?,
+                        TransparentReceiver::PqP2sh(to) => {
+                            builder.add_transparent_pq_output(pq_output(&to, value));
+                            pq_addresses.push(r.recipient.address.clone());
+                        }
+                    }
                 }
             }
             1 => {
@@ -1213,6 +1264,12 @@ pub(crate) fn assemble_pczt(
                     u.set_proprietary("address".to_string(), utxo.address.clone().into_bytes());
                     u.set_proprietary("uncompressed".to_string(), vec![utxo.uncompressed as u8]);
                     u.set_hash160_preimage(utxo.pubkey_bytes());
+                    Ok(())
+                })?;
+            }
+            for (i, address) in pq_addresses.into_iter().enumerate() {
+                u.update_pq_output_with(i, |output| {
+                    output.set_user_address(address);
                     Ok(())
                 })?;
             }
@@ -1399,6 +1456,36 @@ impl TryFromAddress for MyTransparentAddress {
     ) -> std::result::Result<Self, ConversionError<Self::Error>> {
         Ok(MyTransparentAddress(TransparentAddress::ScriptHash(data)))
     }
+}
+
+/// The receiver in `address` that a transparent output pays.
+fn get_transparent_receiver(network: &Network, address: &str) -> Result<TransparentReceiver> {
+    if let Ok(ua) = UnifiedAddress::decode(network, address) {
+        if let Some(pq) = ua.pq_p2sh() {
+            return Ok(TransparentReceiver::PqP2sh(*pq));
+        }
+    }
+    get_transparent_address(network, address).map(TransparentReceiver::Legacy)
+}
+
+/// The post-quantum output (ZIP 273) that pays `value` to `receiver`.
+fn pq_output(receiver: &PqP2shReceiver, value: Zatoshis) -> pq::Output<Zatoshis> {
+    pq::Output::new(
+        value,
+        pq::Scheme::from_byte(receiver.scheme().to_u8()),
+        pq::Commitment::from_bytes(*receiver.commitment()),
+    )
+}
+
+/// The size in bytes ZIP 317 prices an output to `receiver` at.
+fn transparent_output_size(receiver: &TransparentReceiver) -> u64 {
+    let size = match receiver {
+        TransparentReceiver::Legacy(to) => {
+            TxOut::new(Zatoshis::ZERO, to.script().into()).serialized_size()
+        }
+        TransparentReceiver::PqP2sh(to) => pq_output(to, Zatoshis::ZERO).serialized_size(),
+    };
+    size as u64
 }
 
 fn get_transparent_address(network: &Network, address: &str) -> Result<TransparentAddress> {
@@ -1723,6 +1810,19 @@ pub(crate) mod tests {
         /// One transparent coin paying one transparent recipient, with
         /// transparent change.
         fn transparent_plan(network: &Network, height: u32) -> PlanOutputs {
+            let recipient = Recipient {
+                address: recipient_address(network),
+                amount: PAID,
+                ..Recipient::default()
+            };
+            transparent_plan_for(network, height, vec![recipient])
+        }
+
+        fn transparent_plan_for(
+            network: &Network,
+            height: u32,
+            recipients: Vec<Recipient>,
+        ) -> PlanOutputs {
             let mut input_pools = vec![vec![]; NUM_POOLS];
             input_pools[0].push(InputNote {
                 id: 1,
@@ -1741,11 +1841,7 @@ pub(crate) mod tests {
                 cost_per_action: LEGACY_COST_PER_ACTION,
                 input_pools,
                 request: PaymentRequest {
-                    recipients: vec![Recipient {
-                        address: recipient_address(network),
-                        amount: PAID,
-                        ..Recipient::default()
-                    }],
+                    recipients,
                     src_pools: ALL_POOLS,
                     ..Default::default()
                 },
@@ -1804,8 +1900,12 @@ pub(crate) mod tests {
 
         /// That payment signed and extracted, as a node would serve it.
         pub(crate) fn transparent_tx_at(height: u32, use_v7: bool) -> Vec<u8> {
+            signed_tx(&transparent_package_at(height, use_v7))
+        }
+
+        fn signed_tx(package: &PcztPackage) -> Vec<u8> {
             use pczt::roles::{signer::Signer, spend_finalizer::SpendFinalizer};
-            let pczt = Pczt::parse(&transparent_package_at(height, use_v7).pczt).unwrap();
+            let pczt = Pczt::parse(&package.pczt).unwrap();
             let mut signer = Signer::new(pczt).unwrap();
             let sighash = signer.transparent_sighash(0).unwrap();
             let sk = SecretKey::from_secret_bytes([1u8; 32]).unwrap();
@@ -1831,6 +1931,60 @@ pub(crate) mod tests {
             assert_eq!(header(transparent_package_at(350, false)), (6, BranchId::Nu8));
             assert_eq!(header(transparent_package_at(350, true)), (7, BranchId::Nu8));
             assert!(assemble_at(349, true).is_err(), "v7 is not valid before NU8");
+        }
+
+        /// The output, the fee and the address shown all follow the receiver.
+        /// The builder refuses a plan whose fee is not exactly its own.
+        #[test]
+        fn a_post_quantum_payment_is_built_signed_and_shown() {
+            use crate::pay::TxPlan;
+            use zcash_address::unified::PqScheme;
+            let n = regtest();
+            let receiver = PqP2shReceiver::from_parts(PqScheme::BONSAI, [7; 32]);
+            // The sender was given an expiry with the address.
+            let address = UnifiedAddress::from_pq_p2sh_receiver(
+                None,
+                receiver,
+                Some(BlockHeight::from_u32(1_000_000)),
+                None,
+            )
+            .encode(&n);
+            for (count, outputs_fee) in [(1, 3), (2, 4)] {
+                let recipients = vec![
+                    Recipient {
+                        address: address.clone(),
+                        amount: PAID / 2,
+                        ..Recipient::default()
+                    };
+                    count
+                ];
+                let plan = transparent_plan_for(&n, 360, recipients);
+                // 42 bytes each and 34 for the change, in units of 34.
+                assert_eq!(plan.fee, outputs_fee * LEGACY_COST_PER_ACTION);
+                let fee = plan.fee;
+                let m = material(&n, true);
+                let package =
+                    assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                        .unwrap();
+
+                let shown = TxPlan::from_package(&n, &package).unwrap();
+                assert_eq!(shown.fee, fee);
+                let paid: Vec<_> =
+                    shown.outputs.iter().filter(|o| o.address == address).collect();
+                assert_eq!(paid.len(), count);
+                assert!(paid.iter().all(|o| (o.pool, o.amount) == (0, PAID / 2)));
+
+                let tx = crate::net::read_transaction(
+                    &mut &signed_tx(&package)[..],
+                    BranchId::Nu8,
+                )
+                .unwrap();
+                assert_eq!(tx.version(), TxVersion::V7);
+                let bundle = tx.transparent_bundle().unwrap();
+                assert_eq!(bundle.vout().len(), 1, "the change");
+                let value = Zatoshis::const_from_u64(PAID / 2);
+                assert_eq!(bundle.pq_outputs(), vec![pq_output(&receiver, value); count]);
+            }
         }
 
         #[test]
@@ -2104,24 +2258,70 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn a_post_quantum_only_address_is_refused_with_its_own_message() {
-            use crate::pay::error::Error;
-            let n = net();
+        fn a_post_quantum_only_address_is_paid_as_v7() {
             let address = ua_pq(None);
-            let err = decompose_address(&address, &n, true).unwrap_err();
-            assert!(
-                matches!(err.downcast_ref(), Some(Error::PostQuantumAddress)),
-                "{err}"
-            );
-            assert!(get_transparent_address(&n, &address).is_err());
+            let option = decompose_address(&address, &net(), true).unwrap();
+            assert_eq!(option.pool, 0);
+            assert!(matches!(option.receiver, Receiver::PqP2sh(_)));
+
+            let n = net();
+            let notes = pools(vec![note(1, 2, 1_000_000, 100)]);
+            let out =
+                plan_outputs(plan_inputs(&n, notes, vec![recipient(&address, 100_000)])).unwrap();
+            assert!(out.use_v7 && out.pays_post_quantum);
+            assert_eq!(out.change_pool, 2);
+            // Its 42 bytes are two outputs' worth of fee, on top of the two
+            // Orchard actions.
+            assert_eq!(out.fee, 4 * LEGACY_COST_PER_ACTION);
+            assert_plan_balances(&out);
         }
 
         #[test]
         fn a_post_quantum_address_with_orchard_is_paid_through_orchard() {
-            let n = net();
             let address = ua_pq(Some(orchard_addr()));
-            assert_eq!(decompose_address(&address, &n, false).unwrap().pool, 2);
-            assert_eq!(decompose_address(&address, &n, true).unwrap().pool, 3);
+            let option = decompose_address(&address, &net(), true).unwrap();
+            assert_eq!(option.pool, 3);
+
+            let n = net();
+            let notes = pools(vec![note(1, 2, 1_000_000, 100)]);
+            let out =
+                plan_outputs(plan_inputs(&n, notes, vec![recipient(&address, 100_000)])).unwrap();
+            assert!(!out.use_v7 && !out.pays_post_quantum);
+            assert_eq!(out.fee, 2 * LEGACY_COST_PER_ACTION);
+        }
+
+        /// What v7 cannot be used for is named after the address, since the
+        /// user never asked for v7.
+        #[tokio::test]
+        async fn a_post_quantum_payment_is_refused_where_v7_is() {
+            use sqlx::Connection as _;
+            let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+            crate::db::create_schema(&mut db).await.unwrap();
+            for (id, hw) in [(1, 0u8), (2, crate::ledger::HwKind::Official as u8)] {
+                sqlx::query(
+                    "INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth,
+                     position, use_internal, hidden, saved, hw)
+                     VALUES (?, 'a', 0, 0, 0, 0, 0, 0, 0, 0, ?)",
+                )
+                .bind(id)
+                .bind(hw)
+                .execute(&mut db)
+                .await
+                .unwrap();
+            }
+            let n = crate::api::coin::network_for_coin(2);
+            let mut check = async |account, height, pq| {
+                check_can_use_v7(&n, &mut db, account, height, pq)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            assert_eq!(check(1, 350, true).await, Ok(()));
+            let e = check(1, 349, true).await.unwrap_err();
+            assert!(e.contains("post-quantum") && e.contains("NU8"), "{e}");
+            let e = check(1, 349, false).await.unwrap_err();
+            assert!(!e.contains("post-quantum") && e.contains("NU8"), "{e}");
+            let e = check(2, 350, true).await.unwrap_err();
+            assert!(e.contains("post-quantum") && e.contains("Ledger"), "{e}");
         }
 
         #[test]

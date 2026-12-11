@@ -339,9 +339,8 @@ pub async fn resolve_zcash(alias: &str) -> Result<(Vec<Recipient>, DnssecStatus)
 /// Uses `ZcashAddress::try_from_encoded` for structural validation and
 /// `convert_if_network` for the network check, and refuses Sprout, which
 /// has not been able to receive funds since Canopy and has no receiver in
-/// the planner, and an address with nothing but a post-quantum receiver,
-/// which zkool cannot pay yet. Every other kind passes: the planner judges
-/// the receivers it can pay (#1542).
+/// the planner. Every other kind passes: the planner judges the receivers it
+/// can pay (#1542).
 /// Returns `Ok(())` if the address is valid for the given network, or an
 /// error with details.
 pub fn try_validate_zcash_address(address: &str, net: NetworkType) -> Result<()> {
@@ -360,9 +359,6 @@ pub fn try_validate_zcash_address(address: &str, net: NetworkType) -> Result<()>
         return Err(anyhow!(
             "Address {address} is a Sprout address, which cannot receive funds"
         ));
-    }
-    if is_post_quantum_only(address, net) {
-        return Err(crate::pay::error::Error::PostQuantumAddress.into());
     }
     Ok(())
 }
@@ -522,10 +518,9 @@ mod tests {
     }
 
     #[test]
-    fn a_post_quantum_only_address_is_refused_with_its_own_message() {
+    fn a_post_quantum_only_address_passes_and_is_recognized() {
         let address = pq_address(None);
-        let err = try_validate_zcash_address(&address, NetworkType::Main).unwrap_err();
-        assert!(err.to_string().contains("post-quantum"), "{err}");
+        try_validate_zcash_address(&address, NetworkType::Main).unwrap();
         assert!(is_post_quantum_only(&address, NetworkType::Main));
         // On the wrong network it is reported for its network.
         let err = try_validate_zcash_address(&address, NetworkType::Test).unwrap_err();

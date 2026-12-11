@@ -1,7 +1,7 @@
 """Crossing into NU8 on regtest: what the wallet sends, refuses and reads.
 
 Starts under NU7, pays, mines across the activation height and pays again.
-NU8 changes three things for the wallet:
+NU8 changes four things for the wallet:
 
 - The consensus branch id, which a transaction must be signed for. The
   version stays v6 unless the caller asks for v7 (ZIP 248).
@@ -9,6 +9,8 @@ NU8 changes three things for the wallet:
   still move within Sapling, or leave it.
 - Anyone may send v7, so the wallet must see a v7 payment in the mempool, in
   a mined block, and when an account is restored from its seed.
+- A post-quantum address (ZIP 273) can be paid. That takes a v7 transaction,
+  which the wallet picks by itself.
 
 Needs a chain below NU8 activation, as example/sh/mine.sh leaves it with
 BLOCKS=300. The height must agree in misc/zebra.toml and
@@ -55,6 +57,13 @@ RECEIVER_SEED = (
 )
 TRANSPARENT = 1
 
+# A post-quantum receiver only: the Bonsai scheme and the commitment 07..07,
+# which nobody can spend.
+POST_QUANTUM = (
+    "turegtest1p5kkxn5h2sltmrktdxsr7sexdvaqwuyc6dmr4ytxf8s0ufaluhkhx5lyh86kxg354trvxaxmpp6s0m34"
+    "qqxpyxj8"
+)
+
 PAY = gql(
     """
     mutation ($account: Int!, $payment: Payment!) {
@@ -66,6 +75,18 @@ UNCONFIRMED = gql(
     """
     query ($account: Int!) {
         unconfirmedByAccount(idAccount: $account) { txid value }
+    }
+    """
+)
+
+DETAILS = gql(
+    """
+    query ($account: Int!, $txid: String!) {
+        transactionById(idAccount: $account, txid: $txid) {
+            value
+            fee
+            outputs { pool vout value address }
+        }
     }
     """
 )
@@ -155,6 +176,9 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             )
             assert await get_balance(client, payee, pool="sapling") == "0.02000000"
 
+            with pytest.raises(TransportQueryError, match="post-quantum.*NU8"):
+                await send(funding, POST_QUANTUM, "0.01")
+
             print("\n=== Cross the activation height ===")
             tip = await get_current_height(client)
             await mine(NU8_HEIGHT - tip)
@@ -219,6 +243,28 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             for account in (receiver, restored):
                 left = Decimal(await get_balance(client, account, pool="total"))
                 assert 0 < left < held - Decimal("0.02"), f"unexpected change: {left}"
+
+            print("\n=== A post-quantum address is paid from any pool, as v7 ===")
+            # From Ironwood with shielded change, then from a transparent
+            # balance with transparent change.
+            await confirm(
+                await send(funding, payee_transparent, "0.05"), V6_HEADER, NU8_BRANCH_ID
+            )
+            for sender, options in [(funding, {}), (payee, {"srcPools": TRANSPARENT})]:
+                before = Decimal(await get_balance(client, sender, pool="total"))
+                txid = await send(sender, POST_QUANTUM, "0.01", **options)
+                await confirm(txid, V7_HEADER, NU8_BRANCH_ID)
+                details = await client.execute_async(
+                    GraphQLRequest(DETAILS, variable_values={"account": sender, "txid": txid})
+                )
+                details = details["transactionById"]
+                paid = [o for o in details["outputs"] if o["address"] == POST_QUANTUM]
+                assert len(paid) == 1, details
+                assert (paid[0]["pool"], Decimal(paid[0]["value"])) == (0, Decimal("0.01"))
+                # Numbered after the legacy outputs: the transparent change.
+                assert paid[0]["vout"] == (1 if options else 0), details
+                spent = before - Decimal(await get_balance(client, sender, pool="total"))
+                assert spent == Decimal("0.01") + Decimal(details["fee"]), details
     except BaseException:
         dump_server_log(LOG_PATH)
         raise

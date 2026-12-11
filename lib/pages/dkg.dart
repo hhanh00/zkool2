@@ -307,7 +307,7 @@ class DKGPage2State extends ConsumerState<DKGPage2> {
                     initialValue: address,
                     validator: FormBuilderValidators.compose([
                       FormBuilderValidators.required(),
-                      validAddress,
+                      validMemoAddress,
                     ]),
                   );
                 }),

@@ -142,7 +142,7 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
         )
         .toList();
 
-    supportsMemo = address != null && address!.isNotEmpty == true && validAddress(address) == null && !isValidTransparentAddress(address: address!, c: c);
+    supportsMemo = address != null && address!.isNotEmpty == true && validAddress(address) == null && takesMemo(address!, c: c);
     return Scaffold(
       appBar: AppBar(
         title: Text("Recipient"),
@@ -688,7 +688,7 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
       // A transparent recipient takes no memo, and the hidden memo field may
       // still hold one from an earlier recipient (#1355).
       final kept = memo;
-      if (kept != null && (kept.isEmpty || isValidTransparentAddress(address: address, c: c))) {
+      if (kept != null && (kept.isEmpty || !takesMemo(address, c: c))) {
         memo = null;
       }
 

@@ -19,14 +19,13 @@ bool isValidKey({required String key, required Coin c}) =>
     RustLib.instance.api.crateApiKeyIsValidKey(key: key, c: c);
 
 /// Whether `address` can be paid from the wallet's network: it parses, it
-/// is for this network, it is not Sprout (#1542) and it has more than a
-/// post-quantum receiver. The same test the
+/// is for this network and it is not Sprout (#1542). The same test the
 /// OpenAlias resolver applies to a published address.
 bool isValidAddress({required String address, required Coin c}) =>
     RustLib.instance.api.crateApiKeyIsValidAddress(address: address, c: c);
 
-/// Whether `address` is refused by [`is_valid_address`] only because it has
-/// nothing but a post-quantum receiver.
+/// Whether the only receiver of `address` is a post-quantum one (ZIP 273).
+/// It is paid with a transparent output, so it takes no memo.
 bool isPostQuantumAddress({required String address, required Coin c}) =>
     RustLib.instance.api
         .crateApiKeyIsPostQuantumAddress(address: address, c: c);

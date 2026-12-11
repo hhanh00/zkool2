@@ -412,6 +412,9 @@ fn validate_zcash_side(request: &SwapRequest) -> Result<bool> {
         &request.recipient
     };
     crate::openalias::try_validate_zcash_address(zcash_address, NetworkType::Main)?;
+    if crate::openalias::is_post_quantum_only(zcash_address, NetworkType::Main) {
+        return Err(crate::pay::error::Error::PostQuantumAddress("a swap cannot pay").into());
+    }
     Ok(outgoing)
 }
 
@@ -1012,6 +1015,15 @@ mod tests {
         assert_eq!(payload["refundTo"], "external-refund");
         request.recipient = "invalid".into();
         assert!(validate_zcash_side(&request).is_err());
+        // A solver sends to what the swap names, and cannot pay a post-quantum
+        // address, though the wallet can.
+        use zcash_address::unified::{PqP2shReceiver, PqScheme};
+        let receiver = PqP2shReceiver::from_parts(PqScheme::BONSAI, [7; 32]);
+        request.recipient =
+            zcash_keys::address::UnifiedAddress::from_pq_p2sh_receiver(None, receiver, None, None)
+                .encode(&zcash_protocol::consensus::Network::MainNetwork);
+        let err = validate_zcash_side(&request).unwrap_err();
+        assert!(err.to_string().contains("post-quantum"), "{err}");
         request.recipient = address.into();
         request.destination_asset = "eth".into();
         assert!(validate_zcash_side(&request).is_err());

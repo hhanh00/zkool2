@@ -36,23 +36,23 @@ sapling-crypto = { git = "https://github.com/zcash-shielded-assets/sapling-crypt
 zcash_note_encryption = { git = "https://github.com/zcash-shielded-assets/zcash_note_encryption.git", rev = "54d2360c3b16561d7c00167dc0af7358251469c9" }
 
 # -- lrz ZSA branch --
-pczt = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_client_backend = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
+pczt = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_client_backend = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
 # zcash_voting 5.1.0 reaches zcash_client_sqlite through zakura-wallet-lib
 # (WalletDb/AccountUuid, ~29 uses), which drags zcash_pool_migration. The
 # crates.io copies are mainline-shaped and do not build against the ZSA
 # Orchard/pczt line; the ZSA branch already carries adapted versions of both,
 # they were simply missing from this list. pool_migration follows as an
 # in-repo path dep of client_sqlite.
-zcash_client_sqlite = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_address = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_encoding = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_keys = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_primitives = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_proofs = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_protocol = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zcash_transparent = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
-zip321 = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "feeba3d9fb3af6aa79679d024ea557c692ae351e" }
+zcash_client_sqlite = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_address = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_encoding = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_keys = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_primitives = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_proofs = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_protocol = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_transparent = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zip321 = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
 
 # -- remaining transitive deps --
 zcash_spec = { git = "https://github.com/zcash-shielded-assets/zcash_spec", rev = "d5e84264d2ad0646b587a837f4e2424ca64d3a05" }
@@ -64,12 +64,12 @@ halo2_poseidon = { git = "https://github.com/zcash-shielded-assets/halo2.git", r
 # 0.15.0 into the 0.12 shim line. zcash_voting 5.4.1 pins voting-circuits
 # =0.15.0; a patch at another version is silently dropped by cargo, which
 # then resolves the stock crate.
-voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "1793392f01ec92812005093f658ba9fbdf92cdf1" }
+voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb" }
 # Since 0.12.x voting-circuits routes Orchard through this facade, which voting-circuits depends on
 # by path. It must resolve to the same source here, or zcash_voting's
 # crates.io copy and voting-circuits' path copy become two distinct crates and
 # the Orchard types stop unifying across the boundary.
-voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "1793392f01ec92812005093f658ba9fbdf92cdf1" }
+voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb" }
 
 # -- Ledger emulator transport --
 # Branch feat/zemu-timeout off 8e3e28f (last commit carrying the crate,

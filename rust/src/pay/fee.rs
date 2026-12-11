@@ -95,6 +95,9 @@ pub const P2PKH_INPUT_SIZE: u64 = 150;
 /// standard size because that one rounds the compressed input's 149 bytes up.
 pub const P2PKH_UNCOMPRESSED_INPUT_SIZE: u64 = 181;
 
+/// ZIP 317 size of a P2PKH output, the unit transparent outputs are priced in.
+pub const P2PKH_OUTPUT_SIZE: u64 = P2PKH_STANDARD_OUTPUT_SIZE as u64;
+
 /// Whether a P2PKH `scriptSig` reveals an uncompressed (65-byte) public key.
 pub fn script_sig_pushes_uncompressed_key(script_sig: &zcash_transparent::address::Script) -> bool {
     use zcash_script::{opcode::PossiblyBad, Opcode};
@@ -118,6 +121,10 @@ pub struct FeeManager {
     /// transparent inputs by size (`ceil(t_in_size / 150)` actions), not by
     /// count: a coin held by an uncompressed key takes a bigger `scriptSig`.
     pub t_in_size: u64,
+    /// Total ZIP 317 size of the transparent outputs, in bytes. They are also
+    /// priced by size (`ceil(t_out_size / 34)` actions): a post-quantum output
+    /// is bigger than a P2PKH one, and a P2SH one is smaller.
+    pub t_out_size: u64,
     /// Logical actions contributed by the issue bundle (ZIP-317).
     /// Equal to `total_issue_note_count + CREATION_COST * asset_creation_count`.
     pub issuance_actions: u64,
@@ -135,6 +142,7 @@ impl FeeManager {
             num_inputs: [0; 4],
             num_outputs: [0; 4],
             t_in_size: 0,
+            t_out_size: 0,
             issuance_actions: 0,
             migration: false,
         }
@@ -151,22 +159,32 @@ impl FeeManager {
 
     // Add a transparent input, priced by the key encoding its coin commits to.
     pub fn add_transparent_input(&mut self, uncompressed: bool) {
-        self.num_inputs[0] += 1;
-        self.t_in_size += if uncompressed {
+        self.add_transparent_input_size(if uncompressed {
             P2PKH_UNCOMPRESSED_INPUT_SIZE
         } else {
             P2PKH_INPUT_SIZE
-        };
+        });
     }
 
-    // Add an output
+    /// Add a transparent input of `size` bytes.
+    pub fn add_transparent_input_size(&mut self, size: u64) {
+        self.num_inputs[0] = self.num_inputs[0].saturating_add(1);
+        self.t_in_size += size;
+    }
+
+    // Add an output; a transparent one is P2PKH.
     pub fn add_output(&mut self, pool: u8) {
-        self.num_outputs[pool as usize] += 1;
+        if pool == 0 {
+            self.add_transparent_output(P2PKH_OUTPUT_SIZE);
+        } else {
+            self.num_outputs[pool as usize] += 1;
+        }
     }
 
-    // Remove an output
-    pub fn remove_output(&mut self, pool: u8) {
-        self.num_outputs[pool as usize] -= 1;
+    /// Add a transparent output of `size` bytes.
+    pub fn add_transparent_output(&mut self, size: u64) {
+        self.num_outputs[0] = self.num_outputs[0].saturating_add(1);
+        self.t_out_size += size;
     }
 
     /// Add logical actions from the issue bundle.
@@ -181,7 +199,7 @@ impl FeeManager {
         let t = self
             .t_in_size
             .div_ceil(P2PKH_INPUT_SIZE)
-            .max(self.num_outputs[0] as u64);
+            .max(self.t_out_size.div_ceil(P2PKH_OUTPUT_SIZE));
         let s = if self.num_inputs[1] > 0 || self.num_outputs[1] > 0 {
             // if any sapling, # bundle outputs = max(2, # outputs)
             // if any input, # bundle inputs = max(1, # inputs)
@@ -316,6 +334,27 @@ mod tests {
         }
         fm.add_output(0);
         assert_eq!(fm.fee(), 3 * LEGACY_COST_PER_ACTION);
+    }
+
+    /// ZIP 317 sums the output sizes before rounding: a post-quantum output
+    /// alone costs two actions, and 17 P2SH outputs cost one less than 17.
+    #[test]
+    fn transparent_outputs_are_priced_by_size() {
+        let fee = |sizes: &[u64]| {
+            let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION);
+            for size in sizes {
+                fm.add_transparent_output(*size);
+            }
+            for _ in 0..2 {
+                fm.add_input(3); // two Ironwood actions, above the minimum
+            }
+            fm.fee() / LEGACY_COST_PER_ACTION - 2
+        };
+        assert_eq!(fee(&[P2PKH_OUTPUT_SIZE]), 1);
+        assert_eq!(fee(&[42]), 2);
+        assert_eq!(fee(&[42, P2PKH_OUTPUT_SIZE]), 3);
+        assert_eq!(fee(&[42; 4]), 5);
+        assert_eq!(fee(&[32; 17]), 16);
     }
 
     /// The fee scales with the marginal fee: the same shape costs one fifth

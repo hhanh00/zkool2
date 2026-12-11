@@ -14,7 +14,10 @@ class _Api implements RustLibApi {
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
 
   @override
-  bool crateApiKeyIsValidAddress({required String address, required Coin c}) => address == 'good';
+  bool crateApiKeyIsValidAddress({required String address, required Coin c}) => address == 'good' || address == 'pq' || address == 't';
+
+  @override
+  bool crateApiKeyIsValidTransparentAddress({required String address, required Coin c}) => address == 't';
 
   @override
   bool crateApiKeyIsPostQuantumAddress({required String address, required Coin c}) => address == 'pq';
@@ -29,9 +32,21 @@ class _Api implements RustLibApi {
 void main() {
   setUpAll(() => RustLib.initMock(api: _Api()));
 
-  test('a post-quantum address gets its own message in both address fields', () {
-    expect(validAddress('pq'), postQuantumUnsupported);
-    expect(validAddressOrPaymentURI('pq'), postQuantumUnsupported);
+  test('a post-quantum address can be paid, but takes no memo', () {
+    expect(validAddress('pq'), isNull);
+    expect(validAddressOrPaymentURI('pq'), isNull);
+    expect(takesMemo('pq', c: _FakeCoin()), isFalse);
+    expect(takesMemo('t', c: _FakeCoin()), isFalse);
+    expect(takesMemo('good', c: _FakeCoin()), isTrue);
+  });
+
+  test('a field for messages refuses addresses without memos', () {
+    expect(validMemoAddress('good'), isNull);
+    expect(validMemoAddress(''), isNull);
+    expect(validMemoAddress('bad'), 'Invalid Address');
+    for (final address in ['pq', 't']) {
+      expect(validMemoAddress(address), 'This address cannot receive memos');
+    }
   });
 
   test('other addresses keep their result', () {
