@@ -94,7 +94,7 @@ orchard = {version = "0.17.0-pre.0", features = ["unstable-frost"]}
 pczt = {version = "0.10", features = ["zcp-builder", "io-finalizer", "prover", "signer", "spend-finalizer", "tx-extractor", "transparent", "sapling", "orchard", "zsa"]}
 zcash_address = "0.15.0-pre.0"
 zcash_encoding = "0.6.0-pre.0"
-zcash_keys = {version = "0.18.0-pre.0", features = ["sapling", "orchard", "transparent-inputs"]}
+zcash_keys = {version = "0.18.0-pre.0", features = ["sapling", "orchard", "transparent-inputs", "pq-transparent"]}
 zcash_note_encryption = "0.5.1"
 # Batched Orchard and Ironwood key agreement for trial decryption (the
 # `zakura-udon` feature). Variable-time in the incoming viewing key.
@@ -138,6 +138,7 @@ tonic = {version = "0.14.0", features = ["tls-webpki-roots"]}
 tonic-prost = "0.14.0"
 prost = "0.14.0"
 zip32 = "0.3"
+secrecy = "0.8"
 
 itertools = "0.14"
 tracing = "0.1"

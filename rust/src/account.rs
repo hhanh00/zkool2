@@ -75,7 +75,9 @@ use zip32::{fingerprint::SeedFingerprint, AccountId};
 use crate::{
     api::account::FrostParams,
     sync::chain_log,
-    transparent_keys::{ensure_transparent_address, DerivedTransparentAddr, TransparentKeySource},
+    transparent_keys::{
+        ensure_pq_address, ensure_transparent_address, DerivedTransparentAddr, TransparentKeySource,
+    },
     warp::{AuthPath, Witness, MERKLE_DEPTH},
 };
 
@@ -842,6 +844,7 @@ async fn store_account_keys(
     if let Some(t) = &keys.transparent {
         for a in &t.addresses {
             ensure_internal_change_address(network, db_tx, account, a.dindex).await?;
+            ensure_pq_address(network, db_tx, account, a.dindex).await?;
         }
     }
     Ok(())
@@ -2049,7 +2052,7 @@ pub async fn generate_next_dindex(
         .execute(&mut *db_tx)
         .await?;
 
-    let address = match TransparentKeySource::try_load(&mut db_tx, account).await? {
+    let address = match TransparentKeySource::try_load(network, &mut db_tx, account).await? {
         Some(source) => Some(source.derive(network, 0, dindex).await?),
         None => None,
     };
@@ -2067,6 +2070,7 @@ pub async fn generate_next_dindex(
         )
         .await?;
         ensure_internal_change_address(network, &mut db_tx, account, dindex).await?;
+        ensure_pq_address(network, &mut db_tx, account, dindex).await?;
     }
     db_tx.commit().await?;
 
@@ -2143,7 +2147,7 @@ pub async fn ensure_internal_change_address(
     if !use_internal {
         return Ok(false);
     }
-    let source = TransparentKeySource::load(connection, account).await?;
+    let source = TransparentKeySource::load(network, connection, account).await?;
     ensure_transparent_address(connection, network, &source, account, 1, dindex).await
 }
 
@@ -2197,7 +2201,7 @@ pub async fn backfill_account_transparent_change_addresses(
     account: u32,
 ) -> Result<usize> {
     // Only software keys: a device may not be connected when this runs.
-    let source = match TransparentKeySource::try_load(connection, account).await? {
+    let source = match TransparentKeySource::try_load(network, connection, account).await? {
         Some(source) if source.is_software() => source,
         _ => return Ok(0),
     };

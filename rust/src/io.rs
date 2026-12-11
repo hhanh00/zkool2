@@ -1052,6 +1052,8 @@ pub async fn import_account(
     // has both.
     import_legacy_dkg_packages(&mut tx, new_id_account, participants, &io_account.dkg_packages)
         .await?;
+    // A backup from an earlier version has no post-quantum addresses.
+    crate::transparent_keys::backfill_pq_addresses(network, &mut tx).await?;
     tx.commit().await?;
 
     Ok(())

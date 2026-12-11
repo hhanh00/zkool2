@@ -1,6 +1,8 @@
 use crate::api::coin::Network;
 use crate::api::mempool::{MempoolAmount, MempoolMsg, MempoolNote, MempoolTx};
 use crate::keys::{OrchardViewingKeys, SaplingViewingKeys};
+use crate::pay::plan::get_transparent_receiver;
+use crate::transparent_keys::transparent_outputs;
 use anyhow::{Context as _, Result};
 use itertools::Itertools;
 use orchard::note_encryption::{IronwoodDomain, OrchardDomain};
@@ -9,13 +11,15 @@ use sqlx::SqliteConnection;
 use sqlx::{sqlite::SqliteRow, Row};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
-use zcash_keys::{address::UnifiedAddress, encoding::AddressCodec as _};
+use zcash_keys::{
+    address::{TransparentReceiver, UnifiedAddress},
+    encoding::AddressCodec as _,
+};
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::transaction::{
     components::sapling::zip212_enforcement, Authorized, Transaction, TransactionData,
 };
 use zcash_protocol::memo::Memo;
-use zcash_transparent::address::TransparentAddress;
 
 #[cfg(feature = "flutter")]
 use crate::frb_generated::StreamSink;
@@ -49,12 +53,13 @@ pub async fn run_mempool_impl<S: Sink<MempoolMsg> + Send + 'static>(
             let account: u32 = row.get(0);
             let name: String = row.get(1);
             let address: String = row.get(2);
-            let address = TransparentAddress::decode(network, &address).unwrap();
-            (account, name, address)
+            get_transparent_receiver(network, &address).map(|receiver| (account, name, address, receiver))
         })
         .fetch_all(&mut *connection)
         .await
-        .context("transparent_accounts")?;
+        .context("transparent_accounts")?
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
 
         // Full or incoming-only keys per account; an incoming key sees the
         // external scope only.
@@ -175,7 +180,7 @@ pub async fn decode_raw_transaction(
     network: &Network,
     connection: &mut SqliteConnection,
     height: u32,
-    tkeys: &[(u32, String, TransparentAddress)],
+    tkeys: &[(u32, String, String, TransparentReceiver)],
     zkeys: &[(u32, String, SaplingViewingKeys)],
     okeys: &[(u32, String, OrchardViewingKeys)],
     tx_data: &TransactionData<Authorized>,
@@ -183,8 +188,8 @@ pub async fn decode_raw_transaction(
     let mut notes = vec![];
 
     if let Some(tbundle) = tx_data.transparent_bundle() {
-        for v in tbundle.vin().iter() {
-            let nf = crate::sync::chain_log::outpoint_key(v.prevout());
+        for prevout in tbundle.prevouts() {
+            let nf = crate::sync::chain_log::outpoint_key(prevout);
             let spent_amount = sqlx::query(
                 "SELECT a.id_account, a.name, n.value, n.pool, n.scope, n.diversifier, m.memo_text
                 FROM notes n
@@ -208,22 +213,19 @@ pub async fn decode_raw_transaction(
             .await?;
             notes.extend(spent_amount);
         }
-        for v in tbundle.vout().iter() {
-            if let Some(vout_address) = v.recipient_address() {
-                if let Some((account, name, _)) = tkeys.iter().find(|(_, _, a)| a == &vout_address)
-                {
-                    notes.push(MempoolNote {
-                        account: *account,
-                        name: name.clone(),
-                        value: v.value().into_u64() as i64,
-                        pool: 0,
-                        scope: 0,
-                        diversifier: None,
-                        diversifier_index: None,
-                        address: Some(vout_address.encode(network)),
-                        memo: None,
-                    });
-                }
+        for (_, value, to) in transparent_outputs(tbundle) {
+            if let Some((account, name, address, _)) = tkeys.iter().find(|(_, _, _, r)| r == &to) {
+                notes.push(MempoolNote {
+                    account: *account,
+                    name: name.clone(),
+                    value: value as i64,
+                    pool: 0,
+                    scope: 0,
+                    diversifier: None,
+                    diversifier_index: None,
+                    address: Some(address.clone()),
+                    memo: None,
+                });
             }
         }
     }
@@ -460,6 +462,35 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 2, "the stream was not reopened");
         cancel.cancel();
         monitor.await??;
+        Ok(())
+    }
+    /// An unconfirmed payment to a post-quantum address is announced like one
+    /// to any other address.
+    #[tokio::test]
+    async fn a_payment_to_a_post_quantum_address_is_announced() -> Result<()> {
+        use crate::pay::plan::tests::assembly::{paid, post_quantum_tx};
+        use zcash_protocol::consensus::BranchId;
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        let address = crate::transparent_keys::tests::seed_source()
+            .derive(&network, crate::transparent_keys::PQ_SCOPE, 2)
+            .await?
+            .address;
+        let receiver = get_transparent_receiver(&network, &address)?;
+        let keys = [(1, "a".to_string(), address.clone(), receiver)];
+        let tx = crate::net::read_transaction(
+            &mut &post_quantum_tx(&address)[..],
+            BranchId::Nu8,
+        )?;
+        let notes =
+            decode_raw_transaction(&network, &mut db, 360, &keys, &[], &[], &tx.into_data())
+                .await?;
+        let [note] = &notes[..] else {
+            panic!("one payment expected, got {}", notes.len());
+        };
+        assert_eq!((note.account, note.pool, note.value), (1, 0, paid().1 as i64));
+        assert_eq!(note.address.as_ref(), Some(&address));
         Ok(())
     }
 }

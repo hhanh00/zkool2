@@ -9,7 +9,9 @@ use tokio_util::sync::CancellationToken;
 use crate::account::get_birth_height;
 use crate::api::coin::Network;
 use crate::db::store_account_transparent_addr;
-use crate::transparent_keys::{ensure_transparent_address, TransparentKeySource};
+use crate::transparent_keys::{
+    ensure_transparent_address, post_quantum_start, TransparentKeySource, PQ_SCOPE,
+};
 use crate::Client;
 
 /// Scan the account's transparent address chains, reporting each address
@@ -27,7 +29,7 @@ pub async fn transparent_sweep(
     progress_fn: impl Fn(String),
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
-    let source = TransparentKeySource::load(&mut *connection, account).await?;
+    let source = TransparentKeySource::load(network, &mut *connection, account).await?;
     let (use_internal,): (bool,) =
         sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
             .bind(account)
@@ -50,10 +52,10 @@ pub async fn transparent_sweep(
     .await
 }
 
-/// Walk the external and change chains from index 0, asking the server for
-/// each address's history. A used address is stored together with its
-/// counterpart on the other chain (external to change only when the account
-/// uses internal change); the scan of a chain ends after `gap_limit`
+/// Walk the external and change chains, and the post-quantum one from NU8 for
+/// an account that has it, from index 0, asking the server for each address's
+/// history. A used address is stored together with its counterparts on the
+/// other chains (the change one only when the account uses internal change); the scan of a chain ends after `gap_limit`
 /// consecutive unused addresses, a used one resetting the count. The
 /// account's receiving index then moves up to the highest used external
 /// index, never down. Returns how many addresses were added.
@@ -74,7 +76,12 @@ pub(crate) async fn scan_transparent_addresses(
     let mut n_added = 0;
     // A cancel leaves both loops rather than the function, so the receiving
     // index below still moves past the addresses stored so far (#1491).
-    'scan: for scope in 0..2u32 {
+    'scan: for scope in [0, 1, PQ_SCOPE] {
+        let start_height = match post_quantum_start(network) {
+            _ if scope != PQ_SCOPE => start_height,
+            Some(nu8) if source.has_post_quantum() && nu8 <= end_height => start_height.max(nu8),
+            _ => continue,
+        };
         let mut dindex = 0;
         let mut gap = 0;
         loop {
@@ -128,17 +135,17 @@ pub(crate) async fn scan_transparent_addresses(
                             n_added += 1;
                         }
 
-                        let want_counterpart = if scope == 0 { use_internal } else { true };
-                        if want_counterpart {
-                            ensure_transparent_address(
-                                connection,
-                                network,
-                                source,
-                                account,
-                                1 - scope,
-                                dindex,
-                            )
-                            .await?;
+                        for (other, wanted) in [
+                            (0, true),
+                            (1, use_internal),
+                            (PQ_SCOPE, source.has_post_quantum()),
+                        ] {
+                            if other != scope && wanted {
+                                ensure_transparent_address(
+                                    connection, network, source, account, other, dindex,
+                                )
+                                .await?;
+                            }
                         }
                     } else {
                         gap += 1;
@@ -674,6 +681,54 @@ mod tests {
                 .fetch_one(&mut db)
                 .await?;
         assert_eq!(h, 500);
+        Ok(())
+    }
+
+    /// A used post-quantum address is found and stored with the receiving one
+    /// of its index. The server is not asked about any before NU8, when it may
+    /// not know what they are: neither by the search nor by the scan.
+    #[tokio::test]
+    async fn the_search_finds_post_quantum_addresses_from_nu8_on() -> Result<()> {
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let source = crate::transparent_keys::tests::seed_source();
+        let paid = source.derive(&network, PQ_SCOPE, 3).await?.address;
+        for (end_height, added, rows) in
+            [(349, 0, vec![]), (350, 1, vec![(0, 3), (1, 3), (PQ_SCOPE, 3)])]
+        {
+            let mut db = test_db(true).await?;
+            let mut client: Client = Box::new(UsedAddresses(HashSet::from([paid.clone()])));
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+            let seen = asked.clone();
+            let n = scan_transparent_addresses(
+                &network,
+                &mut db,
+                &mut client,
+                1,
+                &source,
+                1,
+                end_height,
+                5,
+                true,
+                move |a| seen.lock().unwrap().push(a),
+                CancellationToken::new(),
+            )
+            .await?;
+            assert_eq!((n, stored(&mut db).await?), (added, rows));
+            assert_eq!(asked.lock().unwrap().contains(&paid), end_height >= 350);
+
+            crate::transparent_keys::ensure_transparent_address(
+                &mut db, &network, &source, 1, PQ_SCOPE, 3,
+            )
+            .await?;
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+            let mut client: Client = Box::new(AskedAddresses(asked.clone()));
+            let cancel = CancellationToken::new();
+            super::super::transparent_sync(
+                &network, &mut db, &mut client, &[1], 1, end_height, cancel,
+            )
+            .await?;
+            assert_eq!(asked.lock().unwrap().contains(&paid), end_height >= 350);
+        }
         Ok(())
     }
 
