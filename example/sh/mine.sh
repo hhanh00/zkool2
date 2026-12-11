@@ -29,11 +29,6 @@ if [ "$FUND" = "1" ] && [ "$BLOCKS" -gt 280 ]; then
   BLOCKS=280
 fi
 
-zkool_security_args=()
-if [ "${ZKOOL_EXPLICIT_SECURITY_FLAGS:-0}" = "1" ]; then
-  zkool_security_args+=(--allow-unauthenticated --allow-unencrypted-database)
-fi
-
 sed -i -e "s#miner_address = \"\"#miner_address = \"${MINER_ADDRESS}\"#" misc/zebra.toml
 nohup zebrad -c misc/zebra.toml start > zebrad.log 2>&1 & disown
 sleep 30
@@ -43,7 +38,8 @@ nohup zkool_graphql \
   -d regtest.db \
   -l http://localhost:8137 \
   -n \
-  "${zkool_security_args[@]}" \
+  --allow-unauthenticated \
+  --allow-unencrypted-database \
   > graphql.log 2>&1 &
 sleep 30
 
@@ -60,7 +56,7 @@ gql() {
         -H "Content-Type: application/json" \
         -d "$(jq -n --argjson vars "$variables" --arg q "$query" \
             '{query: $q, variables: $vars}')" \
-        | jq -r '.data'
+        | jq -r '(.errors // empty | tostring + "\n" | stderr | empty), .data'
 }
 
 height() {

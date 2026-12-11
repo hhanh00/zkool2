@@ -17,7 +17,7 @@ inputs:
   bootstrap-zkool-version:
     description: Released ZKool tag used only to create regtest fixture state
     required: false
-    default: zkool-v6.25.1
+    default: zkool-v6.39.0
 
 runs:
   using: composite
@@ -35,7 +35,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang libclang-dev
+        sudo apt-get install -y clang libclang-dev protobuf-compiler
 
     - name: Build Zebra, lightwalletd, and bootstrap wallet
       if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
@@ -60,10 +60,12 @@ runs:
         mkdir -p tools/bin
         go build -C "$lwd_source" -o "$GITHUB_WORKSPACE/tools/bin/lightwalletd" .
         cp "$tool_root/bin/zebrad" tools/bin/zebrad
-        cargo install \
+        # mine.sh pays a Sapling address, which needs the proving parameters.
+        cargo install --locked \
           --git https://github.com/hhanh00/zkool2 \
           --tag "$BOOTSTRAP_ZKOOL_VERSION" \
-          --features=graphql \
+          --no-default-features \
+          --features=graphql,bundled-sapling-params \
           --root "$GITHUB_WORKSPACE/tools" \
           --force \
           --bin zkool_graphql
