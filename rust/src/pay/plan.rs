@@ -167,6 +167,9 @@ fn decompose_address(
                 remaining: 0,
             });
         }
+        if ua.has_pq_p2sh() {
+            return Err(crate::pay::error::Error::PostQuantumAddress.into());
+        }
         anyhow::bail!("Address has no shielded receivers");
     }
 
@@ -1401,7 +1404,11 @@ impl TryFromAddress for MyTransparentAddress {
 fn get_transparent_address(network: &Network, address: &str) -> Result<TransparentAddress> {
     let addr = ZcashAddress::try_from_encoded(address)?;
     if addr.can_receive_as(zcash_protocol::PoolType::Transparent) {
-        let taddr: MyTransparentAddress = addr.convert_if_network(network.network_type()).unwrap();
+        // A post-quantum receiver also counts as transparent, but has no
+        // legacy address.
+        let taddr: MyTransparentAddress = addr
+            .convert_if_network(network.network_type())
+            .map_err(|_| anyhow!("Not a P2PKH or P2SH address for this network: {address}"))?;
         return Ok(taddr.0);
     }
     anyhow::bail!("Invalid transparent address: {address}");
@@ -1954,6 +1961,14 @@ pub(crate) mod tests {
                 .encode(&net())
         }
 
+        /// Unified address with a post-quantum receiver, and an Orchard one
+        /// when `orchard` is given.
+        fn ua_pq(orchard: Option<orchard::Address>) -> String {
+            use zcash_address::unified::{PqP2shReceiver, PqScheme};
+            let pq = PqP2shReceiver::from_parts(PqScheme::BONSAI, [7; 32]);
+            UnifiedAddress::from_pq_p2sh_receiver(orchard, pq, None, None).encode(&net())
+        }
+
         /// Mixed unified address carrying Orchard + Sapling receivers.
         fn ua_mixed() -> String {
             UnifiedAddress::from_receivers(
@@ -2086,6 +2101,27 @@ pub(crate) mod tests {
             let n = net();
             assert_eq!(decompose_address(&ua_orchard(), &n, false).unwrap().pool, 2);
             assert_eq!(decompose_address(&ua_sapling(), &n, false).unwrap().pool, 1);
+        }
+
+        #[test]
+        fn a_post_quantum_only_address_is_refused_with_its_own_message() {
+            use crate::pay::error::Error;
+            let n = net();
+            let address = ua_pq(None);
+            let err = decompose_address(&address, &n, true).unwrap_err();
+            assert!(
+                matches!(err.downcast_ref(), Some(Error::PostQuantumAddress)),
+                "{err}"
+            );
+            assert!(get_transparent_address(&n, &address).is_err());
+        }
+
+        #[test]
+        fn a_post_quantum_address_with_orchard_is_paid_through_orchard() {
+            let n = net();
+            let address = ua_pq(Some(orchard_addr()));
+            assert_eq!(decompose_address(&address, &n, false).unwrap().pool, 2);
+            assert_eq!(decompose_address(&address, &n, true).unwrap().pool, 3);
         }
 
         #[test]

@@ -339,8 +339,9 @@ pub async fn resolve_zcash(alias: &str) -> Result<(Vec<Recipient>, DnssecStatus)
 /// Uses `ZcashAddress::try_from_encoded` for structural validation and
 /// `convert_if_network` for the network check, and refuses Sprout, which
 /// has not been able to receive funds since Canopy and has no receiver in
-/// the planner. Every other kind passes: the planner judges the receivers
-/// it can pay, so a receiver kind added later needs no change here (#1542).
+/// the planner, and an address with nothing but a post-quantum receiver,
+/// which zkool cannot pay yet. Every other kind passes: the planner judges
+/// the receivers it can pay (#1542).
 /// Returns `Ok(())` if the address is valid for the given network, or an
 /// error with details.
 pub fn try_validate_zcash_address(address: &str, net: NetworkType) -> Result<()> {
@@ -360,7 +361,31 @@ pub fn try_validate_zcash_address(address: &str, net: NetworkType) -> Result<()>
             "Address {address} is a Sprout address, which cannot receive funds"
         ));
     }
+    if is_post_quantum_only(address, net) {
+        return Err(crate::pay::error::Error::PostQuantumAddress.into());
+    }
     Ok(())
+}
+
+/// Whether `address` is a unified address for `net` whose only receiver is a
+/// post-quantum one (ZIP 273).
+pub fn is_post_quantum_only(address: &str, net: NetworkType) -> bool {
+    use zcash_address::unified::{Address, Container, Encoding, Receiver};
+    let Ok((address_net, _revision, ua)) = Address::decode(address) else {
+        return false;
+    };
+    let items = ua.items();
+    address_net == net
+        && items.iter().any(|r| matches!(r, Receiver::PqP2sh(_)))
+        && !items.iter().any(|r| {
+            matches!(
+                r,
+                Receiver::Orchard(_)
+                    | Receiver::Sapling(_)
+                    | Receiver::P2pkh(_)
+                    | Receiver::P2sh(_)
+            )
+        })
 }
 
 /// Validate that an address string is a syntactically valid Zcash address
@@ -485,6 +510,37 @@ mod tests {
         let sprout = b58([0x16, 0x9a], &[0u8; 64]);
         let err = try_validate_zcash_address(&sprout, NetworkType::Test).unwrap_err();
         assert!(err.to_string().contains("expected Test"), "{err}");
+    }
+
+    /// A mainnet address with a post-quantum receiver, and an Orchard one
+    /// when `orchard` is given.
+    fn pq_address(orchard: Option<orchard::Address>) -> String {
+        use zcash_address::unified::{PqP2shReceiver, PqScheme};
+        let pq = PqP2shReceiver::from_parts(PqScheme::BONSAI, [7; 32]);
+        zcash_keys::address::UnifiedAddress::from_pq_p2sh_receiver(orchard, pq, None, None)
+            .encode(&zcash_protocol::consensus::Network::MainNetwork)
+    }
+
+    #[test]
+    fn a_post_quantum_only_address_is_refused_with_its_own_message() {
+        let address = pq_address(None);
+        let err = try_validate_zcash_address(&address, NetworkType::Main).unwrap_err();
+        assert!(err.to_string().contains("post-quantum"), "{err}");
+        assert!(is_post_quantum_only(&address, NetworkType::Main));
+        // On the wrong network it is reported for its network.
+        let err = try_validate_zcash_address(&address, NetworkType::Test).unwrap_err();
+        assert!(err.to_string().contains("expected Test"), "{err}");
+        assert!(!is_post_quantum_only(&address, NetworkType::Test));
+    }
+
+    #[test]
+    fn a_post_quantum_address_with_orchard_passes() {
+        let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
+        let orchard = orchard::keys::FullViewingKey::from(&sk)
+            .address_at(0u32, orchard::keys::Scope::External);
+        let address = pq_address(Some(orchard));
+        try_validate_zcash_address(&address, NetworkType::Main).unwrap();
+        assert!(!is_post_quantum_only(&address, NetworkType::Main));
     }
 
     #[test]

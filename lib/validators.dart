@@ -20,11 +20,14 @@ String? validKey(String? key, {required Coin c, bool restore = false}) {
   return null;
 }
 
+const postQuantumUnsupported = "Post-quantum addresses are not supported yet";
+
 String? validAddress(String? address) {
   if ((address == null || address.isEmpty)) {
     return null;
   }
   if (!isValidAddress(address: address, c: coinContext.coin)) {
+    if (isPostQuantumAddress(address: address, c: coinContext.coin)) return postQuantumUnsupported;
     return "Invalid Address";
   }
   return null;
@@ -58,7 +61,7 @@ String? validAddressOrPaymentURI(String? s) {
     return null;
   }
   final checkAddress = validAddress(s);
-  if (checkAddress == null) return null;
+  if (checkAddress == null || checkAddress == postQuantumUnsupported) return checkAddress;
   final checkURI = validPaymentURI(s);
   if (checkURI == null) return null;
   return "Invalid Address or Payment URI";

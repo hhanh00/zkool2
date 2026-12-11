@@ -55,6 +55,9 @@ class _Api implements RustLibApi {
   bool crateApiKeyIsValidAddress({required String address, required Coin c}) => address.startsWith('u1');
 
   @override
+  bool crateApiKeyIsPostQuantumAddress({required String address, required Coin c}) => false;
+
+  @override
   bool crateApiKeyIsValidTransparentAddress({required String address, required Coin c}) => false;
 
   @override
