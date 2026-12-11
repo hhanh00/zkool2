@@ -33,7 +33,10 @@ sed -i -e "s#miner_address = \"\"#miner_address = \"${MINER_ADDRESS}\"#" misc/ze
 nohup zebrad -c misc/zebra.toml start > zebrad.log 2>&1 & disown
 sleep 30
 tail zebrad.log
-nohup lightwalletd --no-tls-very-insecure --data-dir=./data/regtest --grpc-bind-addr=127.0.0.1:8137 --zcash-conf-path=./misc/zebra.conf --log-file=/dev/stdout > lightwalletd.log 2>&1 &
+# Without --nocache this lightwalletd can report the old height right after it
+# signals a new block, and test_subscriptions.py fails at random. Remove it once
+# that is fixed: https://github.com/zcash/lightwalletd/pull/577
+nohup lightwalletd --no-tls-very-insecure --nocache --data-dir=./data/regtest --grpc-bind-addr=127.0.0.1:8137 --zcash-conf-path=./misc/zebra.conf --log-file=/dev/stdout > lightwalletd.log 2>&1 &
 nohup zkool_graphql \
   -d regtest.db \
   -l http://localhost:8137 \
