@@ -46,7 +46,7 @@ use zcash_protocol::{
 use zcash_protocol::{PoolType, ShieldedPool};
 use zcash_transparent::{
     address::TransparentAddress,
-    builder::{SpendInfo, TransparentInputInfo},
+    builder::{PqInputInfo, SpendInfo, TransparentInputInfo},
     bundle::{pq, TxOut},
     pczt::Bip32Derivation,
 };
@@ -56,7 +56,7 @@ use crate::{
     api::{coin::Network, issuance::IssuanceInfo, pay::PcztPackage},
     keys::SaplingFullViewingKey,
     pay::{
-        fee::{fee_rule, resolve_cost_per_action},
+        fee::{fee_rule, resolve_cost_per_action, MAX_PQ_INPUTS, PQ_INPUT_ACTIONS},
         material::{SpendMaterial, TreeEdges},
         pool::{PoolMask, NUM_POOLS},
         prepare::to_zec,
@@ -432,8 +432,11 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         }
     }
 
+    // A post-quantum coin worth less than its own spend's fee is dust.
+    let pq_dust = PQ_INPUT_ACTIONS * cost_per_action;
     let (mut input_pools, recipients, recipient_pays_fee) = if smart_transparent {
         let mut notes = std::mem::take(&mut input_pools[0]);
+        notes.retain(|n| !n.post_quantum || n.amount >= pq_dust);
         // Group by taddress, pick one random address to shield
         notes.sort_by_key(|n| n.taddress);
         let groups: Vec<Vec<InputNote>> = notes
@@ -446,7 +449,14 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
             vec![]
         } else {
             let i = UnwrapErr(SysRng).next_u32() as usize % groups.len();
-            groups[i].clone()
+            let mut notes = groups[i].clone();
+            // A post-quantum address shields as many of its coins as one
+            // transaction can spend, the largest first.
+            if notes.iter().any(|n| n.post_quantum) {
+                notes.sort_by_key(|n| std::cmp::Reverse(n.amount));
+                notes.truncate(MAX_PQ_INPUTS);
+            }
+            notes
         };
         let max = notes.iter().map(|n| n.amount).sum::<u64>();
         let recipient = Recipient {
@@ -538,7 +548,8 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     for pool in input_pools.iter_mut() {
         pool.retain(|n| {
             let is_zec = n.asset_base.is_empty() || n.asset_base.iter().all(|&byte| byte == 0);
-            !is_zec || n.amount >= cost_per_action
+            let dust = if n.post_quantum { pq_dust } else { cost_per_action };
+            !is_zec || n.amount >= dust
         });
     }
     info!(
@@ -607,6 +618,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
                     amount: n.amount,
                     pool_index: idx,
                     uncompressed: n.uncompressed,
+                    post_quantum: n.post_quantum,
                     asset_index,
                 })
             })
@@ -648,7 +660,6 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let use_v7 = use_v7 || pays_post_quantum;
 
     info!(
         "plan: calling select_notes — {} input notes, {} outputs, migration={}, recipient_pays_fee={}, first_recipient={}",
@@ -673,9 +684,28 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     // Ironwood is active: its V3 bundle cannot pair a spend with an output.
     // Before that, an Orchard split pairs them like any other payment, and
     // the builder checks the fee exactly.
-    let select = |sapling_closed| {
+    // Post-quantum coins are spent only when the others do not pay: each
+    // costs 53 logical actions. Then the largest that fit in a transaction
+    // are offered, and never to pay a TEX address, which takes only funds
+    // from P2PKH coins (ZIP 320).
+    let (mut pq_notes, other_notes): (Vec<solve::Note>, Vec<solve::Note>) =
+        select_notes_input.into_iter().partition(|n| n.post_quantum);
+    let pays_tex = recipients
+        .iter()
+        .any(|r| is_tex(network, &r.address).unwrap_or(false));
+    if pays_tex {
+        pq_notes.clear();
+    }
+    pq_notes.sort_by_key(|n| std::cmp::Reverse(n.amount));
+    let n_pq_offered = pq_notes.len().min(MAX_PQ_INPUTS);
+    let select = |n_pq: usize, sapling_closed| {
+        let notes = other_notes
+            .iter()
+            .chain(&pq_notes[..n_pq])
+            .cloned()
+            .collect::<Vec<_>>();
         solve::select_notes(
-            &select_notes_input,
+            &notes,
             &select_outputs,
             cost_per_action,
             migration && ironwood_active,
@@ -685,16 +715,32 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
             sapling_closed,
         )
     };
+    let select_last_resort = |sapling_closed| {
+        select(0, sapling_closed).or_else(|| {
+            if n_pq_offered > 0 {
+                select(n_pq_offered, sapling_closed)
+            } else {
+                None
+            }
+        })
+    };
     let sapling_closed = is_sapling_closed(network, height);
-    let selection = select(sapling_closed).ok_or_else(|| {
+    let selection = select_last_resort(sapling_closed).ok_or_else(|| {
         // Tell a wallet that is short of funds from one that has them, but
-        // would have to move some into Sapling.
-        if sapling_closed && select(false).is_some() {
+        // would have to move some into Sapling, or spend more post-quantum
+        // coins than a transaction holds.
+        if sapling_closed && select_last_resort(false).is_some() {
             crate::pay::error::Error::SaplingPoolClosed
+        } else if pq_notes.len() > n_pq_offered && select(pq_notes.len(), sapling_closed).is_some()
+        {
+            crate::pay::error::Error::TooManyPostQuantumCoins(MAX_PQ_INPUTS)
         } else {
             crate::pay::error::Error::NoFeasibleSelection
         }
     })?;
+    // A post-quantum input, like a post-quantum output, needs v7.
+    let spends_post_quantum = selection.inputs.iter().any(|n| n.post_quantum);
+    let use_v7 = use_v7 || pays_post_quantum || spends_post_quantum;
 
     info!(
         "plan: select_notes succeeded — fee={}, change_pool={}, selected_inputs={}",
@@ -1039,6 +1085,18 @@ pub(crate) fn assemble_pczt(
                 },
             )
             .map_err(|e: zcash_transparent::builder::Error| anyhow!(e))?,
+        );
+    }
+    for utxo in &material.post_quantum {
+        let body = utxo.public_key.single_key_body();
+        let coin = pq::Output::new(
+            Zatoshis::from_u64(utxo.amount)?,
+            pq::Scheme::BONSAI,
+            pq::Commitment::from_body(&body),
+        );
+        builder.add_transparent_pq_input(
+            PqInputInfo::from_parts(utxo.outpoint.clone(), coin, zcash_script::script::Code(body.to_vec()))
+                .map_err(|e| anyhow!("post-quantum input {:?}: {e:?}", utxo.outpoint))?,
         );
     }
     for spend in &material.sapling {
@@ -1530,14 +1588,14 @@ pub async fn fetch_unspent_notes_grouped_by_pool(
     let unspent_notes = sqlx::query(
         "SELECT a.id_note, a.height, a.pool, a.value, a.id_asset, a.taddress,
                 COALESCE(ast.asset_base, X'0000000000000000000000000000000000000000000000000000000000000000') as asset_base,
-                COALESCE(t.uncompressed, FALSE) as uncompressed
+                COALESCE(t.uncompressed, FALSE) as uncompressed,
+                COALESCE(t.scope, 0) = 2 as post_quantum
         FROM notes a
         LEFT JOIN spends b ON a.id_note = b.id_note
         LEFT JOIN assets ast ON a.id_asset = ast.id_asset
         LEFT JOIN transparent_address_accounts t ON a.taddress = t.id_taddress
         WHERE b.id_note IS NULL AND a.account = ?
         AND locked = 0
-        AND COALESCE(t.scope, 0) != 2
         ORDER BY a.pool",
     )
     .bind(account)
@@ -1550,6 +1608,7 @@ pub async fn fetch_unspent_notes_grouped_by_pool(
         let taddress: Option<i64> = row.get(5);
         let asset_base: Vec<u8> = row.get(6);
         let uncompressed: bool = row.get(7);
+        let post_quantum: bool = row.get(8);
         InputNote {
             id: id_note,
             height,
@@ -1560,6 +1619,7 @@ pub async fn fetch_unspent_notes_grouped_by_pool(
             asset_base,
             taddress: taddress.map(|v| v as u32),
             uncompressed,
+            post_quantum,
         }
     })
     .fetch_all(connection)
@@ -1575,14 +1635,14 @@ pub async fn fetch_unspent_notes_by_pool(
     let unspent_notes = sqlx::query(
         "SELECT a.id_note, a.height, a.pool, a.value, a.id_asset, a.taddress,
                 COALESCE(ast.asset_base, X'0000000000000000000000000000000000000000000000000000000000000000') as asset_base,
-                COALESCE(t.uncompressed, FALSE) as uncompressed
+                COALESCE(t.uncompressed, FALSE) as uncompressed,
+                COALESCE(t.scope, 0) = 2 as post_quantum
         FROM notes a
         LEFT JOIN spends b ON a.id_note = b.id_note
         LEFT JOIN assets ast ON a.id_asset = ast.id_asset
         LEFT JOIN transparent_address_accounts t ON a.taddress = t.id_taddress
         WHERE b.id_note IS NULL AND a.account = ?
-        AND locked = 0
-        AND COALESCE(t.scope, 0) != 2",
+        AND locked = 0",
     )
     .bind(account)
     .map(|row: SqliteRow| {
@@ -1594,6 +1654,7 @@ pub async fn fetch_unspent_notes_by_pool(
         let taddress: Option<i64> = row.get(5);
         let asset_base: Vec<u8> = row.get(6);
         let uncompressed: bool = row.get(7);
+        let post_quantum: bool = row.get(8);
         InputNote {
             id: id_note,
             height,
@@ -1604,6 +1665,7 @@ pub async fn fetch_unspent_notes_by_pool(
             asset_base,
             taddress: taddress.map(|v| v as u32),
             uncompressed,
+            post_quantum,
         }
     })
     .fetch_all(connection)
@@ -1769,7 +1831,7 @@ pub(crate) mod tests {
         use super::super::*;
         use crate::pay::fee::LEGACY_COST_PER_ACTION;
         use zcash_primitives::transaction::builder::BLOSSOM_DEFAULT_TX_EXPIRY_DELTA;
-        use crate::pay::material::{Anchors, SpendMaterial, Utxo};
+        use crate::pay::material::{Anchors, PqPublicKey, PqUtxo, SpendMaterial, Utxo};
         use crate::pay::pool::ALL_POOLS;
         use secp256k1::{PublicKey, SecretKey};
         use zcash_transparent::bundle::OutPoint;
@@ -1837,6 +1899,7 @@ pub(crate) mod tests {
                 asset_base: vec![],
                 taddress: Some(1),
                 uncompressed: false,
+                post_quantum: false,
             });
             let plan = plan_outputs(PlanInputs {
                 network,
@@ -1859,6 +1922,7 @@ pub(crate) mod tests {
         fn material(network: &Network, can_sign: bool) -> SpendMaterial {
             SpendMaterial {
                 transparent: vec![utxo(network)],
+                post_quantum: vec![],
                 sapling: vec![],
                 orchard: vec![],
                 ironwood: vec![],
@@ -1936,6 +2000,51 @@ pub(crate) mod tests {
                 assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
                     .unwrap();
             signed_tx(&package)
+        }
+
+        /// A payment of PAID at height 360 from one post-quantum coin worth
+        /// COIN, held by the key `public_key`, as the planner builds it.
+        pub(crate) fn post_quantum_spend_package(public_key: &[u8]) -> PcztPackage {
+            let n = regtest();
+            let mut input_pools = vec![vec![]; NUM_POOLS];
+            input_pools[0].push(InputNote {
+                id: 1,
+                height: 355,
+                amount: COIN,
+                remaining: COIN,
+                pool: 0,
+                id_asset: None,
+                asset_base: vec![],
+                taddress: Some(1),
+                uncompressed: false,
+                post_quantum: true,
+            });
+            let plan = plan_outputs(PlanInputs {
+                network: &n,
+                height: 360,
+                cost_per_action: LEGACY_COST_PER_ACTION,
+                input_pools,
+                request: PaymentRequest {
+                    recipients: vec![Recipient {
+                        address: recipient_address(&n),
+                        amount: PAID,
+                        ..Recipient::default()
+                    }],
+                    src_pools: ALL_POOLS,
+                    ..Default::default()
+                },
+                mode: PlanMode::Standard,
+            })
+            .unwrap();
+            assert!(plan.use_v7);
+            let mut m = material(&n, true);
+            m.transparent.clear();
+            m.post_quantum.push(PqUtxo {
+                outpoint: OutPoint::new([9u8; 32], 0),
+                amount: COIN,
+                public_key: PqPublicKey::from_bytes(public_key).unwrap(),
+            });
+            assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA).unwrap()
         }
 
         /// Version and consensus branch follow the height, and v7 is only
@@ -2167,6 +2276,7 @@ pub(crate) mod tests {
                 asset_base: vec![],
                 taddress: (pool == 0).then_some(0),
                 uncompressed: false,
+                post_quantum: false,
             }
         }
 
@@ -2308,6 +2418,107 @@ pub(crate) mod tests {
                 plan_outputs(plan_inputs(&n, notes, vec![recipient(&address, 100_000)])).unwrap();
             assert!(!out.use_v7 && !out.pays_post_quantum);
             assert_eq!(out.fee, 2 * LEGACY_COST_PER_ACTION);
+        }
+
+        /// A coin of the wallet's post-quantum address `taddress`.
+        fn pq_note(id: u32, amount: u64, taddress: u32) -> InputNote {
+            InputNote {
+                taddress: Some(taddress),
+                post_quantum: true,
+                ..note(id, 0, amount, 100)
+            }
+        }
+
+        /// Post-quantum coins are spent only when the other coins do not
+        /// pay, and then the spend is v7 and each costs 53 actions.
+        #[test]
+        fn post_quantum_coins_are_spent_last() {
+            let n = net();
+            let notes = || pools(vec![note(1, 2, 300_000, 100), pq_note(2, 5_000_000, 1)]);
+            let out =
+                plan_outputs(plan_inputs(&n, notes(), vec![recipient(T_ADDR, 100_000)])).unwrap();
+            assert_eq!(selected_ids(&out), vec![1]);
+            assert!(!out.use_v7);
+
+            let out =
+                plan_outputs(plan_inputs(&n, notes(), vec![recipient(T_ADDR, 1_000_000)]))
+                    .unwrap();
+            assert!(selected_ids(&out).contains(&2));
+            assert!(out.use_v7);
+            assert_plan_balances(&out);
+            assert!(out.fee >= PQ_INPUT_ACTIONS * LEGACY_COST_PER_ACTION);
+        }
+
+        /// A post-quantum coin worth less than its own spend's fee is left out.
+        #[test]
+        fn a_post_quantum_coin_below_its_fee_is_dust() {
+            let n = net();
+            let dust = PQ_INPUT_ACTIONS * LEGACY_COST_PER_ACTION - 1;
+            let notes = pools(vec![note(1, 2, 100_000, 100), pq_note(2, dust, 1)]);
+            let result = plan_outputs(plan_inputs(&n, notes, vec![recipient(T_ADDR, 150_000)]));
+            assert!(matches!(
+                result.err().and_then(|e| e.downcast::<crate::pay::error::Error>().ok()),
+                Some(crate::pay::error::Error::NoFeasibleSelection)
+            ));
+        }
+
+        /// A TEX address takes only funds from P2PKH coins (ZIP 320).
+        #[test]
+        fn post_quantum_coins_never_pay_a_tex_address() {
+            let n = net();
+            let notes = pools(vec![pq_note(1, 5_000_000, 1)]);
+            assert!(plan_outputs(plan_inputs(&n, notes, vec![recipient(TEX_ADDR, 100_000)]))
+                .is_err());
+        }
+
+        /// A payment that needs more post-quantum coins than a transaction
+        /// spends is refused with a hint to shield them, and one that the
+        /// largest of them pay goes through.
+        #[test]
+        fn a_payment_takes_at_most_38_post_quantum_coins() {
+            let n = net();
+            let coin = 10_000_000;
+            let notes = || {
+                pools(
+                    (0..MAX_PQ_INPUTS as u32 + 2)
+                        .map(|i| pq_note(i + 1, coin + i as u64, 1))
+                        .collect(),
+                )
+            };
+            // More than the 38 largest hold, less than all 40 do after fees.
+            let too_much = coin * (2 * MAX_PQ_INPUTS as u64 + 1) / 2;
+            let result = plan_outputs(plan_inputs(&n, notes(), vec![recipient(T_ADDR, too_much)]));
+            assert!(matches!(
+                result.err().and_then(|e| e.downcast::<crate::pay::error::Error>().ok()),
+                Some(crate::pay::error::Error::TooManyPostQuantumCoins(MAX_PQ_INPUTS))
+            ));
+
+            let out = plan_outputs(plan_inputs(&n, notes(), vec![recipient(T_ADDR, 30 * coin)]))
+                .unwrap();
+            assert!(selected_ids(&out).len() <= MAX_PQ_INPUTS);
+            assert!(selected_ids(&out).iter().all(|&id| id > 2), "the smallest are left");
+            assert_plan_balances(&out);
+        }
+
+        /// Shielding a post-quantum address sweeps its 38 largest coins.
+        #[test]
+        fn shielding_a_post_quantum_address_takes_its_largest_coins() {
+            let n = net();
+            let coin = 1_000_000;
+            let notes = pools(
+                (0..MAX_PQ_INPUTS as u32 + 2)
+                    .map(|i| pq_note(i + 1, coin + i as u64, 1))
+                    .collect(),
+            );
+            let mut input = plan_inputs(&n, notes, vec![recipient(S_ADDR, 0)]);
+            input.mode = PlanMode::ShieldOneAddress;
+            let out = plan_outputs(input).unwrap();
+            let mut ids = selected_ids(&out);
+            ids.sort();
+            assert_eq!(ids, (3..=MAX_PQ_INPUTS as u32 + 2).collect::<Vec<_>>());
+            assert!(out.use_v7);
+            assert_eq!(out.change, 0);
+            assert_plan_balances(&out);
         }
 
         /// What v7 cannot be used for is named after the address, since the

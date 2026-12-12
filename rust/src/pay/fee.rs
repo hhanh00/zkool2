@@ -98,6 +98,32 @@ pub const P2PKH_UNCOMPRESSED_INPUT_SIZE: u64 = 181;
 /// ZIP 317 size of a P2PKH output, the unit transparent outputs are priced in.
 pub const P2PKH_OUTPUT_SIZE: u64 = P2PKH_STANDARD_OUTPUT_SIZE as u64;
 
+/// ZIP 317 size of a post-quantum input spending a coin of a single Bonsai
+/// key (ZIP 273): its 7,812-byte signature and the key's script, as the
+/// builder prices it.
+pub const PQ_INPUT_SIZE: u64 = 7_903;
+
+/// Logical actions one post-quantum input costs on its own. A coin worth
+/// less than that many actions' fee cannot pay for its own spend.
+pub const PQ_INPUT_ACTIONS: u64 = PQ_INPUT_SIZE.div_ceil(P2PKH_INPUT_SIZE);
+
+/// The most post-quantum coins one transaction spends. A transaction may be
+/// at most 320,000 bytes: 38 of these inputs take 300,314 bytes, which leaves
+/// room for the rest of it.
+pub const MAX_PQ_INPUTS: usize = 38;
+
+/// ZIP 317 size of a transparent input: a post-quantum one, or a P2PKH one
+/// by a compressed or an uncompressed key.
+pub fn transparent_input_size(post_quantum: bool, uncompressed: bool) -> u64 {
+    if post_quantum {
+        PQ_INPUT_SIZE
+    } else if uncompressed {
+        P2PKH_UNCOMPRESSED_INPUT_SIZE
+    } else {
+        P2PKH_INPUT_SIZE
+    }
+}
+
 /// Whether a P2PKH `scriptSig` reveals an uncompressed (65-byte) public key.
 pub fn script_sig_pushes_uncompressed_key(script_sig: &zcash_transparent::address::Script) -> bool {
     use zcash_script::{opcode::PossiblyBad, Opcode};
@@ -309,6 +335,31 @@ mod tests {
             size(&pk.serialize_uncompressed()),
             P2PKH_UNCOMPRESSED_INPUT_SIZE
         );
+    }
+
+    /// A post-quantum input is priced the way the builder prices it, which
+    /// is 53 logical actions, and 38 of them fit in a transaction.
+    #[test]
+    fn the_post_quantum_input_size_matches_the_builder() {
+        use zcash_transparent::{
+            builder::PqInputInfo,
+            bundle::pq::{self, bonsai::PublicKey},
+        };
+        let pk = PublicKey::from_bytes(&[7; 40]).unwrap();
+        let body = pk.single_key_body();
+        let coin = pq::Output::new(
+            Zatoshis::const_from_u64(1_000_000),
+            pq::Scheme::BONSAI,
+            pq::Commitment::from_body(&body),
+        );
+        let input =
+            PqInputInfo::from_parts(OutPoint::new([0; 32], 0), coin, Code(body.to_vec())).unwrap();
+        assert_eq!(
+            InputView::serialized_size(&input),
+            InputSize::Known(PQ_INPUT_SIZE as usize)
+        );
+        assert_eq!(PQ_INPUT_ACTIONS, 53);
+        assert!(PQ_INPUT_SIZE * MAX_PQ_INPUTS as u64 <= 300_400);
     }
 
     /// ZIP 317 sums the input sizes before rounding: one uncompressed-key

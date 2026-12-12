@@ -21,6 +21,11 @@ pub enum Error {
     /// it cannot be used here for the reason given.
     #[error("This is a post-quantum address, which {0}")]
     PostQuantumAddress(&'static str),
+    /// Paying this takes more post-quantum coins than one transaction may
+    /// spend (the number given). Shielding them first, a batch at a time,
+    /// lets the payment go through.
+    #[error("This payment needs more than {0} post-quantum coins, more than one transaction can spend. Shield them first, then pay")]
+    TooManyPostQuantumCoins(usize),
     #[error("No Signing Key")]
     NoSigningKey,
     #[error(transparent)]

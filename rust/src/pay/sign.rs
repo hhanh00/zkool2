@@ -34,6 +34,7 @@ use crate::{
         error::Error,
         plan::{get_orchard_pk, get_sapling_prover, IRONWOOD_PK},
     },
+    transparent_keys::{PqKeys, PQ_SCOPE},
     Sink,
 };
 
@@ -70,7 +71,7 @@ where
 {
     let hw = get_account_hw(connection, account).await?;
     match Signer::for_hw(hw) {
-        Signer::Software => sign_transaction(connection, account, &package).await,
+        Signer::Software => sign_transaction(network, connection, account, &package).await,
         Signer::Ledger(app) => {
             app.sign_pczt(*network, sink, connection, account, package)
                 .await
@@ -80,6 +81,7 @@ where
 
 /// Sign `pczt` with the account's spending keys, prove and finalise it.
 async fn sign_transaction(
+    network: &Network,
     connection: &mut SqliteConnection,
     account: u32,
     pczt: &PcztPackage,
@@ -234,6 +236,7 @@ async fn sign_transaction(
             .append_transparent_signature(index, sig)
             .map_err(|e| anyhow!("failed to sign transparent input {index}: {e:?}"))?;
     }
+    sign_post_quantum(network, connection, account, &pczt, &mut signer).await?;
     for (index, bundle_index) in sapling_indices.iter().enumerate() {
         info!("signing sapling {index}");
         let scope = sapling_scopes[index];
@@ -310,6 +313,47 @@ async fn sign_transaction(
         category: *category,
         is_issuance: *is_issuance,
     })
+}
+
+/// Sign the post-quantum inputs of `pczt` with `account`'s seed. Each input
+/// names its public key: the signer is given the key of each of the
+/// account's addresses that has one of them, and derives it only to sign.
+/// An input whose key the account does not hold is refused.
+async fn sign_post_quantum(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    account: u32,
+    pczt: &Pczt,
+    signer: &mut PcztSigner,
+) -> Result<()> {
+    let inputs = pczt.transparent().pq_inputs();
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    info!("signing {} post-quantum inputs", inputs.len());
+    let public_keys = inputs
+        .iter()
+        .map(|input| input.public_key().to_vec())
+        .collect::<HashSet<_>>();
+    let mut keys = PqKeys::load(connection, account)
+        .await?
+        .ok_or(Error::NoSigningKey)?;
+    let addresses: Vec<(u32, Vec<u8>)> = sqlx::query_as(
+        "SELECT dindex, pk FROM transparent_address_accounts
+        WHERE account = ?1 AND scope = ?2",
+    )
+    .bind(account)
+    .bind(PQ_SCOPE)
+    .fetch_all(&mut *connection)
+    .await?;
+    for (dindex, pk) in addresses {
+        if public_keys.contains(&pk) {
+            keys.register(network, dindex, &pk)?;
+        }
+    }
+    signer
+        .sign_pq(&keys.into_signer())
+        .map_err(|e| anyhow!("failed to sign the post-quantum inputs: {e:?}"))
 }
 
 /// Check a package's own fields against the PCZT it carries, before any
@@ -542,6 +586,50 @@ mod tests {
         // 1 was the Zondax app: no Ledger signs for it any more.
         assert_eq!(kind(1), "software");
         assert_eq!(kind(HwKind::Official as u8), "ledger");
+    }
+
+    /// A post-quantum coin is signed with the seed of the account whose
+    /// address holds it, and not by another account.
+    #[tokio::test]
+    async fn a_post_quantum_coin_is_signed_with_the_seed() -> Result<()> {
+        use crate::pay::plan::tests::assembly::post_quantum_spend_package;
+        use crate::transparent_keys::tests::{new_account, regtest, PHRASE};
+        use pczt::roles::tx_extractor::TransactionExtractor;
+
+        let network = regtest();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let account = crate::account::new_account(&network, &mut db, &new_account(PHRASE)).await?;
+        let other = crate::account::new_account(
+            &network,
+            &mut db,
+            &new_account(
+                "legal winner thank year wave sausage worth useful legal winner thank yellow",
+            ),
+        )
+        .await?;
+        let (pk,): (Vec<u8>,) = sqlx::query_as(
+            "SELECT pk FROM transparent_address_accounts
+            WHERE account = ? AND scope = ? AND dindex = 0",
+        )
+        .bind(account)
+        .bind(PQ_SCOPE)
+        .fetch_one(&mut db)
+        .await?;
+        let pczt = Pczt::parse(&post_quantum_spend_package(&pk).pczt).unwrap();
+
+        let mut signer = PcztSigner::new(pczt.clone()).unwrap();
+        let refused = sign_post_quantum(&network, &mut db, other, &pczt, &mut signer).await;
+        assert!(refused.is_err(), "another account holds no key for it");
+
+        let mut signer = PcztSigner::new(pczt.clone()).unwrap();
+        sign_post_quantum(&network, &mut db, account, &pczt, &mut signer).await?;
+        let pczt = SpendFinalizer::new(signer.finish()).finalize_spends().unwrap();
+        let tx = TransactionExtractor::new(pczt)
+            .extract(UnwrapErr(SysRng))
+            .map_err(|e| anyhow!("{e:?}"))?;
+        assert_eq!(tx.transparent_bundle().unwrap().pq_inputs().len(), 1);
+        Ok(())
     }
 
     async fn wallet(hw: u8) -> Result<SqliteConnection> {

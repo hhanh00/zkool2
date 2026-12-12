@@ -23,7 +23,10 @@ use zcash_keys::keys::transparent::pq::{pq_receiver, PqKeyIndex, PqKeyOrigin, Se
 use zcash_keys::keys::transparent::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
 use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
 use zcash_protocol::value::Zatoshis;
-use zcash_transparent::bundle::pq::{bonsai::KeyMode, Scheme};
+use zcash_transparent::bundle::pq::{
+    bonsai::{KeyMode, PublicKey},
+    Scheme,
+};
 use zcash_transparent::bundle::{Authorization, Bundle};
 use zip32::{AccountId, Scope};
 
@@ -89,6 +92,21 @@ impl PqKeys {
             Scheme::BONSAI,
             KeyMode::default(),
         ))
+    }
+
+    /// Let the signer sign for the address at `dindex`, whose stored public
+    /// key is `public_key`. The signer checks the two match when it signs.
+    pub fn register(&mut self, network: &Network, dindex: u32, public_key: &[u8]) -> Result<()> {
+        let origin = self.origin(network, dindex)?;
+        let public_key = PublicKey::from_bytes(public_key)
+            .map_err(|e| anyhow!("address {dindex} has an invalid public key: {e:?}"))?;
+        self.signer.register(origin, public_key);
+        Ok(())
+    }
+
+    /// The signer, with the keys registered so far.
+    pub fn into_signer(self) -> SeedPqSigner {
+        self.signer
     }
 
     fn derive(&self, network: &Network, dindex: u32) -> Result<DerivedTransparentAddr> {
@@ -353,11 +371,11 @@ pub(crate) mod tests {
         (xsk.to_account_pubkey(), xsk)
     }
 
-    fn regtest() -> Network {
+    pub(crate) fn regtest() -> Network {
         crate::api::coin::Coin::new(Some(2)).network()
     }
 
-    const PHRASE: &str =
+    pub(crate) const PHRASE: &str =
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
     /// The keys of a seed account, post-quantum ones included.
@@ -368,7 +386,7 @@ pub(crate) mod tests {
             .with_pq(PqKeys::from_seed(seed.to_vec(), 0).unwrap())
     }
 
-    fn new_account(key: &str) -> crate::api::account::NewAccount {
+    pub(crate) fn new_account(key: &str) -> crate::api::account::NewAccount {
         crate::api::account::NewAccount {
             icon: None,
             name: "a".to_string(),
