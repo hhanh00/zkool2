@@ -237,6 +237,7 @@ ADDRESS_BY_ACCOUNT_QUERY = gql(
             sapling
             orchard
             ironwood
+            postQuantum
         }
     }
     """
@@ -252,6 +253,7 @@ BALANCE_BY_ACCOUNT_QUERY = gql(
             sapling
             orchard
             ironwood
+            postQuantum
             total
         }
     }
@@ -317,7 +319,7 @@ async def get_address(client, account_id: int, pool: str = "ironwood") -> str:
     Args:
         client: GraphQL client
         account_id: Account ID
-        pool: Address pool (ironwood, orchard, sapling, transparent, ua)
+        pool: Address pool (ironwood, orchard, sapling, transparent, postQuantum, ua)
 
     Returns:
         Address string
@@ -334,7 +336,7 @@ async def get_balance(client, account_id: int, pool: str = "ironwood") -> str:
     Args:
         client: GraphQL client
         account_id: Account ID
-        pool: Balance pool (ironwood, orchard, sapling, transparent, total)
+        pool: Balance pool (ironwood, orchard, sapling, transparent, postQuantum, total)
 
     Returns:
         Balance as string

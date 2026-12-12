@@ -7360,6 +7360,7 @@ fn wire__crate__api__account__max_spendable_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_pools = <u8>::sse_decode(&mut deserializer);
             let api_account = <u32>::sse_decode(&mut deserializer);
             let api_c = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
@@ -7382,8 +7383,12 @@ fn wire__crate__api__account__max_spendable_impl(
                             }
                         }
                         let api_c_guard = api_c_guard.unwrap();
-                        let output_ok =
-                            crate::api::account::max_spendable(api_account, &*api_c_guard).await?;
+                        let output_ok = crate::api::account::max_spendable(
+                            api_pools,
+                            api_account,
+                            &*api_c_guard,
+                        )
+                        .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -11609,12 +11614,14 @@ impl SseDecode for crate::api::account::Addresses {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_taddr = <Option<String>>::sse_decode(deserializer);
+        let mut var_pq = <Option<String>>::sse_decode(deserializer);
         let mut var_saddr = <Option<String>>::sse_decode(deserializer);
         let mut var_oaddr = <Option<String>>::sse_decode(deserializer);
         let mut var_ua = <Option<String>>::sse_decode(deserializer);
         let mut var_diversifierIndex = <u32>::sse_decode(deserializer);
         return crate::api::account::Addresses {
             taddr: var_taddr,
+            pq: var_pq,
             saddr: var_saddr,
             oaddr: var_oaddr,
             ua: var_ua,
@@ -14638,6 +14645,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::account::Addresses {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.taddr.into_into_dart().into_dart(),
+            self.pq.into_into_dart().into_dart(),
             self.saddr.into_into_dart().into_dart(),
             self.oaddr.into_into_dart().into_dart(),
             self.ua.into_into_dart().into_dart(),
@@ -16667,6 +16675,7 @@ impl SseEncode for crate::api::account::Addresses {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.taddr, serializer);
+        <Option<String>>::sse_encode(self.pq, serializer);
         <Option<String>>::sse_encode(self.saddr, serializer);
         <Option<String>>::sse_encode(self.oaddr, serializer);
         <Option<String>>::sse_encode(self.ua, serializer);

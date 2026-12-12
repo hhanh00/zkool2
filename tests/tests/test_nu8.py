@@ -11,6 +11,9 @@ NU8 changes four things for the wallet:
   a mined block, and when an account is restored from its seed.
 - A post-quantum address (ZIP 273) can be paid. That takes a v7 transaction,
   which the wallet picks by itself.
+- An account with a seed has its own post-quantum addresses. What they
+  receive is seen in the mempool, in a block and on restore, kept apart from
+  the transparent balance, spent only when nothing else pays, and shielded.
 
 Needs a chain below NU8 activation, as example/sh/mine.sh leaves it with
 BLOCKS=300. The height must agree in misc/zebra.toml and
@@ -56,6 +59,10 @@ RECEIVER_SEED = (
     "worth useful legal winner thank year wave sausage worth title"
 )
 TRANSPARENT = 1
+
+# An account that receives on its own post-quantum address, restored at the
+# end like the one above.
+QUANTUM_SEED = "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"
 
 # A post-quantum receiver only: the Bonsai scheme and the commitment 07..07,
 # which nobody can spend.
@@ -127,7 +134,10 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             funding = await create_account(client, "Funding", key=seed)
             payee = await create_account(client, "Payee")
             receiver = await create_account(client, "Receiver", key=RECEIVER_SEED)
-            accounts = [funding, payee, receiver]
+            # Made now: the mempool monitor reads the accounts' addresses
+            # when a block arrives, so a later account is not watched yet.
+            quantum = await create_account(client, "Quantum", key=QUANTUM_SEED)
+            accounts = [funding, payee, receiver, quantum]
 
             async def sync_all():
                 for account in accounts:
@@ -265,6 +275,56 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
                 assert paid[0]["vout"] == (1 if options else 0), details
                 spent = before - Decimal(await get_balance(client, sender, pool="total"))
                 assert spent == Decimal("0.01") + Decimal(details["fee"]), details
+
+            print("\n=== The wallet's own post-quantum address receives ===")
+            quantum_pq = await get_address(client, quantum, pool="postQuantum")
+            quantum_ironwood = await get_address(client, quantum)
+            assert quantum_pq.startswith("turegtest1"), quantum_pq
+
+            async def balances(account: int) -> tuple[Decimal, Decimal, Decimal]:
+                return tuple(
+                    [
+                        Decimal(await get_balance(client, account, pool=pool))
+                        for pool in ("transparent", "postQuantum", "total")
+                    ]
+                )
+
+            for _ in range(2):
+                txid = await send(funding, quantum_pq, "0.1")
+                assert await wait_unconfirmed(client, quantum, txid) == Decimal("0.1")
+                await confirm(txid, V7_HEADER, NU8_BRANCH_ID)
+            assert await balances(quantum) == (0, Decimal("0.2"), Decimal("0.2"))
+
+            print("\n=== A post-quantum coin is spent when nothing else pays ===")
+            await confirm(await send(quantum, payee_ironwood, "0.05"), V7_HEADER, NU8_BRANCH_ID)
+            _, pq, total = await balances(quantum)
+            assert pq == Decimal("0.1"), pq
+            # 53 logical actions for the post-quantum input, at least 1,000
+            # zatoshis each on regtest.
+            assert Decimal("0.14") < total <= Decimal("0.15") - Decimal("0.00053"), total
+
+            print("\n=== ... and not while the other funds pay ===")
+            await confirm(await send(quantum, payee_ironwood, "0.01"), V6_HEADER, NU8_BRANCH_ID)
+            assert (await balances(quantum))[1] == Decimal("0.1")
+
+            print("\n=== A restored account finds its post-quantum coins ===")
+            restored_quantum = await create_account(client, "Quantum restored", key=QUANTUM_SEED)
+            accounts.append(restored_quantum)
+            await sync_account(client, restored_quantum)
+            assert await balances(restored_quantum) == await balances(quantum)
+
+            print("\n=== Post-quantum coins are shielded ===")
+            txid = await send(
+                quantum,
+                quantum_ironwood,
+                "0.1",
+                srcPools=TRANSPARENT,
+                recipientPaysFee=True,
+            )
+            await confirm(txid, V7_HEADER, NU8_BRANCH_ID)
+            _, pq, total = await balances(quantum)
+            assert pq == 0, pq
+            assert total > Decimal("0.13"), total
     except BaseException:
         dump_server_log(LOG_PATH)
         raise

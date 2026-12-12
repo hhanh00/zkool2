@@ -150,6 +150,16 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
                     onPressed: () => onShowQR("Transparent", addresses.taddr!),
                   ),
                 ),
+              if (addresses.pq != null)
+                ListTile(
+                  title: Text("Post-Quantum Address"),
+                  subtitle: CopyableText(addresses.pq!),
+                  trailing: IconButton(
+                    tooltip: "Show address as a QR Code",
+                    icon: Icon(Icons.qr_code),
+                    onPressed: () => onShowQR("Post-Quantum", addresses.pq!),
+                  ),
+                ),
             ],
           ),
         ),
@@ -330,7 +340,8 @@ class _AddressesPageState extends ConsumerState<AddressesPage> {
   List<TAddressTxCount> _filtered() => _txCounts.where((tx) {
         switch (_scopeFilter) {
           case 1:
-            if (tx.scope != 0) return false;
+            // A post-quantum address (scope 2) receives like an external one.
+            if (tx.scope != 0 && tx.scope != 2) return false;
           case 2:
             if (tx.scope != 1) return false;
         }
@@ -441,16 +452,16 @@ class _AddressesPageState extends ConsumerState<AddressesPage> {
                   leading: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: _aggregate
-                        ? [Icon(tx.scope == 0 ? Icons.call_made : Icons.sync, size: 20, color: Colors.grey[600])]
+                        ? [Icon(tx.scope == 1 ? Icons.sync : Icons.call_made, size: 20, color: Colors.grey[600])]
                         : [
                             _poolIcon(tx.pool, 20),
                             SizedBox(width: 4),
-                            Icon(tx.scope == 0 ? Icons.arrow_outward : Icons.sync, size: 20),
+                            Icon(tx.scope == 1 ? Icons.sync : Icons.arrow_outward, size: 20),
                           ],
                   ),
                   title: Text(trimmed, style: TextStyle(fontFamily: "monospace")),
                   subtitle: Text(
-                    "${_aggregate ? "Unified · " : ""}Idx ${tx.dindex} · ${tx.txCount} txs${tx.time > 0 ? " · $lastUsed" : ""}",
+                    "${tx.scope == 2 ? "PQ · " : _aggregate ? "Unified · " : ""}Idx ${tx.dindex} · ${tx.txCount} txs${tx.time > 0 ? " · $lastUsed" : ""}",
                     style: TextStyle(fontSize: 13),
                   ),
                   trailing: Text(zatToString(tx.amount)),

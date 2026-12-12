@@ -6,7 +6,6 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/pay.dart';
 import 'package:zkool/src/rust/pay.dart';
-import 'package:zkool/store.dart' show blockHeightService;
 
 Future<PcztPackage> transferAllBetweenPools({
   required int account,
@@ -20,18 +19,10 @@ Future<PcztPackage> transferAllBetweenPools({
     throw AnyhowException("Destination address is unavailable.");
   }
 
-  final notes = await listNotes(account: account, c: c);
-  // A note worth less than one logical action's fee cannot pay for itself.
-  final dust = await feePerAction(height: blockHeightService.lastHeight ?? 0, c: c);
-  final amount = notes
-      .where(
-        (note) =>
-            (sourcePools & (1 << note.pool)) != 0 &&
-            !note.locked &&
-            note.idAsset == null &&
-            note.value >= dust,
-      )
-      .fold(BigInt.zero, (total, note) => total + note.value);
+  // What a payment can take from these pools: notes worth less than the
+  // fee of their own spend left out, and no more post-quantum coins than
+  // one transaction spends.
+  final amount = await maxSpendable(pools: sourcePools, account: account, c: c);
   if (amount == BigInt.zero) {
     throw AnyhowException("No economically spendable ZEC notes are available.");
   }

@@ -55,6 +55,8 @@ pub struct Balance {
     pub sapling: BigDecimal,
     pub orchard: BigDecimal,
     pub ironwood: BigDecimal,
+    /// Post-quantum coins (ZIP 273): transparent, but not in `transparent`.
+    pub post_quantum: BigDecimal,
     pub total: BigDecimal,
 }
 
@@ -65,6 +67,8 @@ pub struct Addresses {
     pub sapling: Option<String>,
     pub orchard: Option<String>,
     pub ironwood: Option<String>,
+    /// The post-quantum address at the same index as `transparent`.
+    pub post_quantum: Option<String>,
     pub diversifier_index: BigDecimal,
 }
 
@@ -73,6 +77,7 @@ impl From<crate::api::account::Addresses> for Addresses {
         Self {
             ua: a.ua,
             transparent: a.taddr,
+            post_quantum: a.pq,
             sapling: a.saddr,
             // Ironwood shares Orchard's keys and therefore its address.
             ironwood: a.oaddr.clone(),

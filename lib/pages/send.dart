@@ -46,10 +46,16 @@ bool isZec(Uint8List assetBase) => assetBase.every((b) => b == 0);
 /// The pool chips on the Send page. A tap fills in the account's own address
 /// for that pool, so empty pools show too, except Orchard once Ironwood is
 /// active: Orchard can no longer receive, and the Ironwood chip fills in the
-/// same address. Orchard then shows only while it holds funds.
+/// same address. Orchard then shows only while it holds funds, and so do
+/// the post-quantum coins.
 Set<PoolType> sendChipPools(PoolBalance balance, {required bool ironwoodActive}) => {
       for (final pool in PoolType.values)
-        if (pool != PoolType.orchard || !ironwoodActive || balance.field0[2] > BigInt.zero) pool,
+        if (switch (pool) {
+          PoolType.orchard => !ironwoodActive || balance.field0[2] > BigInt.zero,
+          PoolType.postQuantum => poolBalanceAt(balance, postQuantumBalance) > BigInt.zero,
+          _ => true,
+        })
+          pool,
     };
 
 /// The pool mask of [notes]: the pools a payment can take funds from.
@@ -325,7 +331,7 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
   }
 
   void onMax() async {
-    final total = await maxSpendable(account: widget.account, c: c);
+    final total = await maxSpendable(pools: 15, account: widget.account, c: c);
     final a = zatToString(total);
     amountKey.currentState!.setAmount(a);
     setState(() {
@@ -723,6 +729,9 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
         break;
       case 3:
         address = (a.oaddr ?? ""); // Ironwood uses same address as Orchard
+        break;
+      case postQuantumBalance:
+        address = (a.pq ?? "");
         break;
       default:
         logger.w("Unknown pool selected: $pool");

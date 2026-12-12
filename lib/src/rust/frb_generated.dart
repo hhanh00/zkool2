@@ -551,7 +551,7 @@ abstract class RustLibApi extends BaseApi {
       {required String backup, required String ufvk, required Coin c});
 
   Future<BigInt> crateApiAccountMaxSpendable(
-      {required int account, required Coin c});
+      {required int pools, required int account, required Coin c});
 
   Future<MigrationEstimate> crateApiMigrateMigrationEstimateDefault();
 
@@ -4842,10 +4842,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<BigInt> crateApiAccountMaxSpendable(
-      {required int account, required Coin c}) {
+      {required int pools, required int account, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_u_8(pools, serializer);
         sse_encode_u_32(account, serializer);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
@@ -4857,7 +4858,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiAccountMaxSpendableConstMeta,
-      argValues: [account, c],
+      argValues: [pools, account, c],
       apiImpl: this,
     ));
   }
@@ -4865,7 +4866,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiAccountMaxSpendableConstMeta =>
       const TaskConstMeta(
         debugName: "max_spendable",
-        argNames: ["account", "c"],
+        argNames: ["pools", "account", "c"],
       );
 
   @override
@@ -7397,14 +7398,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Addresses dco_decode_addresses(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return Addresses(
       taddr: dco_decode_opt_String(arr[0]),
-      saddr: dco_decode_opt_String(arr[1]),
-      oaddr: dco_decode_opt_String(arr[2]),
-      ua: dco_decode_opt_String(arr[3]),
-      diversifierIndex: dco_decode_u_32(arr[4]),
+      pq: dco_decode_opt_String(arr[1]),
+      saddr: dco_decode_opt_String(arr[2]),
+      oaddr: dco_decode_opt_String(arr[3]),
+      ua: dco_decode_opt_String(arr[4]),
+      diversifierIndex: dco_decode_u_32(arr[5]),
     );
   }
 
@@ -9610,12 +9612,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Addresses sse_decode_addresses(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_taddr = sse_decode_opt_String(deserializer);
+    var var_pq = sse_decode_opt_String(deserializer);
     var var_saddr = sse_decode_opt_String(deserializer);
     var var_oaddr = sse_decode_opt_String(deserializer);
     var var_ua = sse_decode_opt_String(deserializer);
     var var_diversifierIndex = sse_decode_u_32(deserializer);
     return Addresses(
         taddr: var_taddr,
+        pq: var_pq,
         saddr: var_saddr,
         oaddr: var_oaddr,
         ua: var_ua,
@@ -12264,6 +12268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_addresses(Addresses self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.taddr, serializer);
+    sse_encode_opt_String(self.pq, serializer);
     sse_encode_opt_String(self.saddr, serializer);
     sse_encode_opt_String(self.oaddr, serializer);
     sse_encode_opt_String(self.ua, serializer);

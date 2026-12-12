@@ -191,13 +191,14 @@ impl Query {
         let current_height = get_sync_height(&mut conn, id_account as u32).await?;
         let height = height.or(current_height);
         let b = calculate_balance(&mut conn, id_account as u32, height).await?;
-        let total = b.0[0] + b.0[1] + b.0[2] + b.0[3];
+        let total: u64 = b.0.iter().sum();
         let balance = Balance {
             height: height.map(|h| h as i32),
             transparent: zats_to_zec(b.0[0] as i64),
             sapling: zats_to_zec(b.0[1] as i64),
             orchard: zats_to_zec(b.0[2] as i64),
             ironwood: zats_to_zec(b.0[3] as i64),
+            post_quantum: zats_to_zec(b.0[crate::db::POST_QUANTUM_BALANCE] as i64),
             total: zats_to_zec(total as i64),
         };
         Ok(balance)

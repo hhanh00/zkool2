@@ -2246,6 +2246,15 @@ pub async fn get_addresses(
     let tkeys = crate::db::select_account_transparent(&mut tx, account, dindex).await?;
     let skeys = crate::db::select_account_sapling(network, &mut tx, account).await?;
     let okeys = crate::db::select_account_orchard(&mut tx, account).await?;
+    let pq: Option<(String,)> = sqlx::query_as(
+        "SELECT address FROM transparent_address_accounts
+        WHERE account = ? AND scope = ? AND dindex = ?",
+    )
+    .bind(account)
+    .bind(crate::transparent_keys::PQ_SCOPE)
+    .bind(dindex)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     // An incoming-only account derives its receiving addresses from its
@@ -2291,6 +2300,7 @@ pub async fn get_addresses(
 
     let addresses = Addresses {
         taddr,
+        pq: pq.map(|(address,)| address),
         saddr: saddr.map(|x| x.encode(&network)),
         oaddr: ua_orchard.map(|x| x.encode(&network)),
         ua: ua.map(|x| x.encode(&network)),
@@ -2695,6 +2705,28 @@ pub async fn fetch_address_tx_count(
                         time: o_st.2,
                     });
                 }
+            }
+        }
+    }
+
+    // Post-quantum addresses are rows of their own: a unified address
+    // cannot hold one next to other receivers here, so the aggregate view
+    // lists them apart too.
+    if selected.has_pool(0) {
+        let pq_scope = crate::transparent_keys::PQ_SCOPE as u8;
+        for d in 0..=dindex {
+            if let Some(address) = taddrs.get(&(pq_scope, d)) {
+                let (amount, tx_count, time) =
+                    t_stats.get(&(pq_scope, d)).copied().unwrap_or((0, 0, 0));
+                results.push(TAddressTxCount {
+                    pool: 0,
+                    address: address.clone(),
+                    scope: pq_scope,
+                    dindex: d,
+                    amount,
+                    tx_count,
+                    time,
+                });
             }
         }
     }
@@ -3429,5 +3461,103 @@ mod address_page_tests {
         let stored = stored(&mut db, id).await;
         assert_eq!(stored.len(), 1, "{stored:?}");
         assert_eq!(page(&mut db, id).await, stored);
+    }
+}
+
+#[cfg(test)]
+mod post_quantum_view_tests {
+    use super::*;
+    use crate::db::{calculate_balance, create_schema, POST_QUANTUM_BALANCE};
+    use crate::transparent_keys::{
+        tests::{new_account, regtest, PHRASE},
+        PQ_SCOPE,
+    };
+    use sqlx::Connection;
+
+    async fn seed_account(network: &Network) -> (SqliteConnection, u32) {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        create_schema(&mut db).await.unwrap();
+        let account = new_account_from(network, &mut db).await;
+        (db, account)
+    }
+
+    async fn new_account_from(network: &Network, db: &mut SqliteConnection) -> u32 {
+        crate::account::new_account(network, db, &new_account(PHRASE))
+            .await
+            .unwrap()
+    }
+
+    async fn stored(db: &mut SqliteConnection, account: u32, scope: u32, dindex: u32) -> (i64, String) {
+        sqlx::query_as(
+            "SELECT id_taddress, address FROM transparent_address_accounts
+            WHERE account = ? AND scope = ? AND dindex = ?",
+        )
+        .bind(account)
+        .bind(scope)
+        .bind(dindex)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    /// The Receive page's post-quantum address is the one at the
+    /// transparent address's index, and moves with it.
+    #[tokio::test]
+    async fn the_post_quantum_address_follows_the_current_index() {
+        let network = regtest();
+        let (mut db, account) = seed_account(&network).await;
+        for _ in 0..2 {
+            let addresses = get_addresses(&network, &mut db, account, 7).await.unwrap();
+            let dindex = addresses.diversifier_index;
+            let (_, pq) = stored(&mut db, account, PQ_SCOPE, dindex).await;
+            assert_eq!(addresses.pq, Some(pq));
+            generate_next_dindex(&network, &mut db, account).await.unwrap();
+        }
+    }
+
+    /// Post-quantum coins have their own balance entry, after the pools,
+    /// and the transparent balance leaves them out. A spend of one leaves
+    /// that entry.
+    #[tokio::test]
+    async fn post_quantum_coins_are_counted_apart_from_transparent() {
+        let network = regtest();
+        let (mut db, account) = seed_account(&network).await;
+        let (legacy, _) = stored(&mut db, account, 0, 0).await;
+        let (pq, _) = stored(&mut db, account, PQ_SCOPE, 0).await;
+        for (taddress, value) in [(legacy, 10_000i64), (pq, 300_000), (pq, 400_000)] {
+            sqlx::query(
+                "INSERT INTO notes(height, account, pool, nullifier, tx, value, taddress)
+                VALUES (100, ?, 0, randomblob(36), 1, ?, ?)",
+            )
+            .bind(account)
+            .bind(value)
+            .bind(taddress)
+            .execute(&mut db)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO spends(id_note, height, account, pool, tx, value)
+            SELECT id_note, 101, account, pool, 2, -value FROM notes WHERE value = 300000",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        let balance = calculate_balance(&mut db, account, None).await.unwrap();
+        assert_eq!(balance.0, vec![10_000, 0, 0, 0, 400_000]);
+        assert_eq!(POST_QUANTUM_BALANCE, 4);
+
+        // The address list shows the post-quantum row with its amount.
+        let rows = fetch_address_tx_count(&network, &mut db, account, false, 1)
+            .await
+            .unwrap();
+        let pq_rows = rows
+            .iter()
+            .filter(|r| r.scope == PQ_SCOPE as u8)
+            .collect::<Vec<_>>();
+        assert!(!pq_rows.is_empty());
+        assert_eq!(pq_rows[0].dindex, 0);
+        assert_eq!(pq_rows[0].amount, 400_000);
+        assert!(pq_rows.iter().all(|r| r.pool == 0));
     }
 }

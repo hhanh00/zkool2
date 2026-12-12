@@ -1900,23 +1900,31 @@ pub async fn get_sync_height(conn: &mut SqliteConnection, account: u32) -> Resul
     Ok(h)
 }
 
+/// Where [`calculate_balance`] puts the post-quantum coins: after the four
+/// pools. They are transparent coins, left out of the transparent balance.
+pub const POST_QUANTUM_BALANCE: usize = 4;
+
 pub async fn calculate_balance(
     pool: &mut SqliteConnection,
     account: u32,
     height: Option<u32>,
 ) -> Result<PoolBalance> {
-    let mut balance = PoolBalance(vec![0, 0, 0, 0]);
+    let mut balance = PoolBalance(vec![0; POST_QUANTUM_BALANCE + 1]);
     let height = height.unwrap_or(u32::MAX);
 
     let mut rows = sqlx::query("
-    WITH N AS (SELECT value, pool, height FROM notes WHERE account = ?1 AND id_asset IS NULL UNION ALL SELECT s.value, s.pool, s.height FROM spends s JOIN notes n ON s.id_note = n.id_note WHERE s.account = ?1 AND n.id_asset IS NULL)
-    SELECT pool, SUM(value) FROM N WHERE height <= ?2 GROUP BY pool")
+    WITH N AS (SELECT value, pool, height, taddress FROM notes WHERE account = ?1 AND id_asset IS NULL UNION ALL SELECT s.value, s.pool, s.height, n.taddress FROM spends s JOIN notes n ON s.id_note = n.id_note WHERE s.account = ?1 AND n.id_asset IS NULL)
+    SELECT pool, COALESCE(t.scope, 0) = ?3, SUM(value) FROM N
+    LEFT JOIN transparent_address_accounts t ON N.taddress = t.id_taddress
+    WHERE height <= ?2 GROUP BY 1, 2")
         .bind(account)
         .bind(height)
-        .map(|row: SqliteRow| (row.get::<u8, _>(0), row.get::<i64, _>(1)))
+        .bind(crate::transparent_keys::PQ_SCOPE)
+        .map(|row: SqliteRow| (row.get::<u8, _>(0), row.get::<bool, _>(1), row.get::<i64, _>(2)))
         .fetch(pool);
-    while let Some((pool, value)) = rows.try_next().await? {
-        balance.0[pool as usize] += value as u64;
+    while let Some((pool, post_quantum, value)) = rows.try_next().await? {
+        let index = if post_quantum { POST_QUANTUM_BALANCE } else { pool as usize };
+        balance.0[index] += value as u64;
     }
 
     Ok(balance)
