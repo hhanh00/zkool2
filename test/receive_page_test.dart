@@ -27,6 +27,7 @@ class _FakeCoin implements Coin {
 class _Api implements RustLibApi {
   final addressFetches = <(int pools, Completer<Addresses>)>[];
   final rowFetches = <(int pools, bool aggregate, Completer<List<TAddressTxCount>>)>[];
+  bool? seesPostQuantum;
 
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
@@ -45,6 +46,9 @@ class _Api implements RustLibApi {
     rowFetches.add((poolFilter, aggregate, done));
     return done.future;
   }
+
+  @override
+  bool? crateApiSyncServerSeesPostQuantum({required Coin c}) => seesPostQuantum;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -106,6 +110,7 @@ void main() {
   setUp(() {
     api.addressFetches.clear();
     api.rowFetches.clear();
+    api.seesPostQuantum = null;
   });
   tearDownAll(RustLib.dispose);
 
@@ -260,6 +265,28 @@ void main() {
       tester.getTopLeft(find.text('Post-Quantum Address')).dy,
       greaterThan(tester.getTopLeft(find.text('Transparent Address')).dy),
     );
+  });
+
+  testWidgets('the post-quantum address says when the server cannot see payments to it', (tester) async {
+    for (final (verdict, shown) in [(null, false), (true, false), (false, true)]) {
+      await tester.pumpWidget(const SizedBox());
+      api.addressFetches.clear();
+      api.seesPostQuantum = verdict;
+      await pumpReceive(tester, pools: 15, ironwoodActive: true);
+      api.addressFetches.single.$2.complete(Addresses(
+        taddr: 't1-6',
+        pq: 'pq-6',
+        saddr: 'zs-6',
+        oaddr: 'uo-6',
+        ua: 'u-6',
+        diversifierIndex: 0,
+      ));
+      await settle(tester);
+
+      expect(find.text('pq-6'), findsOneWidget, reason: 'verdict $verdict');
+      expect(find.text(postQuantumUnseenMessage), shown ? findsOneWidget : findsNothing,
+          reason: 'verdict $verdict');
+    }
   });
 
   testWidgets('an account without a post-quantum address shows no such row', (tester) async {

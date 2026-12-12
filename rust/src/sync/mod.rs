@@ -275,6 +275,7 @@ async fn run_range(
         &network,
         connection,
         &mut client,
+        &c.url,
         &account_ids,
         range.start,
         range.end,

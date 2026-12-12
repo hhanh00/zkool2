@@ -13,6 +13,7 @@ use zcash_transparent::bundle::OutPoint;
 
 use crate::api::coin::Network;
 
+use crate::net::pq_support::PqLookups;
 use crate::Client;
 
 use super::chain_log::{self, NoteKey, NoteRow, SpendRow, TransactionRow};
@@ -26,12 +27,16 @@ pub(crate) async fn transparent_sync(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
+    server: &str,
     accounts: &[u32],
     start_height: u32,
     end_height: u32,
     cancel: CancellationToken,
 ) -> Result<()> {
     let mut addresses = vec![];
+    // A server without post-quantum support refuses those addresses: the
+    // scan then skips them and goes on with the others.
+    let mut pq_lookups = PqLookups::new(server);
     debug!(
         "transparent_sync: scanning accounts {:?} from height {} to {}",
         accounts, start_height, end_height
@@ -71,7 +76,7 @@ pub(crate) async fn transparent_sync(
         "transparent_sync: total {} addresses to scan across all accounts",
         addresses.len()
     );
-    for (account, address_row) in addresses.iter() {
+    'addresses: for (account, address_row) in addresses.iter() {
         if cancel.is_cancelled() {
             debug!("Canceling sync");
             anyhow::bail!("Sync canceled");
@@ -84,14 +89,26 @@ pub(crate) async fn transparent_sync(
             (_, Some(nu8)) if nu8 <= end_height => start_height.max(nu8),
             _ => continue,
         };
+        let post_quantum = !matches!(my_address, TransparentReceiver::Legacy(_));
+        if post_quantum && pq_lookups.refused() {
+            continue;
+        }
         debug!(
             "transparent_sync: scanning account {} address {}",
             account, address_row.1
         );
-        let mut txs = client
+        let mut txs = match client
             .taddress_txs(network, &address_row.1, start_height, end_height)
-            .await?
-            .into_inner();
+            .await
+        {
+            Ok(txs) => txs.into_inner(),
+            Err(e) if post_quantum => {
+                let e = e.context(format!("the history of {} could not be read", address_row.1));
+                pq_lookups.failed(e)?;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
 
         let mut db_tx = connection.begin().await?;
         loop {
@@ -107,10 +124,17 @@ pub(crate) async fn transparent_sync(
                     // never delivered (V12 F-77).
                     let m = match m {
                         Some(Err(e)) => {
-                            return Err(e.context(format!(
+                            let e = e.context(format!(
                                 "the transaction stream for {} failed",
                                 address_row.1
-                            )));
+                            ));
+                            if !post_quantum {
+                                return Err(e);
+                            }
+                            // Dropping the database transaction leaves
+                            // the address as it was.
+                            pq_lookups.failed(e)?;
+                            continue 'addresses;
                         }
                         Some(Ok(item)) => Some(item),
                         None => None,
@@ -234,6 +258,9 @@ pub(crate) async fn transparent_sync(
             }
         }
 
+        if post_quantum {
+            pq_lookups.answered();
+        }
         chain_log::checkpoint(&mut db_tx, *account, 0, end_height).await?;
         db_tx.commit().await?;
     }
@@ -333,6 +360,7 @@ mod tests {
                 &network,
                 &mut db,
                 &mut client,
+                "v7-test",
                 &[1],
                 300,
                 370,
@@ -375,7 +403,8 @@ mod tests {
         let history = HashMap::from([(addr.address, vec![(361, bytes)])]);
         let mut client: Client = Box::new(History(history));
         let cancel = CancellationToken::new();
-        transparent_sync(&network, &mut db, &mut client, &[1], 300, 370, cancel).await?;
+        let server = "pq-found-test";
+        transparent_sync(&network, &mut db, &mut client, server, &[1], 300, 370, cancel).await?;
 
         let notes: Vec<(u32, i64, u32, Vec<u8>)> =
             sqlx::query_as("SELECT pool, value, taddress, nullifier FROM notes WHERE account = 1")
@@ -383,6 +412,86 @@ mod tests {
                 .await?;
         let outpoint = chain_log::outpoint_key(&OutPoint::new(txid.into(), 1));
         assert_eq!(notes, [(0, paid().1 as i64, 1, outpoint)]);
+        assert_eq!(crate::net::pq_support::verdict(server), Some(true));
+        Ok(())
+    }
+
+    /// An account with a paid legacy address and two post-quantum ones, and
+    /// a server that has the payment and treats post-quantum addresses as
+    /// `code` does.
+    async fn sync_with_a_refusing_server(
+        server: &str,
+        code: tonic::Code,
+        at_call: bool,
+    ) -> Result<(SqliteConnection, Result<()>, usize)> {
+        use crate::net::pq_support::testing::PqRefusing;
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        let (address, _) = paid();
+        sqlx::query(
+            "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+             VALUES (1, 0, 0, x'00', ?)",
+        )
+        .bind(&address)
+        .execute(&mut db)
+        .await?;
+        let source = crate::transparent_keys::tests::seed_source();
+        for dindex in [0, 1] {
+            let addr = source.derive(&network, PQ_SCOPE, dindex).await?;
+            sqlx::query(
+                "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+                 VALUES (1, ?, ?, ?, ?)",
+            )
+            .bind(PQ_SCOPE)
+            .bind(dindex)
+            .bind(&addr.pk)
+            .bind(&addr.address)
+            .execute(&mut db)
+            .await?;
+        }
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let mut client: Client = Box::new(PqRefusing {
+            history: HashMap::from([(address, vec![(361, transparent_tx_at(360, false))])]),
+            code,
+            at_call,
+            asked: asked.clone(),
+        });
+        let cancel = CancellationToken::new();
+        let r = transparent_sync(&network, &mut db, &mut client, server, &[1], 300, 370, cancel).await;
+        let pq_asked = PqRefusing::post_quantum_asked(&asked, &network);
+        Ok((db, r, pq_asked))
+    }
+
+    /// A server without post-quantum support refuses those addresses as an
+    /// invalid argument, at the call or in the stream: the sync skips them
+    /// after the first and finishes with the legacy ones.
+    #[tokio::test]
+    async fn a_server_that_refuses_post_quantum_addresses_still_syncs_the_others() -> Result<()> {
+        for at_call in [false, true] {
+            let server = format!("refusing-sync-{at_call}");
+            let (mut db, r, pq_asked) =
+                sync_with_a_refusing_server(&server, tonic::Code::InvalidArgument, at_call).await?;
+            r?;
+            assert_eq!(pq_asked, 1, "the second post-quantum address was asked about");
+            let values: Vec<(i64,)> = sqlx::query_as("SELECT value FROM notes WHERE account = 1")
+                .fetch_all(&mut db)
+                .await?;
+            assert_eq!(values, [(paid().1 as i64,)]);
+            assert_eq!(crate::net::pq_support::verdict(&server), Some(false));
+        }
+        Ok(())
+    }
+
+    /// Any other failure of a post-quantum lookup fails the sync, as one of
+    /// a legacy lookup does, and says nothing about the server.
+    #[tokio::test]
+    async fn a_post_quantum_lookup_that_fails_otherwise_fails_the_sync() -> Result<()> {
+        let server = "flaky-sync";
+        let (_, r, _) = sync_with_a_refusing_server(server, tonic::Code::Unavailable, false).await?;
+        let e = r.expect_err("the sync passed a failed lookup");
+        assert!(format!("{e:#}").contains("the transaction stream for"), "{e:#}");
+        assert_eq!(crate::net::pq_support::verdict(server), None);
         Ok(())
     }
 }
