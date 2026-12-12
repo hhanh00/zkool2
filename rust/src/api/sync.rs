@@ -58,6 +58,14 @@ pub async fn synchronize(
     Ok(())
 }
 
+/// Whether the current server can see payments to post-quantum addresses, as
+/// the last sync that asked it found: `None` until one has, since the wallet
+/// started or the server changed.
+#[cfg_attr(feature = "flutter", frb(sync))]
+pub fn server_sees_post_quantum(c: &Coin) -> Option<bool> {
+    crate::net::pq_support::verdict(&c.url)
+}
+
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn balance(account: u32, c: &Coin) -> Result<PoolBalance> {
     let mut connection = c.get_connection().await?;

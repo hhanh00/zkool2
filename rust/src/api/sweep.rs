@@ -39,6 +39,7 @@ impl TransparentScanner {
             &c.network(),
             &mut connection,
             &mut client,
+            &c.url,
             account,
             end_height,
             gap_limit,

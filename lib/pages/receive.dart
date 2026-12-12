@@ -8,11 +8,15 @@ import 'package:zkool/main.dart';
 import 'package:zkool/pages/sweep.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
+import 'package:zkool/src/rust/api/sync.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/router.dart';
+
+const postQuantumUnseenMessage = "This server can't see payments to this address. "
+    "To find them, switch to a server that can, then reset the account.";
 
 class ReceivePage extends ConsumerStatefulWidget {
   final int account;
@@ -150,7 +154,7 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
                     onPressed: () => onShowQR("Transparent", addresses.taddr!),
                   ),
                 ),
-              if (addresses.pq != null)
+              if (addresses.pq != null) ...[
                 ListTile(
                   title: Text("Post-Quantum Address"),
                   subtitle: CopyableText(addresses.pq!),
@@ -160,6 +164,18 @@ class ReceivePageState extends ConsumerState<ReceivePage> {
                     onPressed: () => onShowQR("Post-Quantum", addresses.pq!),
                   ),
                 ),
+                // The last sync found that the server refuses post-quantum
+                // addresses: it skipped them, so payments to this one stay
+                // unseen until a reset on a server that sees them.
+                if (serverSeesPostQuantum(c: c) == false)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      postQuantumUnseenMessage,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ),
+              ],
             ],
           ),
         ),

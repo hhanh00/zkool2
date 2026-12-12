@@ -15,6 +15,7 @@ pub mod lwd;
 pub mod nym;
 #[cfg(feature = "nym")]
 pub mod nym_service;
+pub mod pq_support;
 pub mod votechain;
 pub mod zebra;
 

@@ -12,6 +12,7 @@ use crate::db::store_account_transparent_addr;
 use crate::transparent_keys::{
     ensure_transparent_address, post_quantum_start, TransparentKeySource, PQ_SCOPE,
 };
+use crate::net::pq_support::PqLookups;
 use crate::Client;
 
 /// Scan the account's transparent address chains, reporting each address
@@ -23,6 +24,7 @@ pub async fn transparent_sweep(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
+    server: &str,
     account: u32,
     end_height: u32,
     gap_limit: u32,
@@ -40,6 +42,7 @@ pub async fn transparent_sweep(
         network,
         connection,
         client,
+        server,
         account,
         &source,
         start_height,
@@ -64,6 +67,7 @@ pub(crate) async fn scan_transparent_addresses(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
+    server: &str,
     account: u32,
     source: &TransparentKeySource,
     start_height: u32,
@@ -74,6 +78,9 @@ pub(crate) async fn scan_transparent_addresses(
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
     let mut n_added = 0;
+    // A server without post-quantum support refuses those addresses: the
+    // post-quantum chain is then left unscanned, and the others are kept.
+    let mut pq_lookups = PqLookups::new(server);
     // A cancel leaves both loops rather than the function, so the receiving
     // index below still moves past the addresses stored so far (#1491).
     'scan: for scope in [0, 1, PQ_SCOPE] {
@@ -96,7 +103,17 @@ pub(crate) async fn scan_transparent_addresses(
                 txids = client
                     .taddress_txs(network, &addr.address, start_height, end_height)
                     => {
-                    let mut txids = txids?;
+                    let mut txids = match txids {
+                        Ok(txids) => txids,
+                        Err(e) if scope == PQ_SCOPE => {
+                            pq_lookups.failed(e.context(format!(
+                                "the history of {} could not be read",
+                                addr.address
+                            )))?;
+                            continue 'scan;
+                        }
+                        Err(e) => return Err(e),
+                    };
                     // The first read is where a server that opens the stream
                     // and never answers parks the scan; it is raced against
                     // the token too, and dropping the stream ends the reader
@@ -109,13 +126,21 @@ pub(crate) async fn scan_transparent_addresses(
                     let used = match first {
                         Some(Ok(_)) => true,
                         Some(Err(e)) => {
-                            return Err(e.context(format!(
+                            let e = e.context(format!(
                                 "the history of {} could not be read",
                                 addr.address
-                            )));
+                            ));
+                            if scope != PQ_SCOPE {
+                                return Err(e);
+                            }
+                            pq_lookups.failed(e)?;
+                            continue 'scan;
                         }
                         None => false,
                     };
+                    if scope == PQ_SCOPE {
+                        pq_lookups.answered();
+                    }
                     if used {
                         // A used address resets the gap count: only
                         // consecutive unused addresses end the scan.
@@ -186,7 +211,7 @@ mod tests {
     use crate::net::LwdServer;
     use crate::transparent_keys::tests::software_keys;
     use sqlx::Connection;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use tokio_stream::wrappers::ReceiverStream;
     use tonic::async_trait;
     use zcash_primitives::transaction::{Transaction, TransactionData, TxVersion};
@@ -297,6 +322,7 @@ mod tests {
             &Network::Main,
             db,
             &mut client,
+            "sweep-test",
             1,
             &source,
             1,
@@ -372,6 +398,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             1,
             &source,
             1,
@@ -402,6 +429,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             &[1],
             1,
             500,
@@ -493,6 +521,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             1,
             &source,
             1,
@@ -582,6 +611,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             1,
             &source,
             1,
@@ -666,6 +696,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             &[1],
             1,
             500,
@@ -703,6 +734,7 @@ mod tests {
                 &network,
                 &mut db,
                 &mut client,
+                "sweep-test",
                 1,
                 &source,
                 1,
@@ -724,10 +756,64 @@ mod tests {
             let mut client: Client = Box::new(AskedAddresses(asked.clone()));
             let cancel = CancellationToken::new();
             super::super::transparent_sync(
-                &network, &mut db, &mut client, &[1], 1, end_height, cancel,
+                &network, &mut db, &mut client, "sweep-test", &[1], 1, end_height, cancel,
             )
             .await?;
             assert_eq!(asked.lock().unwrap().contains(&paid), end_height >= 350);
+        }
+        Ok(())
+    }
+
+    /// A server without post-quantum support refuses those addresses: the
+    /// search leaves their chain after the first refusal and keeps what it
+    /// found on the others. Any other failure still fails the search.
+    #[tokio::test]
+    async fn the_search_skips_the_post_quantum_chain_a_server_refuses() -> Result<()> {
+        use crate::net::pq_support::{testing::PqRefusing, verdict};
+        use crate::pay::plan::tests::assembly::transparent_tx_at;
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let source = crate::transparent_keys::tests::seed_source();
+        let used = source.derive(&network, 0, 3).await?.address;
+        for (code, server) in [
+            (tonic::Code::InvalidArgument, "refusing-search"),
+            (tonic::Code::Unavailable, "flaky-search"),
+        ] {
+            let mut db = test_db(true).await?;
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+            let mut client: Client = Box::new(PqRefusing {
+                history: HashMap::from([(used.clone(), vec![(361, transparent_tx_at(360, false))])]),
+                code,
+                at_call: false,
+                asked: asked.clone(),
+            });
+            let r = scan_transparent_addresses(
+                &network,
+                &mut db,
+                &mut client,
+                server,
+                1,
+                &source,
+                1,
+                370,
+                5,
+                true,
+                |_| {},
+                CancellationToken::new(),
+            )
+            .await;
+            if code == tonic::Code::InvalidArgument {
+                assert_eq!(r?, 1);
+                assert_eq!(PqRefusing::post_quantum_asked(&asked, &network), 1);
+                let rows = stored(&mut db).await?;
+                for row in [(0, 3), (1, 3), (PQ_SCOPE, 3)] {
+                    assert!(rows.contains(&row), "{row:?} missing from {rows:?}");
+                }
+                assert_eq!(verdict(server), Some(false));
+            } else {
+                let e = r.expect_err("the search passed a failed lookup");
+                assert!(format!("{e:#}").contains("could not be read"), "{e:#}");
+                assert_eq!(verdict(server), None);
+            }
         }
         Ok(())
     }
@@ -749,6 +835,7 @@ mod tests {
             &Network::Main,
             &mut db,
             &mut client,
+            "sweep-test",
             &[1],
             1,
             500,

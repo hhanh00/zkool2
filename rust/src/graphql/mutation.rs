@@ -600,7 +600,7 @@ where
         let pass = async {
             let mut conn = coin.get_connection().await?;
             let mut client = connect().await?;
-            run_mempool_pass(network, &mut conn, &mut client).await
+            run_mempool_pass(network, &mut conn, &mut client, &coin.url).await
         };
         if let Err(error) = pass.await {
             tracing::error!("mempool monitor: {error:#}; retrying in {pause:?}");
@@ -631,6 +631,7 @@ async fn run_mempool_pass(
     network: &crate::api::coin::Network,
     conn: &mut sqlx::SqliteConnection,
     client: &mut crate::Client,
+    server: &str,
 ) -> anyhow::Result<()> {
     {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<MempoolMsg>(10);
@@ -703,7 +704,7 @@ async fn run_mempool_pass(
             mempool.unconfirmed.clear();
         }
         let cancel_token = CancellationToken::new();
-        crate::mempool::run_mempool_impl(tx, network, conn, client, cancel_token).await
+        crate::mempool::run_mempool_impl(tx, network, conn, client, server, cancel_token).await
     }
 }
 

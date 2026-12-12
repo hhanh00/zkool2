@@ -21,6 +21,7 @@ async fn run_mempool(
         &c.network(),
         &mut connection,
         &mut c.client().await?,
+        &c.url,
         cancel_token,
     )
     .await;

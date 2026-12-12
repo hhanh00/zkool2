@@ -32,6 +32,12 @@ Stream<SyncEvent> synchronize(
         fast: fast,
         c: c);
 
+/// Whether the current server can see payments to post-quantum addresses, as
+/// the last sync that asked it found: `None` until one has, since the wallet
+/// started or the server changed.
+bool? serverSeesPostQuantum({required Coin c}) =>
+    RustLib.instance.api.crateApiSyncServerSeesPostQuantum(c: c);
+
 Future<PoolBalance> balance({required int account, required Coin c}) =>
     RustLib.instance.api.crateApiSyncBalance(account: account, c: c);
 

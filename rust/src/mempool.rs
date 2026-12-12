@@ -31,9 +31,27 @@ pub async fn run_mempool(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
+    server: &str,
     cancel_token: CancellationToken,
 ) -> Result<()> {
-    run_mempool_impl(mempool_tx, network, connection, client, cancel_token).await
+    run_mempool_impl(mempool_tx, network, connection, client, server, cancel_token).await
+}
+
+type TransparentKey = (u32, String, String, TransparentReceiver);
+
+/// The transparent addresses a mempool transaction is matched against. A
+/// post-quantum one is left out unless `server` is known to look them up: a
+/// payment announced here would otherwise never be confirmed by a sync.
+fn watched<'a>(
+    keys: &'a [TransparentKey],
+    legacy_keys: &'a [TransparentKey],
+    server: &str,
+) -> &'a [TransparentKey] {
+    if crate::net::pq_support::verdict(server) == Some(true) {
+        keys
+    } else {
+        legacy_keys
+    }
 }
 
 pub async fn run_mempool_impl<S: Sink<MempoolMsg> + Send + 'static>(
@@ -41,6 +59,7 @@ pub async fn run_mempool_impl<S: Sink<MempoolMsg> + Send + 'static>(
     network: &Network,
     connection: &mut SqliteConnection,
     client: &mut Client,
+    server: &str,
     cancel_token: CancellationToken,
 ) -> Result<()> {
     'outer: loop {
@@ -60,6 +79,11 @@ pub async fn run_mempool_impl<S: Sink<MempoolMsg> + Send + 'static>(
         .context("transparent_accounts")?
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
+        let legacy_accounts = transparent_accounts
+            .iter()
+            .filter(|(.., receiver)| matches!(receiver, TransparentReceiver::Legacy(_)))
+            .cloned()
+            .collect::<Vec<_>>();
 
         // Full or incoming-only keys per account; an incoming key sees the
         // external scope only.
@@ -134,7 +158,7 @@ pub async fn run_mempool_impl<S: Sink<MempoolMsg> + Send + 'static>(
                                 network,
                                 connection,
                                 height,
-                                &transparent_accounts,
+                                watched(&transparent_accounts, &legacy_accounts, server),
                                 &sapling_accounts,
                                 &orchard_accounts,
                                 &tx_data,
@@ -180,7 +204,7 @@ pub async fn decode_raw_transaction(
     network: &Network,
     connection: &mut SqliteConnection,
     height: u32,
-    tkeys: &[(u32, String, String, TransparentReceiver)],
+    tkeys: &[TransparentKey],
     zkeys: &[(u32, String, SaplingViewingKeys)],
     okeys: &[(u32, String, OrchardViewingKeys)],
     tx_data: &TransactionData<Authorized>,
@@ -448,7 +472,8 @@ mod tests {
         let monitor = {
             let cancel = cancel.clone();
             async move {
-                run_mempool_impl(sink, &Network::Main, &mut db, &mut client, cancel).await
+                run_mempool_impl(sink, &Network::Main, &mut db, &mut client, "idle-test", cancel)
+                    .await
             }
         };
         let monitor = tokio::spawn(monitor);
@@ -491,6 +516,34 @@ mod tests {
         };
         assert_eq!((note.account, note.pool, note.value), (1, 0, paid().1 as i64));
         assert_eq!(note.address.as_ref(), Some(&address));
+        Ok(())
+    }
+
+    /// A post-quantum address is watched only on a server known to look it
+    /// up: on any other, a sync would never confirm what was announced.
+    #[tokio::test]
+    async fn post_quantum_addresses_are_watched_only_on_a_server_that_sees_them() -> Result<()> {
+        use crate::net::pq_support::{verdict, PqLookups};
+        use crate::pay::plan::tests::assembly::paid;
+        let network = crate::api::coin::Coin::new(Some(2)).network();
+        let pq = crate::transparent_keys::tests::seed_source()
+            .derive(&network, crate::transparent_keys::PQ_SCOPE, 2)
+            .await?
+            .address;
+        let key = |address: String| -> Result<TransparentKey> {
+            let receiver = get_transparent_receiver(&network, &address)?;
+            Ok((1, "a".to_string(), address, receiver))
+        };
+        let keys = [key(paid().0)?, key(pq)?];
+        let legacy = [keys[0].clone()];
+
+        assert_eq!(verdict("mempool-unasked"), None);
+        assert_eq!(watched(&keys, &legacy, "mempool-unasked").len(), 1);
+        let mut refused = PqLookups::new("mempool-refusing");
+        refused.failed(tonic::Status::invalid_argument("bad address").into())?;
+        assert_eq!(watched(&keys, &legacy, "mempool-refusing").len(), 1);
+        PqLookups::new("mempool-seeing").answered();
+        assert_eq!(watched(&keys, &legacy, "mempool-seeing").len(), 2);
         Ok(())
     }
 }
