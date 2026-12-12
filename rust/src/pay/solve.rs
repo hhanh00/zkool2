@@ -34,6 +34,9 @@ pub(super) struct Note {
     /// Transparent only: the coin is held by an uncompressed key. Its spend
     /// is bigger, and ZIP 317 prices transparent inputs by size.
     pub uncompressed: bool,
+    /// Transparent only: the coin is post-quantum (ZIP 273), and its spend
+    /// is about 7.9 KB.
+    pub post_quantum: bool,
     /// Asset index: 0 = ZEC, 1+ = ZSA asset. Determines which output
     /// asset this note can satisfy. ZEC notes only cover ZEC outputs;
     /// ZSA notes only cover outputs of the same asset.
@@ -447,11 +450,8 @@ fn apply(state: &State, note_idx: usize, note: &Note) -> State {
     child.asset_sums[note.asset_index as usize] += note.amount;
     child.n_inputs[note.pool as usize] = child.n_inputs[note.pool as usize].saturating_add(1);
     if note.pool == 0 {
-        child.t_in_size += if note.uncompressed {
-            super::fee::P2PKH_UNCOMPRESSED_INPUT_SIZE
-        } else {
-            super::fee::P2PKH_INPUT_SIZE
-        };
+        child.t_in_size +=
+            super::fee::transparent_input_size(note.post_quantum, note.uncompressed);
     }
     if note.pool == 2 {
         child.orchard_asset_inputs[note.asset_index as usize] =
@@ -872,6 +872,7 @@ mod tests {
                 amount: 120_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -879,6 +880,7 @@ mod tests {
                 amount: 80_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -886,6 +888,7 @@ mod tests {
                 amount: 30_000,
                 pool_index: 2,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -893,6 +896,7 @@ mod tests {
                 amount: 200_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -900,6 +904,7 @@ mod tests {
                 amount: 15_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -907,6 +912,7 @@ mod tests {
                 amount: 60_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -914,6 +920,7 @@ mod tests {
                 amount: 500_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -965,6 +972,7 @@ mod tests {
                 amount: 120,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             }, // dust
             Note {
@@ -972,6 +980,7 @@ mod tests {
                 amount: 4_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             }, // dust
             Note {
@@ -979,6 +988,7 @@ mod tests {
                 amount: 1_000_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             }, // only usable note
         ];
@@ -1006,6 +1016,7 @@ mod tests {
                 amount: 1,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 1,
             },
             Note {
@@ -1013,6 +1024,7 @@ mod tests {
                 amount: 100_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1040,6 +1052,7 @@ mod tests {
                 amount: 200_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1047,6 +1060,7 @@ mod tests {
                 amount: 100_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1054,6 +1068,7 @@ mod tests {
                 amount: 50_000,
                 pool_index: 2,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1087,6 +1102,7 @@ mod tests {
                 amount: 200_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1094,6 +1110,7 @@ mod tests {
                 amount: 100_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1101,6 +1118,7 @@ mod tests {
                 amount: 300_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1108,6 +1126,7 @@ mod tests {
                 amount: 500_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1140,6 +1159,7 @@ mod tests {
             amount: 10_000,
             pool_index: 0,
             uncompressed: false,
+            post_quantum: false,
             asset_index: 0,
         }];
         let outputs = vec![Output {
@@ -1169,6 +1189,7 @@ mod tests {
                     amount: 100_000,
                     pool_index: 0,
                     uncompressed,
+                    post_quantum: false,
                     asset_index: 0,
                 },
                 Note {
@@ -1176,6 +1197,7 @@ mod tests {
                     amount: 100_000,
                     pool_index: 1,
                     uncompressed,
+                    post_quantum: false,
                     asset_index: 0,
                 },
             ];
@@ -1256,6 +1278,7 @@ mod tests {
                 amount: 20_082_510_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1263,6 +1286,7 @@ mod tests {
                 amount: 200_000_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1270,6 +1294,7 @@ mod tests {
                 amount: 499_500,
                 pool_index: 2,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 1,
             },
         ];
@@ -1384,6 +1409,7 @@ mod tests {
                 amount: 400_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1391,6 +1417,7 @@ mod tests {
                 amount: 300_000,
                 pool_index: 1,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1422,6 +1449,7 @@ mod tests {
                 amount: 5_000_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1429,6 +1457,7 @@ mod tests {
                 amount: 50_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1465,6 +1494,7 @@ mod tests {
                 amount: 100_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
             Note {
@@ -1472,6 +1502,7 @@ mod tests {
                 amount: 100_000,
                 pool_index: 0,
                 uncompressed: false,
+                post_quantum: false,
                 asset_index: 0,
             },
         ];
@@ -1491,6 +1522,7 @@ mod tests {
             amount,
             pool_index: 0,
             uncompressed: false,
+            post_quantum: false,
             asset_index: 0,
         }
     }

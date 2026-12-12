@@ -35,6 +35,7 @@ use crate::api::account::TxNote;
 use crate::api::account::{Account, Memo, Tx};
 use crate::api::coin::Network;
 use crate::api::sync::PoolBalance;
+use crate::pay::fee::{MAX_PQ_INPUTS, PQ_INPUT_ACTIONS};
 
 /// Schema version. Bump only when the export format changes (IOAccount or any
 /// embedded struct gains/removes/changes a field). Do NOT bump for runtime-only
@@ -2672,23 +2673,103 @@ fn get_sqlite_column_value(row: &SqliteRow, index: usize) -> Result<String> {
 /// than one action's fee) is left out, as the planner leaves it out.
 /// Unspent, unlocked ZEC in `pools`, notes below `dust` left out: a note
 /// worth less than one logical action's fee cannot pay for its own spend.
+/// A post-quantum coin costs [`PQ_INPUT_ACTIONS`] actions, so its threshold
+/// is that many times `dust`, and only the [`MAX_PQ_INPUTS`] largest count:
+/// one transaction spends no more.
 pub async fn max_spendable(
     connection: &mut SqliteConnection,
     account: u32,
     pools: u8,
     dust: u64,
 ) -> Result<u64> {
-    let (amount,): (Option<u64>,) = sqlx::query_as(
-        "SELECT SUM(n.value) FROM notes n LEFT JOIN spends s ON n.id_note = s.id_note
+    let notes: Vec<(i64, bool)> = sqlx::query_as(
+        "SELECT n.value, COALESCE(t.scope, 0) = ?4 FROM notes n
+    LEFT JOIN spends s ON n.id_note = s.id_note
+    LEFT JOIN transparent_address_accounts t ON n.taddress = t.id_taddress
     WHERE s.id_note IS NULL AND n.account = ?1 AND n.id_asset IS NULL AND NOT(locked)
-    AND (?2 & (1 << n.pool)) != 0 AND n.value >= ?3",
+    AND (?2 & (1 << n.pool)) != 0 AND n.value >= ?3
+    ORDER BY n.value DESC",
     )
     .bind(account)
     .bind(pools)
     .bind(dust as i64)
-    .fetch_one(connection)
+    .bind(crate::transparent_keys::PQ_SCOPE)
+    .fetch_all(connection)
     .await?;
-    Ok(amount.unwrap_or_default())
+    let (pq, other): (Vec<_>, Vec<_>) = notes.into_iter().partition(|(_, pq)| *pq);
+    let pq_dust = PQ_INPUT_ACTIONS * dust;
+    let pq = pq
+        .into_iter()
+        .filter(|(value, _)| *value as u64 >= pq_dust)
+        .take(MAX_PQ_INPUTS);
+    Ok(other.into_iter().chain(pq).map(|(value, _)| value as u64).sum())
+}
+
+#[cfg(test)]
+mod max_spendable_tests {
+    use super::*;
+    use crate::transparent_keys::{
+        tests::{new_account, regtest, PHRASE},
+        PQ_SCOPE,
+    };
+    use sqlx::Connection;
+
+    const DUST: u64 = 5_000;
+
+    async fn add_coin(db: &mut SqliteConnection, account: u32, taddress: i64, value: u64) {
+        sqlx::query(
+            "INSERT INTO notes(height, account, pool, nullifier, tx, value, taddress)
+            VALUES (100, ?, 0, randomblob(36), 1, ?, ?)",
+        )
+        .bind(account)
+        .bind(value as i64)
+        .bind(taddress)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+
+    /// Max counts a post-quantum coin only when it is worth its 53-action
+    /// spend, and only as many as one transaction spends, the largest.
+    #[tokio::test]
+    async fn max_counts_the_post_quantum_coins_a_payment_can_spend() {
+        let network = regtest();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        create_schema(&mut db).await.unwrap();
+        let account = crate::account::new_account(&network, &mut db, &new_account(PHRASE))
+            .await
+            .unwrap();
+        let address = |scope: u32| {
+            sqlx::query_as::<_, (i64,)>(
+                "SELECT id_taddress FROM transparent_address_accounts
+                WHERE account = ? AND scope = ? AND dindex = 0",
+            )
+            .bind(account)
+            .bind(scope)
+        };
+        let (legacy,) = address(0).fetch_one(&mut db).await.unwrap();
+        let (pq,) = address(PQ_SCOPE).fetch_one(&mut db).await.unwrap();
+        add_coin(&mut db, account, legacy, 10_000).await;
+        let pq_dust = PQ_INPUT_ACTIONS * DUST;
+        add_coin(&mut db, account, pq, pq_dust - 1).await;
+        assert_eq!(
+            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST)
+                .await
+                .unwrap(),
+            10_000
+        );
+
+        for i in 0..MAX_PQ_INPUTS as u64 + 1 {
+            add_coin(&mut db, account, pq, pq_dust + i).await;
+        }
+        let largest: u64 = (1..=MAX_PQ_INPUTS as u64).map(|i| pq_dust + i).sum();
+        assert_eq!(
+            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST)
+                .await
+                .unwrap(),
+            10_000 + largest
+        );
+    }
 }
 
 #[cfg(test)]

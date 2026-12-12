@@ -97,6 +97,9 @@ pub struct InputNote {
     /// Transparent only: the coin is held by an uncompressed key, whose
     /// spend pushes a 65-byte pubkey and so costs more under ZIP 317.
     pub uncompressed: bool,
+    /// Transparent only: the coin is post-quantum (ZIP 273). Its spend is
+    /// about 7.9 KB, so it is spent only when nothing else pays.
+    pub post_quantum: bool,
 }
 
 impl InputNote {

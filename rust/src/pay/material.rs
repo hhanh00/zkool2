@@ -25,6 +25,7 @@ use crate::{
     },
     api::coin::Network,
     db::{get_account_dindex, get_account_hw, select_account_transparent},
+    transparent_keys::PQ_SCOPE,
     warp::{
         hasher::{empty_roots, OrchardHasher, SaplingHasher},
         legacy::CommitmentTreeFrontier,
@@ -149,6 +150,25 @@ impl Utxo {
     }
 }
 
+/// A post-quantum coin to spend (ZIP 273). The signer finds its key by the
+/// public key, which the PCZT carries.
+#[derive(Clone, Debug)]
+pub struct PqUtxo {
+    pub outpoint: OutPoint,
+    pub amount: u64,
+    pub public_key: PqPublicKey,
+}
+
+/// The public key of a post-quantum coin: a single Bonsai key.
+pub type PqPublicKey = zcash_transparent::bundle::pq::bonsai::PublicKey;
+
+/// A transparent coin of either kind, as the database holds it.
+enum TransparentCoin {
+    /// With whether the wallet holds its secret key.
+    Legacy(Utxo, bool),
+    PostQuantum(PqUtxo),
+}
+
 pub struct SaplingSpend {
     pub note: sapling_crypto::Note,
     pub scope: u32,
@@ -164,6 +184,7 @@ pub struct OrchardSpend {
 /// whether the wallet holds the spending key of every spent note.
 pub struct SpendMaterial {
     pub transparent: Vec<Utxo>,
+    pub post_quantum: Vec<PqUtxo>,
     pub sapling: Vec<SaplingSpend>,
     pub orchard: Vec<OrchardSpend>,
     pub ironwood: Vec<OrchardSpend>,
@@ -223,6 +244,7 @@ impl SpendMaterial {
 
         let mut material = SpendMaterial {
             transparent: vec![],
+            post_quantum: vec![],
             sapling: vec![],
             orchard: vec![],
             ironwood: vec![],
@@ -238,11 +260,15 @@ impl SpendMaterial {
 
         for &SelectedNote { id, pool } in &selection.notes {
             match pool {
-                0 => {
-                    let (utxo, has_sk) = load_utxo(connection, id).await?;
-                    material.can_sign &= has_sk;
-                    material.transparent.push(utxo);
-                }
+                0 => match load_utxo(connection, id).await? {
+                    TransparentCoin::Legacy(utxo, has_sk) => {
+                        material.can_sign &= has_sk;
+                        material.transparent.push(utxo);
+                    }
+                    // Only accounts with a seed have post-quantum coins, and
+                    // the seed signs for them.
+                    TransparentCoin::PostQuantum(utxo) => material.post_quantum.push(utxo),
+                },
                 1 => {
                     let dfvk = material
                         .sapling_vk
@@ -298,7 +324,7 @@ impl SpendMaterial {
 
 /// The stored transparent note with its address row, and whether the wallet
 /// holds the address's secret key.
-async fn load_utxo(connection: &mut SqliteConnection, id: u32) -> Result<(Utxo, bool)> {
+async fn load_utxo(connection: &mut SqliteConnection, id: u32) -> Result<TransparentCoin> {
     let row = sqlx::query(
         "SELECT nullifier, value, t.pk, t.sk, t.scope, t.dindex, t.address, t.uncompressed
         FROM notes
@@ -326,10 +352,20 @@ async fn load_utxo(connection: &mut SqliteConnection, id: u32) -> Result<(Utxo, 
     let mut hash = [0u8; 32];
     hash.copy_from_slice(&nf[0..32]);
     let n = u32::from_le_bytes(nf[32..36].try_into().unwrap());
+    if scope == PQ_SCOPE {
+        let public_key = PqPublicKey::from_bytes(&pk).map_err(|e| {
+            anyhow!("Post-quantum note {id} has an invalid public key: {e:?}")
+        })?;
+        return Ok(TransparentCoin::PostQuantum(PqUtxo {
+            outpoint: OutPoint::new(hash, n),
+            amount: amount as u64,
+            public_key,
+        }));
+    }
     let pubkey = PublicKey::from_slice(&pk)
         .map_err(|e| anyhow!("Transparent note {id} has an invalid public key: {e}"))?;
 
-    Ok((
+    Ok(TransparentCoin::Legacy(
         Utxo {
             outpoint: OutPoint::new(hash, n),
             amount: amount as u64,
@@ -544,6 +580,7 @@ mod tests {
             asset_base: vec![],
             taddress: None,
             uncompressed: false,
+            post_quantum: false,
         };
         let mut input_pools = vec![vec![]; NUM_POOLS];
         input_pools[2].push(note(5, 2, 0));
