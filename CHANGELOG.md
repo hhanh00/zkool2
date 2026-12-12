@@ -1,6 +1,21 @@
 # Changelog
 
 
+## [6.40.0-rc.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc...zkool-v6.40.0-rc.1) (2026-12-12)
+
+
+### Features
+
+* **pay:** pay post-quantum addresses ([0aa8125](https://github.com/hhanh00/zkool2/commit/0aa8125f3b6005574ac083db9f7a718507a95bb6))
+* **pay:** spend post-quantum coins ([bc9ed8f](https://github.com/hhanh00/zkool2/commit/bc9ed8f21a7edafe7d99cab579ca192bc3eb7a59))
+* show post-quantum addresses and coins ([912c8e2](https://github.com/hhanh00/zkool2/commit/912c8e2e31b6541557ea17c9c91ec00ec1a8c704))
+* **sync:** find payments to post-quantum addresses ([60a178c](https://github.com/hhanh00/zkool2/commit/60a178c03588dfe95573c88dca1fb54360642089))
+
+
+### Bug Fixes
+
+* **sync:** skip post-quantum addresses on servers that refuse them ([e7c9dd8](https://github.com/hhanh00/zkool2/commit/e7c9dd83638c46fe84233244ff8c902268d40879))
+
 ## [6.40.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.1-rc...zkool-v6.40.0-rc) (2026-12-11)
 
 
