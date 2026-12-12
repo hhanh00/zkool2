@@ -65,6 +65,9 @@ Future<void> cacheBlockTime(
     RustLib.instance.api
         .crateApiSyncCacheBlockTime(account: account, height: height, c: c);
 
+/// The balance of each pool, in zatoshis: transparent, Sapling, Orchard,
+/// Ironwood, then the post-quantum coins, which the transparent balance
+/// leaves out.
 class PoolBalance {
   final Uint64List field0;
 

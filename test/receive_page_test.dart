@@ -86,10 +86,10 @@ Addresses _addresses(int pools) => Addresses(
       diversifierIndex: 0,
     );
 
-TAddressTxCount _row(int pool) => TAddressTxCount(
+TAddressTxCount _row(int pool, {int scope = 0}) => TAddressTxCount(
       pool: pool,
-      address: 'addr-$pool',
-      scope: 0,
+      address: 'addr-$pool-$scope',
+      scope: scope,
       dindex: 0,
       amount: BigInt.zero,
       txCount: 0,
@@ -242,6 +242,61 @@ void main() {
     expect(find.text('Ironwood Address'), findsOneWidget);
   });
 
+  testWidgets('the post-quantum address shows below the transparent one', (tester) async {
+    await pumpReceive(tester, pools: 15, ironwoodActive: true);
+    api.addressFetches.single.$2.complete(Addresses(
+      taddr: 't1-6',
+      pq: 'pq-6',
+      saddr: 'zs-6',
+      oaddr: 'uo-6',
+      ua: 'u-6',
+      diversifierIndex: 0,
+    ));
+    await settle(tester);
+
+    expect(find.text('Post-Quantum Address'), findsOneWidget);
+    expect(find.text('pq-6'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Post-Quantum Address')).dy,
+      greaterThan(tester.getTopLeft(find.text('Transparent Address')).dy),
+    );
+  });
+
+  testWidgets('an account without a post-quantum address shows no such row', (tester) async {
+    await pumpReceive(tester, pools: 15, ironwoodActive: true);
+    api.addressFetches.single.$2.complete(_addresses(6));
+    await settle(tester);
+
+    expect(find.text('Post-Quantum Address'), findsNothing);
+  });
+
+  testWidgets('the address browser labels post-quantum rows and counts them as external', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [lifecycleProvider.overrideWith(_Unlocked.new)],
+      child: MaterialApp(
+        home: AddressesPage(
+          txCounts: [_row(0), _row(0, scope: 1), _row(0, scope: 2)],
+          availablePools: 7,
+          c: _FakeCoin(),
+          account: 1,
+        ),
+      ),
+    ));
+    await settle(tester);
+    expect(find.textContaining('PQ · Idx 0'), findsOneWidget);
+
+    await tester.tap(find.text('External'));
+    await settle(tester);
+    expect(find.text('addr-0-0'), findsOneWidget);
+    expect(find.text('addr-0-2'), findsOneWidget);
+    expect(find.text('addr-0-1'), findsNothing);
+
+    await tester.tap(find.text('Change'));
+    await settle(tester);
+    expect(find.text('addr-0-2'), findsNothing);
+    expect(find.text('addr-0-1'), findsOneWidget);
+  });
+
   test('the Ironwood segment maps to the Orchard receiver bit and back', () {
     expect(defaultUAPools(15, ironwoodActive: false), 6);
     expect(defaultUAPools(9, ironwoodActive: false), 0);
@@ -261,7 +316,7 @@ void main() {
       ),
     ));
     await settle(tester);
-    expect(find.text('addr-0'), findsOneWidget);
+    expect(find.text('addr-0-0'), findsOneWidget);
     expect(selector(tester).enabled, 7);
 
     // Drop transparent: the rows reload, the selector refuses input meanwhile.
@@ -276,8 +331,8 @@ void main() {
 
     api.rowFetches.single.$3.complete([_row(1), _row(2)]);
     await settle(tester);
-    expect(find.text('addr-0'), findsNothing, reason: 'the rows match the controls');
-    expect(find.text('addr-1'), findsOneWidget);
+    expect(find.text('addr-0-0'), findsNothing, reason: 'the rows match the controls');
+    expect(find.text('addr-1-0'), findsOneWidget);
     expect(selector(tester).enabled, 7);
   });
 }

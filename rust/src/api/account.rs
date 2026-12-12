@@ -461,6 +461,9 @@ pub async fn get_account_addresses(account: u32, ua_pools: u8, c: &Coin) -> Resu
 
 pub struct Addresses {
     pub taddr: Option<String>,
+    /// The post-quantum address at the same index as `taddr` (ZIP 273),
+    /// for an account with a seed on a network that has these addresses.
+    pub pq: Option<String>,
     pub saddr: Option<String>,
     pub oaddr: Option<String>,
     pub ua: Option<String>,
@@ -666,10 +669,10 @@ async fn lock(account: u32, op: LockOp, c: &Coin) -> Result<()> {
 }
 
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn max_spendable(account: u32, c: &Coin) -> Result<u64> {
+pub async fn max_spendable(pools: u8, account: u32, c: &Coin) -> Result<u64> {
     let mut connection = c.get_connection().await?;
     let dust = dust_threshold(c, &mut connection, account).await?;
-    crate::db::max_spendable(&mut connection, account, crate::pay::pool::ALL_POOLS, dust).await
+    crate::db::max_spendable(&mut connection, account, pools, dust).await
 }
 
 #[derive(Default, Debug)]

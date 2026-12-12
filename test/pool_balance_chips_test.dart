@@ -22,6 +22,17 @@ PoolBalance _balance(int transparent, int sapling, int orchard, int ironwood) =>
       ]),
     );
 
+/// The four pools, then the post-quantum coins, as the wallet reports them.
+PoolBalance _withPostQuantum(int transparent, int postQuantum) => PoolBalance(
+      field0: Uint64List.fromList([
+        BigInt.from(transparent),
+        BigInt.zero,
+        BigInt.zero,
+        BigInt.zero,
+        BigInt.from(postQuantum),
+      ]),
+    );
+
 Future<void> _pump(WidgetTester tester, Widget child) => tester.pumpWidget(
       MaterialApp(home: Scaffold(body: Center(child: child))),
     );
@@ -145,6 +156,15 @@ void main() {
       });
     }
 
+    testWidgets('post-quantum coins have a PQ chip of their own, shown like a pool', (tester) async {
+      await _pump(tester, control(_withPostQuantum(_cutoff, 200000), collapsed: false));
+      expect(_chips(tester), ['transparent 0.001', 'postQuantum 0.002']);
+      expect(PoolType.postQuantum.label, 'PQ');
+
+      await _pump(tester, control(_withPostQuantum(_cutoff, _dust), collapsed: false));
+      expect(_chips(tester), ['transparent 0.001']);
+    });
+
     testWidgets('tapping a chip reaches the collapse toggle', (tester) async {
       var toggles = 0;
       await _pump(tester, control(_balance(0, 0, _cutoff, 0), collapsed: false, onToggle: () => toggles++));
@@ -205,6 +225,29 @@ void main() {
     testWidgets('once Ironwood is active, Orchard dust keeps its chip', (tester) async {
       await _pump(tester, sendChips(_balance(0, 0, 1, 0), ironwoodActive: true));
       expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000']);
+    });
+
+    testWidgets('the PQ chip shows only while there are post-quantum coins, and reports index 4', (tester) async {
+      await _pump(tester, sendChips(_withPostQuantum(0, 0), ironwoodActive: true));
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
+
+      int? selected;
+      await _pump(
+        tester,
+        BalanceWidget(
+          _withPostQuantum(0, 1),
+          onPoolSelected: (index) => selected = index,
+          pools: sendChipPools(_withPostQuantum(0, 1), ironwoodActive: true),
+        ),
+      );
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
+      await tester.tap(find.byWidgetPredicate((w) => w is BalanceChip && w.pool == PoolType.postQuantum));
+      expect(selected, postQuantumBalance);
+    });
+
+    testWidgets('a balance from before post-quantum coins existed shows no PQ chip', (tester) async {
+      await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: true));
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
     });
 
     testWidgets('before Ironwood activates, an empty Orchard pool keeps its chip', (tester) async {

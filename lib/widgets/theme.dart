@@ -216,7 +216,11 @@ enum PoolType {
   transparent("T"),
   sapling("S"),
   orchard("O"),
-  ironwood("I");
+  ironwood("I"),
+
+  /// Post-quantum coins (ZIP 273). They are transparent coins, held apart
+  /// from the T balance.
+  postQuantum("PQ");
 
   final String label;
   const PoolType(this.label);
@@ -232,5 +236,7 @@ Color poolTypeColor(PoolType pool) {
       return Colors.green;
     case PoolType.ironwood:
       return Colors.cyan;
+    case PoolType.postQuantum:
+      return Colors.purple;
   }
 }

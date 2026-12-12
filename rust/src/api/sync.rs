@@ -180,4 +180,7 @@ pub enum SyncEvent {
     Finished { outcome: SyncOutcome },
 }
 
+/// The balance of each pool, in zatoshis: transparent, Sapling, Orchard,
+/// Ironwood, then the post-quantum coins, which the transparent balance
+/// leaves out.
 pub struct PoolBalance(pub Vec<u64>);

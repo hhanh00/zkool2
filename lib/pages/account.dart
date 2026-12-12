@@ -340,7 +340,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
     final migrate = canMigrate(account.account, ref.watch(accountSpendPoolsProvider(widget.account)).value ?? 0);
 
     final fiat = fullData.price?.let((p) {
-      final f = (b[0] + b[1] + b[2] + b[3]).toDouble() * p / zatsPerZec.toDouble();
+      final f = totalBalance(account.balance).toDouble() * p / zatsPerZec.toDouble();
       return formatFiat(f, currency);
     });
 
@@ -529,7 +529,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                                     child: Column(children: [
                                       if (incomingOnly) Text("Received", style: tt.labelLarge),
                                       zatToText(
-                                        b[0] + b[1] + b[2] + b[3],
+                                        totalBalance(account.balance),
                                         selectable: true,
                                         style: tt.displaySmall!,
                                       ),
@@ -1152,13 +1152,24 @@ extension AccountExtension on Account {
 }
 
 /// In display order: each pool's position in `PoolBalance.field0`, which is
-/// also the value `BalanceWidget.onPoolSelected` reports.
+/// also the value `BalanceWidget.onPoolSelected` reports. The post-quantum
+/// coins come after the four pools.
 const _poolIndices = {
   PoolType.transparent: 0,
   PoolType.sapling: 1,
   PoolType.orchard: 2,
   PoolType.ironwood: 3,
+  PoolType.postQuantum: postQuantumBalance,
 };
+
+/// Where `PoolBalance.field0` holds the post-quantum coins.
+const postQuantumBalance = 4;
+
+/// The balance at [index] of `field0`, zero when it has no such entry.
+BigInt poolBalanceAt(PoolBalance balance, int index) => index < balance.field0.length ? balance.field0[index] : BigInt.zero;
+
+/// Every pool's balance and the post-quantum coins together.
+BigInt totalBalance(PoolBalance balance) => balance.field0.fold(BigInt.zero, (sum, v) => sum + v);
 
 /// The account page's pool balances: the chips, or the row that stands in for
 /// them when collapsed. Takes no room at all when no chip would be visible.
@@ -1179,7 +1190,7 @@ class PoolBalanceControl extends StatelessWidget {
   Widget build(BuildContext context) {
     final visiblePools = {
       for (final MapEntry(key: pool, value: index) in _poolIndices.entries)
-        if (balance.field0[index] >= minNonZeroShortZat) pool,
+        if (poolBalanceAt(balance, index) >= minNonZeroShortZat) pool,
     };
     if (visiblePools.isEmpty) return const SizedBox.shrink();
     final tt = Theme.of(context).textTheme;
@@ -1213,21 +1224,20 @@ class BalanceWidget extends StatelessWidget {
   final PoolBalance balance;
   final void Function(int)? onPoolSelected;
 
-  /// The pools to show, or all of them when null. The Send page shows empty
-  /// pools too, since tapping a chip fills in the account's address; see
-  /// `sendChipPools`.
+  /// The pools to show, or all of them when null, the post-quantum coins
+  /// only when there are some. The Send page shows empty pools too, since
+  /// tapping a chip fills in the account's address; see `sendChipPools`.
   final Set<PoolType>? pools;
   const BalanceWidget(this.balance, {super.key, this.onPoolSelected, this.pools});
 
   @override
   Widget build(BuildContext context) {
-    final b = balance.field0;
     final onSelected = onPoolSelected;
     final chips = [
       for (final MapEntry(key: pool, value: index) in _poolIndices.entries)
-        if (pools?.contains(pool) ?? true)
+        if (pools?.contains(pool) ?? (pool != PoolType.postQuantum || poolBalanceAt(balance, index) > BigInt.zero))
           // Without a handler, a tap falls through to whatever encloses the chip.
-          GestureDetector(onTap: onSelected == null ? null : () => onSelected(index), child: BalanceChip(pool, zatToShortString(b[index]))),
+          GestureDetector(onTap: onSelected == null ? null : () => onSelected(index), child: BalanceChip(pool, zatToShortString(poolBalanceAt(balance, index)))),
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,

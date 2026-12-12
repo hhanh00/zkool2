@@ -195,8 +195,10 @@ Future<void> unlockAllNotes({required int account, required Coin c}) =>
 Future<void> toggleAllNotes({required int account, required Coin c}) =>
     RustLib.instance.api.crateApiAccountToggleAllNotes(account: account, c: c);
 
-Future<BigInt> maxSpendable({required int account, required Coin c}) =>
-    RustLib.instance.api.crateApiAccountMaxSpendable(account: account, c: c);
+Future<BigInt> maxSpendable(
+        {required int pools, required int account, required Coin c}) =>
+    RustLib.instance.api
+        .crateApiAccountMaxSpendable(pools: pools, account: account, c: c);
 
 Future<void> dummyExport({required SigningEvent a}) =>
     RustLib.instance.api.crateApiAccountDummyExport(a: a);
@@ -247,6 +249,10 @@ sealed class AccountUpdate with _$AccountUpdate {
 
 class Addresses {
   final String? taddr;
+
+  /// The post-quantum address at the same index as `taddr` (ZIP 273),
+  /// for an account with a seed on a network that has these addresses.
+  final String? pq;
   final String? saddr;
   final String? oaddr;
   final String? ua;
@@ -254,6 +260,7 @@ class Addresses {
 
   const Addresses({
     this.taddr,
+    this.pq,
     this.saddr,
     this.oaddr,
     this.ua,
@@ -263,6 +270,7 @@ class Addresses {
   @override
   int get hashCode =>
       taddr.hashCode ^
+      pq.hashCode ^
       saddr.hashCode ^
       oaddr.hashCode ^
       ua.hashCode ^
@@ -274,6 +282,7 @@ class Addresses {
       other is Addresses &&
           runtimeType == other.runtimeType &&
           taddr == other.taddr &&
+          pq == other.pq &&
           saddr == other.saddr &&
           oaddr == other.oaddr &&
           ua == other.ua &&
