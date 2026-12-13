@@ -13,6 +13,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/pool_select.dart';
 
 // The new account page needs the chain tip for two things: the default birth
 // height, and the offer to sync a restored account. It used to read a cached
@@ -54,8 +55,18 @@ class _Api implements RustLibApi {
   bool crateApiKeyIsValidPhrase({required String phrase}) => this.phrase;
   @override
   bool crateApiKeyIsValidFvk({required String fvk, required Coin c}) => false;
+  /// The pools of the pasted key; an empty key has none.
+  var keyPools = 7;
   @override
-  int crateApiKeyGetKeyPools({required String key, required Coin c}) => 7;
+  int crateApiKeyGetKeyPools({required String key, required Coin c}) => key.isEmpty ? 0 : keyPools;
+  /// Whether Ironwood is active; null makes the call fail (offline).
+  bool? ironwood = false;
+  @override
+  Future<bool> crateApiNetworkIsIronwoodActive({required Coin c}) async {
+    final active = ironwood;
+    if (active == null) throw AnyhowException('connection refused');
+    return active;
+  }
 
   @override
   Future<int> crateApiAccountNewAccount({required NewAccount na, required Coin c}) async {
@@ -149,6 +160,8 @@ void main() {
     api.created.clear();
     api.existing = [];
     api.phrase = false;
+    api.keyPools = 7;
+    api.ironwood = false;
   });
   tearDownAll(RustLib.dispose);
 
@@ -344,5 +357,122 @@ void main() {
     expect(na.hw, 1);
     expect(na.pools, 3);
     expect(na.restore, isTrue);
+  });
+
+  // Orchard and Ironwood share one key, so the selector has one segment for
+  // it, named after the pool that receives; the bits sent do not change
+  // (#1741).
+  group('pool selector (#1741)', () {
+    Finder switchNamed(String name) => find.byWidgetPredicate((w) => w is FormBuilderSwitch && w.name == name);
+
+    Future<void> openAdvanced(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Advanced Options'));
+      await tester.tap(find.text('Advanced Options'));
+      await tester.pumpAndSettle();
+    }
+
+    SegmentedButton<Pool> selector(WidgetTester tester) {
+      final button = tester.widget<SegmentedButton<Pool>>(find.byType(SegmentedButton<Pool>));
+      expect(button.segments.every((s) => s.enabled), isTrue, reason: 'no dead segment');
+      return button;
+    }
+
+    /// The selector shows exactly [labels], in order, with [selected] on.
+    void expectSelector(WidgetTester tester, List<String> labels, Set<Pool> selected) {
+      final button = selector(tester);
+      expect(button.segments.map((s) => (s.label as Text).data).toList(), labels);
+      expect(button.selected, selected);
+    }
+
+    Future<void> tapSegment(WidgetTester tester, String label) async {
+      final segment = find.descendant(of: find.byType(SegmentedButton<Pool>), matching: find.text(label));
+      await tester.ensureVisible(segment);
+      await tester.tap(segment);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a seed after activation shows Iwd and no Orc, and sends the Orchard bit', (tester) async {
+      api.phrase = true;
+      api.ironwood = true;
+      await openPage(tester);
+      await fillRestore(tester, birth: '1');
+      await openAdvanced(tester);
+      expectSelector(tester, ['Trp', 'Sap', 'Iwd'], {Pool.transparent, Pool.sapling, Pool.ironwood});
+
+      // Off and on again: the segment maps back to the Orchard bit each time.
+      await tapSegment(tester, 'Iwd');
+      expectSelector(tester, ['Trp', 'Sap', 'Iwd'], {Pool.transparent, Pool.sapling});
+      await tapSegment(tester, 'Iwd');
+      await save(tester);
+      await tapDialog(tester, 'Cancel');
+      expect(api.created.single.pools, 7, reason: 'viewing key restores read the Orchard bit only');
+    });
+
+    testWidgets('a seed before activation shows Orc and no Iwd', (tester) async {
+      api.phrase = true;
+      await openPage(tester);
+      await fillRestore(tester, birth: '1');
+      await openAdvanced(tester);
+      expectSelector(tester, ['Trp', 'Sap', 'Orc'], {Pool.transparent, Pool.sapling, Pool.orchard});
+      await save(tester);
+      await tapDialog(tester, 'Cancel');
+      expect(api.created.single.pools, 7);
+    });
+
+    testWidgets('an unknown activation state counts as not active', (tester) async {
+      api.phrase = true;
+      api.ironwood = null;
+      await openPage(tester);
+      await fillRestore(tester, birth: '1');
+      await openAdvanced(tester);
+      expectSelector(tester, ['Trp', 'Sap', 'Orc'], {Pool.transparent, Pool.sapling, Pool.orchard});
+    });
+
+    testWidgets('a Ledger account still sends transparent and Ironwood', (tester) async {
+      api.ironwood = true;
+      await openPage(tester);
+      await tester.tap(switchNamed('restore'));
+      await tester.pumpAndSettle();
+      await openAdvanced(tester);
+      await tester.ensureVisible(switchNamed('ledger'));
+      await tester.tap(switchNamed('ledger'));
+      await tester.pumpAndSettle();
+      expectSelector(tester, ['Trp', 'Iwd'], {Pool.transparent, Pool.ironwood});
+      final pools = tester.state<FormBuilderFieldState>(find.byWidgetPredicate((w) => w is FormBuilderField<int>));
+      expect(pools.value, 9);
+    });
+
+    testWidgets('a new account with no key chooses its pools', (tester) async {
+      api.ironwood = true;
+      await openPage(tester);
+      await openAdvanced(tester);
+      expectSelector(tester, ['Trp', 'Sap', 'Iwd'], {Pool.transparent, Pool.sapling, Pool.ironwood});
+      await tapSegment(tester, 'Sap');
+      await save(tester);
+      final na = api.created.single;
+      expect(na.restore, isFalse);
+      expect(na.pools, 5, reason: 'transparent and the Orchard bit, no Sapling');
+    });
+
+    testWidgets('a restore without a valid key has no selector', (tester) async {
+      await openPage(tester);
+      await openAdvanced(tester);
+      expect(find.byType(SegmentedButton<Pool>), findsOneWidget);
+      await tester.tap(switchNamed('restore'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SegmentedButton<Pool>), findsNothing);
+    });
+
+    testWidgets('segments the key lacks are hidden, and a choice made for another key is dropped', (tester) async {
+      await openPage(tester);
+      await openAdvanced(tester);
+      await tapSegment(tester, 'Trp'); // Sapling and Orchard left, for the keyless account
+      api.keyPools = 2; // a Sapling key
+      await fillRestore(tester, birth: '1');
+      expectSelector(tester, ['Sap'], {Pool.sapling});
+      await save(tester);
+      await tapDialog(tester, 'Cancel');
+      expect(api.created.single.pools, 2);
+    });
   });
 }
