@@ -297,16 +297,19 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
 
             print("\n=== A post-quantum coin is spent when nothing else pays ===")
             await confirm(await send(quantum, payee_ironwood, "0.05"), V7_HEADER, NU8_BRANCH_ID)
-            _, pq, total = await balances(quantum)
-            assert pq == Decimal("0.1"), pq
+            # The change stays post-quantum: the account has nothing else.
+            transparent, pq, total = await balances(quantum)
+            assert transparent == 0, transparent
+            assert pq == total, (pq, total)
             # 50 logical actions for the post-quantum input under ZIP 317
             # Revision 3 and 2 for Ironwood, at least 1,000 zatoshis each on
             # regtest.
             assert Decimal("0.14") < total <= Decimal("0.15") - Decimal("0.00052"), total
 
             print("\n=== ... and not while the other funds pay ===")
+            await confirm(await send(funding, quantum_ironwood, "0.05"), V6_HEADER, NU8_BRANCH_ID)
             await confirm(await send(quantum, payee_ironwood, "0.01"), V6_HEADER, NU8_BRANCH_ID)
-            assert (await balances(quantum))[1] == Decimal("0.1")
+            assert (await balances(quantum))[1] == pq
 
             print("\n=== A restored account finds its post-quantum coins ===")
             restored_quantum = await create_account(client, "Quantum restored", key=QUANTUM_SEED)
@@ -318,14 +321,14 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             txid = await send(
                 quantum,
                 quantum_ironwood,
-                "0.1",
+                str(pq),
                 srcPools=TRANSPARENT,
                 recipientPaysFee=True,
             )
             await confirm(txid, V7_HEADER, NU8_BRANCH_ID)
             _, pq, total = await balances(quantum)
             assert pq == 0, pq
-            assert total > Decimal("0.13"), total
+            assert total > Decimal("0.18"), total
     except BaseException:
         dump_server_log(LOG_PATH)
         raise
