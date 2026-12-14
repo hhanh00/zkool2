@@ -36,7 +36,7 @@ jobs:
           - os: windows-latest
             target: windows
     env:
-      FLUTTER_VERSION: 3.47.4
+      FLUTTER_VERSION: 3.50.1
       NEAR_INTENTS_API_KEY: ${{ secrets.NEAR_INTENTS_API_KEY }}
       RELEASE_PR: ${{ startsWith(github.head_ref, 'release-please--branches--') }}
     permissions:
