@@ -352,11 +352,12 @@ async def test_migration_between_pools(gql_client_factory, rpc_url, zkool_binary
 
         async with gql_client_factory(GRAPHQL_URL) as client:
             height = await get_current_height(client)
-            if height >= NU6_3_HEIGHT:
+            # A transaction is built for the block after the tip.
+            if height >= NU6_3_HEIGHT - 1:
                 _missing(
-                    f"chain is at {height}, past NU6.3 activation ({NU6_3_HEIGHT}): "
-                    "Orchard can no longer be funded. Bring the chain up with "
-                    "BLOCKS below the activation height."
+                    f"chain is at {height}, the next block is past NU6.3 activation "
+                    f"({NU6_3_HEIGHT}): Orchard can no longer be funded. Bring the "
+                    "chain up with BLOCKS below the activation height."
                 )
             assert height > MATURITY, f"need mature coinbase, chain is only at {height}"
 

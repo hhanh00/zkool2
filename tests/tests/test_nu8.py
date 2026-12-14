@@ -189,12 +189,15 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             with pytest.raises(TransportQueryError, match="post-quantum.*NU8"):
                 await send(funding, POST_QUANTUM, "0.01")
 
-            print("\n=== Cross the activation height ===")
+            print("\n=== Reach the last block before the activation height ===")
             tip = await get_current_height(client)
-            await mine(NU8_HEIGHT - tip)
+            assert tip < NU8_HEIGHT - 1, tip
+            await mine(NU8_HEIGHT - 1 - tip)
+            assert await get_current_height(client) == NU8_HEIGHT - 1
             assert await next_branch() == NU8_BRANCH_ID
             await sync_all()
 
+            # Built at the last NU7 block for the first NU8 one (#1739).
             print("\n=== Under NU8: an ordinary payment is still v6 ===")
             # Spends what was received under NU7.
             await confirm(

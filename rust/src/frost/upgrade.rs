@@ -212,13 +212,9 @@ pub async fn plan_sweep(
     let sibling = sibling_of(connection, account)
         .await?
         .context("this frost account has no ZIP 2005 sibling yet; upgrade it first")?;
-    let height = client.latest_height().await?;
-    let dust = crate::pay::fee::resolve_cost_per_action(
-        network,
-        connection,
-        height.saturating_add(1),
-    )
-    .await?;
+    // The height `plan_transaction` builds for.
+    let height = crate::pay::plan::target_height(client.latest_height().await?);
+    let dust = crate::pay::fee::resolve_cost_per_action(network, connection, height).await?;
     let pq_dust = crate::pay::fee::pq_dust(network, height, dust);
     let amount = max_spendable(connection, account, ALL_SHIELDED_POOLS, dust, pq_dust).await?;
     if amount == 0 {
