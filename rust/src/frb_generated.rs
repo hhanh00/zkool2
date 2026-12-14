@@ -6000,12 +6000,13 @@ fn wire__crate__api__network__is_ironwood_active_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_height = <Option<u32>>::sse_decode(&mut deserializer);
             let api_c = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
             >>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                transform_result_sse::<_, ()>(
                     (move || async move {
                         let mut api_c_guard = None;
                         let decode_indices_ =
@@ -6021,8 +6022,10 @@ fn wire__crate__api__network__is_ironwood_active_impl(
                             }
                         }
                         let api_c_guard = api_c_guard.unwrap();
-                        let output_ok =
-                            crate::api::network::is_ironwood_active(&*api_c_guard).await?;
+                        let output_ok = Result::<_, ()>::Ok(
+                            crate::api::network::is_ironwood_active(api_height, &*api_c_guard)
+                                .await,
+                        )?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -6103,12 +6106,13 @@ fn wire__crate__api__network__is_sapling_closed_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_height = <Option<u32>>::sse_decode(&mut deserializer);
             let api_c = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
             >>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                transform_result_sse::<_, ()>(
                     (move || async move {
                         let mut api_c_guard = None;
                         let decode_indices_ =
@@ -6124,8 +6128,9 @@ fn wire__crate__api__network__is_sapling_closed_impl(
                             }
                         }
                         let api_c_guard = api_c_guard.unwrap();
-                        let output_ok =
-                            crate::api::network::is_sapling_closed(&*api_c_guard).await?;
+                        let output_ok = Result::<_, ()>::Ok(
+                            crate::api::network::is_sapling_closed(api_height, &*api_c_guard).await,
+                        )?;
                         Ok(output_ok)
                     })()
                     .await,

@@ -13,20 +13,22 @@ pub async fn init_datadir(directory: &str) -> Result<()> {
     crate::api::coin::init_datadir(directory).await
 }
 
+/// Whether a transaction built at `height` may use Ironwood (NU6.3): it is
+/// built for the block after. Without a height, whether the network
+/// schedules Ironwood at all.
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn is_ironwood_active(c: &Coin) -> Result<bool> {
-    use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade, Parameters};
-    let network = c.network();
-    let mut client = c.client().await?;
-    let height = client.latest_height().await?;
-    Ok(network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height)))
+pub async fn is_ironwood_active(height: Option<u32>, c: &Coin) -> bool {
+    use crate::pay::plan::{is_ironwood_active, upgrade_check_height};
+    is_ironwood_active(&c.network(), upgrade_check_height(height))
 }
 
-/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8).
+/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8)
+/// for a transaction built at `height`. Without a height, whether the
+/// network schedules NU8 at all.
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn is_sapling_closed(c: &Coin) -> Result<bool> {
-    let height = c.client().await?.latest_height().await?;
-    Ok(crate::pay::plan::is_sapling_closed(&c.network(), height))
+pub async fn is_sapling_closed(height: Option<u32>, c: &Coin) -> bool {
+    use crate::pay::plan::{is_sapling_closed, upgrade_check_height};
+    is_sapling_closed(&c.network(), upgrade_check_height(height))
 }
 
 pub async fn get_current_height(c: &Coin) -> Result<u32> {

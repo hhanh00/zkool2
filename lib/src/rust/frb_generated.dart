@@ -473,12 +473,12 @@ abstract class RustLibApi extends BaseApi {
   Future<PluginInfo> crateApiPluginInstallPlugin(
       {required String url, required Coin c});
 
-  Future<bool> crateApiNetworkIsIronwoodActive({required Coin c});
+  Future<bool> crateApiNetworkIsIronwoodActive({int? height, required Coin c});
 
   bool crateApiKeyIsPostQuantumAddress(
       {required String address, required Coin c});
 
-  Future<bool> crateApiNetworkIsSaplingClosed({required Coin c});
+  Future<bool> crateApiNetworkIsSaplingClosed({int? height, required Coin c});
 
   Future<bool> crateApiFrostIsSigningInProgress({required Coin c});
 
@@ -4105,10 +4105,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateApiNetworkIsIronwoodActive({required Coin c}) {
+  Future<bool> crateApiNetworkIsIronwoodActive({int? height, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_opt_box_autoadd_u_32(height, serializer);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
@@ -4116,10 +4117,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_AnyhowException,
+        decodeErrorData: null,
       ),
       constMeta: kCrateApiNetworkIsIronwoodActiveConstMeta,
-      argValues: [c],
+      argValues: [height, c],
       apiImpl: this,
     ));
   }
@@ -4127,7 +4128,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNetworkIsIronwoodActiveConstMeta =>
       const TaskConstMeta(
         debugName: "is_ironwood_active",
-        argNames: ["c"],
+        argNames: ["height", "c"],
       );
 
   @override
@@ -4158,10 +4159,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<bool> crateApiNetworkIsSaplingClosed({required Coin c}) {
+  Future<bool> crateApiNetworkIsSaplingClosed({int? height, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_opt_box_autoadd_u_32(height, serializer);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
@@ -4169,10 +4171,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_bool,
-        decodeErrorData: sse_decode_AnyhowException,
+        decodeErrorData: null,
       ),
       constMeta: kCrateApiNetworkIsSaplingClosedConstMeta,
-      argValues: [c],
+      argValues: [height, c],
       apiImpl: this,
     ));
   }
@@ -4180,7 +4182,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNetworkIsSaplingClosedConstMeta =>
       const TaskConstMeta(
         debugName: "is_sapling_closed",
-        argNames: ["c"],
+        argNames: ["height", "c"],
       );
 
   @override

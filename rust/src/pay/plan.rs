@@ -405,6 +405,14 @@ pub fn target_height(tip: u32) -> u32 {
     tip.saturating_add(1)
 }
 
+/// The height the UI's upgrade checks answer for: the block after `height`,
+/// or, without one, a height past every upgrade the network schedules, so
+/// they are all active (#1740). A wallet that cannot see the chain, such as a
+/// cold wallet, assumes the latest upgrade.
+pub fn upgrade_check_height(height: Option<u32>) -> u32 {
+    height.map_or(u32::MAX, target_height)
+}
+
 /// Whether a transaction built at `height` may use Ironwood (NU6.3).
 pub fn is_ironwood_active(network: &Network, height: u32) -> bool {
     network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height))
@@ -2473,6 +2481,21 @@ pub(crate) mod tests {
                 ),
                 (false, true, true)
             );
+        }
+
+        /// Without a height, the checks assume every upgrade the network
+        /// schedules: both on regtest; on mainnet, Ironwood but not NU8,
+        /// which has no activation height yet.
+        #[test]
+        fn without_a_height_the_upgrade_checks_assume_the_latest_scheduled_upgrade() {
+            let latest = upgrade_check_height(None);
+            let n = regtest();
+            assert!(is_ironwood_active(&n, latest));
+            assert!(is_sapling_closed(&n, latest));
+            let main = crate::api::coin::Coin::new(Some(0)).network();
+            assert!(is_ironwood_active(&main, latest));
+            assert!(!is_sapling_closed(&main, latest));
+            assert_eq!(upgrade_check_height(Some(249)), 250);
         }
 
         /// The output, the fee and the address shown all follow the receiver.
