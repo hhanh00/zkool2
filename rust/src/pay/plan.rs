@@ -637,17 +637,23 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         })
         .collect();
 
-    // Compute pool preference per recipient once (explicit pool hint, or
-    // fall back to the address-derived pool from decompose_address).
+    // Compute pool preference per recipient once: with no hint, the pool
+    // decompose_address picked; with one, the best of its pools the address
+    // can receive in. A hint the address cannot meet, an empty one included,
+    // is an error rather than a later panic when the output is built.
     let pool_prefs: Vec<u8> = recipients
         .iter()
         .zip(decomposed.iter())
-        .map(|(r, dr)| {
-            r.pools
-                .and_then(|p| PoolMask(p).to_best_pool())
-                .unwrap_or(dr.receiver.pool)
+        .map(|(r, dr)| match r.pools {
+            None => Ok(dr.receiver.pool),
+            Some(p) => {
+                let receivable = PoolMask::from_address(&r.address)?;
+                PoolMask(p & receivable.0)
+                    .to_best_pool()
+                    .ok_or_else(|| anyhow!("Address has no receiver in the requested pools"))
+            }
         })
-        .collect();
+        .collect::<Result<_>>()?;
 
     // A post-quantum output needs a v7 transaction and is bigger than a
     // P2PKH one, which the fee depends on.
@@ -1577,7 +1583,9 @@ fn get_sapling_address(network: &Network, address: &str) -> Result<PaymentAddres
         return Ok(addr);
     }
     if let Ok(addr) = UnifiedAddress::decode(network, address) {
-        let addr = addr.sapling().unwrap();
+        let addr = addr
+            .sapling()
+            .ok_or_else(|| anyhow!("Address has no sapling receiver: {address}"))?;
         Ok(*addr)
     } else {
         anyhow::bail!("Invalid sapling address: {address}");
@@ -1586,7 +1594,9 @@ fn get_sapling_address(network: &Network, address: &str) -> Result<PaymentAddres
 
 fn get_orchard_address(network: &Network, address: &str) -> Result<Address> {
     if let Ok(addr) = UnifiedAddress::decode(network, address) {
-        let addr = addr.orchard().unwrap();
+        let addr = addr
+            .orchard()
+            .ok_or_else(|| anyhow!("Address has no orchard receiver: {address}"))?;
         Ok(*addr)
     } else {
         anyhow::bail!("Invalid orchard address: {address}");
@@ -2216,7 +2226,7 @@ pub(crate) mod tests {
         use super::super::*;
         use crate::pay::fee::LEGACY_COST_PER_ACTION;
         use crate::api::coin::Network;
-        use crate::pay::pool::ALL_POOLS;
+        use crate::pay::pool::{ALL_POOLS, POOL_ORCHARD, POOL_SAPLING};
         use zcash_keys::address::UnifiedAddress;
 
         // Mainnet single-pool address fixtures.
@@ -2498,6 +2508,46 @@ pub(crate) mod tests {
             let option = decompose_address(&address, &n, true).unwrap();
             assert_eq!(option.pool, 1);
             assert!(matches!(option.receiver, Receiver::Sapling(_)));
+        }
+
+        /// Plans one payment of `address` with the pool hint `hints`.
+        fn plan_with_hint(address: &str, hints: u8) -> Result<PlanOutputs> {
+            let n = net();
+            let mut r = recipient(address, 100_000);
+            r.pools = Some(hints);
+            plan_outputs(plan_inputs(&n, pools(vec![note(1, 2, 1_000_000, 100)]), vec![r]))
+        }
+
+        /// A hint naming only pools the address lacks is an error, not a
+        /// panic when the output is built.
+        #[test]
+        fn a_pool_hint_the_address_cannot_receive_is_refused() {
+            let t = TransparentAddress::decode(&net(), T_ADDR).unwrap();
+            for address in [T_ADDR.to_string(), ua_transparent(t, None)] {
+                let err = plan_with_hint(&address, PoolMask::from_pool(1).0)
+                    .err()
+                    .expect("refused");
+                assert!(
+                    err.to_string().contains("no receiver in the requested pools"),
+                    "{address}: {err}"
+                );
+            }
+        }
+
+        /// A hint of several pools keeps those the address has and takes the
+        /// best of them.
+        #[test]
+        fn a_pool_hint_is_narrowed_to_the_pools_of_the_address() {
+            let out = plan_with_hint(&ua_sapling(), POOL_SAPLING | POOL_ORCHARD).unwrap();
+            assert_eq!(out.recipient_states[0].pool_mask.to_best_pool(), Some(1));
+            assert_plan_balances(&out);
+        }
+
+        /// No hint is `None`; an empty one names no pool at all.
+        #[test]
+        fn an_empty_pool_hint_is_refused() {
+            let err = plan_with_hint(&ua_sapling(), 0).err().expect("refused");
+            assert!(err.to_string().contains("no receiver in the requested pools"), "{err}");
         }
 
         /// A coin of the wallet's post-quantum address `taddress`.
