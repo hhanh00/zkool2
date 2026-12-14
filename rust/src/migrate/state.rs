@@ -92,18 +92,14 @@ pub async fn observe(
     pair: PoolPair,
     anchor_bucket_size: u32,
 ) -> Result<MigrationState> {
-    use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade, Parameters};
+    use crate::pay::plan::{is_ironwood_active, is_sapling_closed, target_height};
 
     let tip_height = client.latest_height().await?;
-    // The same height `plan_transaction` reads activation at.
-    let ironwood_active =
-        network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(tip_height));
-    let cost_per_action = crate::pay::fee::resolve_cost_per_action(
-        network,
-        &mut *connection,
-        tip_height.saturating_add(1),
-    )
-    .await?;
+    // The height `plan_transaction` builds for.
+    let height = target_height(tip_height);
+    let ironwood_active = is_ironwood_active(network, height);
+    let cost_per_action =
+        crate::pay::fee::resolve_cost_per_action(network, &mut *connection, height).await?;
     let pad = sd_fee_pad(cost_per_action);
     let checkpoint_height = crate::sync::get_db_height(&mut *connection, account)
         .await?
@@ -177,7 +173,7 @@ pub async fn observe(
     Ok(MigrationState {
         pair,
         ironwood_active,
-        sapling_closed: crate::pay::plan::is_sapling_closed(network, tip_height),
+        sapling_closed: is_sapling_closed(network, height),
         tip_height,
         checkpoint_height,
         anchor_bucket_size,

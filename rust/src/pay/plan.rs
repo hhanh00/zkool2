@@ -348,9 +348,10 @@ impl<'a> PlanMode<'a> {
 /// what lets the selection logic be unit-tested deterministically.
 pub(crate) struct PlanInputs<'a> {
     pub network: &'a Network,
+    /// The height the transaction is built for: [`target_height`] of the tip.
     pub height: u32,
     /// Marginal fee, in zatoshis per logical action, the plan is priced at:
-    /// [`crate::pay::fee::cost_per_action`] for the block after `height`.
+    /// [`crate::pay::fee::cost_per_action`] at `height`.
     pub cost_per_action: u64,
     pub input_pools: Vec<Vec<InputNote>>,
     pub request: PaymentRequest,
@@ -395,6 +396,19 @@ pub(crate) struct PlanOutputs {
 /// How many distinct ZSA assets one payment may name: the solver's asset
 /// index is a `u8` with 0 reserved for ZEC.
 pub const MAX_ZSA_ASSETS: usize = u8::MAX as usize - 1;
+
+/// The height a transaction is built for when the chain tip is `tip`: the
+/// first block that can mine it. Its consensus branch, fee schedule and pool
+/// rules are those of that block, which differ from the tip's when the tip is
+/// the last block before a network upgrade (#1739).
+pub fn target_height(tip: u32) -> u32 {
+    tip.saturating_add(1)
+}
+
+/// Whether a transaction built at `height` may use Ironwood (NU6.3).
+pub fn is_ironwood_active(network: &Network, height: u32) -> bool {
+    network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height))
+}
 
 /// Whether a transaction built at `height` may no longer add value to the
 /// Sapling pool (ZIP 219, from NU8). It may still spend Sapling notes, and pay
@@ -482,8 +496,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         (input_pools, recipients, recipient_pays_fee)
     };
 
-    let ironwood_active =
-        network.is_nu_active(NetworkUpgrade::Nu6_3, BlockHeight::from_u32(height));
+    let ironwood_active = is_ironwood_active(network, height);
     let orchard_note_version =
         if BranchId::for_height(network, BlockHeight::from_u32(height)) == BranchId::Zsa {
             orchard::NoteVersion::V3ZSA
@@ -927,11 +940,8 @@ pub async fn plan_transaction(
         "This account sees incoming payments only; it cannot spend"
     );
     let input_pools = fetch_unspent_notes_by_pool(connection, account).await?;
-    let height = client.latest_height().await?;
-    // The transaction lands in the block after the tip at the earliest, so
-    // that is the height the ZIP 2009 fee schedule is read at.
-    let cost_per_action =
-        resolve_cost_per_action(network, connection, height.saturating_add(1)).await?;
+    let height = target_height(client.latest_height().await?);
+    let cost_per_action = resolve_cost_per_action(network, connection, height).await?;
     let migration = mode.is_migration();
     let issuance = mode.issuance();
     let category = request.category;
@@ -2427,6 +2437,42 @@ pub(crate) mod tests {
             assert_eq!(header(transparent_package_at(350, false)), (6, BranchId::Nu8));
             assert_eq!(header(transparent_package_at(350, true)), (7, BranchId::Nu8));
             assert!(assemble_at(349, true).is_err(), "v7 is not valid before NU8");
+        }
+
+        /// A transaction is built for the block after the tip: at the last
+        /// block before NU8 (350), it already carries NU8's branch ID (#1739).
+        #[test]
+        fn a_payment_carries_the_branch_of_the_block_after_the_tip() {
+            let branch = |tip| {
+                let package = transparent_package_at(target_height(tip), false);
+                let pczt = Pczt::parse(&package.pczt).unwrap();
+                BranchId::try_from(*pczt.global().consensus_branch_id()).unwrap()
+            };
+            assert_eq!(branch(348), BranchId::Nu7);
+            assert_eq!(branch(349), BranchId::Nu8);
+            assert_eq!(branch(350), BranchId::Nu8);
+        }
+
+        /// The upgrade checks the migration and the UI read answer for the
+        /// block after the tip: Ironwood activates at 250 and NU8 closes
+        /// Sapling at 350 on regtest.
+        #[test]
+        fn the_upgrade_checks_answer_for_the_block_after_the_tip() {
+            let n = regtest();
+            let ironwood = |tip| is_ironwood_active(&n, target_height(tip));
+            let sapling_closed = |tip| is_sapling_closed(&n, target_height(tip));
+            assert_eq!(
+                (ironwood(248), ironwood(249), ironwood(250)),
+                (false, true, true)
+            );
+            assert_eq!(
+                (
+                    sapling_closed(348),
+                    sapling_closed(349),
+                    sapling_closed(350)
+                ),
+                (false, true, true)
+            );
         }
 
         /// The output, the fee and the address shown all follow the receiver.
