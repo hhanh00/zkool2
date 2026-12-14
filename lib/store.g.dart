@@ -844,7 +844,7 @@ final class MempoolNotifierProvider
   }
 }
 
-String _$mempoolNotifierHash() => r'e30275d3d759d1bee1dc3b4f5eb18fa1bd0cedc4';
+String _$mempoolNotifierHash() => r'e6592d1eeee53d47324eb125d319f18addfcbd26';
 
 abstract class _$MempoolNotifier extends $Notifier<MempoolState> {
   MempoolState build();

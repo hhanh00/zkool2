@@ -742,7 +742,9 @@ class CurrentHeight extends _$CurrentHeight {
 
 Mempool mempool = Mempool();
 
-@Freezed(makeCollectionsUnmodifiable: false)
+// Collections stay unmodifiable: the state must be replaced, never changed in
+// place, or Riverpod sees an equal state and notifies no listener (#1738).
+@freezed
 sealed class MempoolState with _$MempoolState {
   factory MempoolState({
     required bool running,
@@ -794,10 +796,11 @@ class MempoolNotifier extends _$MempoolNotifier {
 
   void addTx(String txId, List<MempoolAmount> unconfirmedValues, int size) {
     final unconfirmed = unconfirmedValues.map((a) => "${a.name} ${zatToString(BigInt.from(a.value))}").join(", ");
-    final unconfirmedTx = state.unconfirmedTx;
-    unconfirmedTx.add((txId, unconfirmed, size));
+    // New collections: an updated copy of the old ones would compare equal to
+    // them, and Riverpod notifies only when the state changes (#1738).
+    final unconfirmedTx = [...state.unconfirmedTx, (txId, unconfirmed, size)];
 
-    final unconfirmedFunds = state.unconfirmedFunds;
+    final unconfirmedFunds = {...state.unconfirmedFunds};
     for (var a in unconfirmedValues) {
       final account = a.account;
       final amount = a.value;

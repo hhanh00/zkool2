@@ -3058,15 +3058,28 @@ extension MempoolStatePatterns on MempoolState {
 class _MempoolState implements MempoolState {
   _MempoolState(
       {required this.running,
-      required this.unconfirmedFunds,
-      required this.unconfirmedTx});
+      required final Map<int, int> unconfirmedFunds,
+      required final List<(String, String, int)> unconfirmedTx})
+      : _unconfirmedFunds = unconfirmedFunds,
+        _unconfirmedTx = unconfirmedTx;
 
   @override
   final bool running;
+  final Map<int, int> _unconfirmedFunds;
   @override
-  final Map<int, int> unconfirmedFunds;
+  Map<int, int> get unconfirmedFunds {
+    if (_unconfirmedFunds is EqualUnmodifiableMapView) return _unconfirmedFunds;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableMapView(_unconfirmedFunds);
+  }
+
+  final List<(String, String, int)> _unconfirmedTx;
   @override
-  final List<(String, String, int)> unconfirmedTx;
+  List<(String, String, int)> get unconfirmedTx {
+    if (_unconfirmedTx is EqualUnmodifiableListView) return _unconfirmedTx;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_unconfirmedTx);
+  }
 
   /// Create a copy of MempoolState
   /// with the given fields replaced by the non-null parameter values.
@@ -3083,17 +3096,17 @@ class _MempoolState implements MempoolState {
             other is _MempoolState &&
             (identical(other.running, running) || other.running == running) &&
             const DeepCollectionEquality()
-                .equals(other.unconfirmedFunds, unconfirmedFunds) &&
+                .equals(other._unconfirmedFunds, _unconfirmedFunds) &&
             const DeepCollectionEquality()
-                .equals(other.unconfirmedTx, unconfirmedTx));
+                .equals(other._unconfirmedTx, _unconfirmedTx));
   }
 
   @override
   int get hashCode => Object.hash(
       runtimeType,
       running,
-      const DeepCollectionEquality().hash(unconfirmedFunds),
-      const DeepCollectionEquality().hash(unconfirmedTx));
+      const DeepCollectionEquality().hash(_unconfirmedFunds),
+      const DeepCollectionEquality().hash(_unconfirmedTx));
 
   @override
   String toString() {
@@ -3138,11 +3151,11 @@ class __$MempoolStateCopyWithImpl<$Res>
           : running // ignore: cast_nullable_to_non_nullable
               as bool,
       unconfirmedFunds: null == unconfirmedFunds
-          ? _self.unconfirmedFunds
+          ? _self._unconfirmedFunds
           : unconfirmedFunds // ignore: cast_nullable_to_non_nullable
               as Map<int, int>,
       unconfirmedTx: null == unconfirmedTx
-          ? _self.unconfirmedTx
+          ? _self._unconfirmedTx
           : unconfirmedTx // ignore: cast_nullable_to_non_nullable
               as List<(String, String, int)>,
     ));
