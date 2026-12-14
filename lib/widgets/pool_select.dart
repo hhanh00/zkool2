@@ -76,3 +76,38 @@ int poolMask(Iterable<Pool> pools) =>
 
 Set<Pool> poolsOf(int mask) =>
     Pool.values.where((p) => mask & p.bit != 0).toSet();
+
+/// [pools] with the shared Orchard/Ironwood receiver on the Ironwood bit,
+/// for the selector once Ironwood is active (Orchard can no longer receive).
+/// With [either], an Ironwood bit already set also counts, as it does for
+/// the pools an account supports.
+int ironwoodSegments(int pools, {bool either = false}) {
+  final shared = either ? Pool.orchard.bit | Pool.ironwood.bit : Pool.orchard.bit;
+  final rest = pools & (Pool.transparent.bit | Pool.sapling.bit);
+  return rest | (pools & shared != 0 ? Pool.ironwood.bit : 0);
+}
+
+/// The inverse of [ironwoodSegments]: the selector's Ironwood segment back on
+/// the Orchard bit that getAddresses reads.
+int orchardReceiverBits(int segments) {
+  final rest = segments & (Pool.transparent.bit | Pool.sapling.bit);
+  return rest | (segments & Pool.ironwood.bit != 0 ? Pool.orchard.bit : 0);
+}
+
+/// The pools of a key as selector segments, with the key Orchard and Ironwood
+/// share on one segment: Ironwood once it is active, Orchard before. Either
+/// bit in [pools] selects it, since which one a key carries depends on its
+/// kind (a Ledger account has the Ironwood bit, any other the Orchard one).
+int sharedKeySegments(int pools, {required bool ironwoodActive}) {
+  final rest = pools & (Pool.transparent.bit | Pool.sapling.bit);
+  final shared = pools & (Pool.orchard.bit | Pool.ironwood.bit) != 0;
+  return rest | (shared ? (ironwoodActive ? Pool.ironwood.bit : Pool.orchard.bit) : 0);
+}
+
+/// The inverse of [sharedKeySegments]: the shared segment back on the bit
+/// [keyPools] has for it, which is the one account creation reads.
+int sharedKeyBits(int segments, int keyPools) {
+  final rest = segments & (Pool.transparent.bit | Pool.sapling.bit);
+  final shared = segments & (Pool.orchard.bit | Pool.ironwood.bit) != 0;
+  return rest | (shared ? keyPools & (Pool.orchard.bit | Pool.ironwood.bit) : 0);
+}
