@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'frost.dart';
@@ -9,6 +9,7 @@ part of 'frost.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -447,7 +448,7 @@ class DKGStatus_WaitParams extends DKGStatus {
 /// @nodoc
 
 class DKGStatus_WaitAddresses extends DKGStatus {
-  const DKGStatus_WaitAddresses(final List<String> field0)
+  const DKGStatus_WaitAddresses(List<String> field0)
       : _field0 = field0,
         super._();
 
@@ -471,12 +472,14 @@ class DKGStatus_WaitAddresses extends DKGStatus {
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is DKGStatus_WaitAddresses &&
-            const DeepCollectionEquality().equals(other._field0, _field0));
+            const DeepCollectionEquality().equals(other.field0, _field0));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, const DeepCollectionEquality().hash(_field0));
+  int get hashCode {
+    return Object.hash(
+        runtimeType, const DeepCollectionEquality().hash(_field0));
+  }
 
   @override
   String toString() {
@@ -711,7 +714,9 @@ class DKGStatus_WaitProgress extends DKGStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, what, have, of);
+  int get hashCode {
+    return Object.hash(runtimeType, what, have, of);
+  }
 
   @override
   String toString() {
@@ -806,7 +811,9 @@ class DKGStatus_SharedAddress extends DKGStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
@@ -877,7 +884,9 @@ class DKGStatus_VersionMismatch extends DKGStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, peer, ours, theirs);
+  int get hashCode {
+    return Object.hash(runtimeType, peer, ours, theirs);
+  }
 
   @override
   String toString() {
@@ -943,20 +952,26 @@ mixin _$FrostRestore {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as FrostRestore;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is FrostRestore &&
-            (identical(other.account, account) || other.account == account) &&
-            (identical(other.dkgVersion, dkgVersion) ||
-                other.dkgVersion == dkgVersion));
+            (identical(other.account, _this.account) ||
+                other.account == _this.account) &&
+            (identical(other.dkgVersion, _this.dkgVersion) ||
+                other.dkgVersion == _this.dkgVersion));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, account, dkgVersion);
+  int get hashCode {
+    final _this = this as FrostRestore;
+    return Object.hash(runtimeType, _this.account, _this.dkgVersion);
+  }
 
   @override
   String toString() {
-    return 'FrostRestore(account: $account, dkgVersion: $dkgVersion)';
+    final _this = this as FrostRestore;
+    return 'FrostRestore(account: ${_this.account}, dkgVersion: ${_this.dkgVersion})';
   }
 }
 
@@ -984,7 +999,7 @@ class _$FrostRestoreCopyWithImpl<$Res> implements $FrostRestoreCopyWith<$Res> {
     Object? account = null,
     Object? dkgVersion = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(FrostRestore(
       account: null == account
           ? _self.account
           : account // ignore: cast_nullable_to_non_nullable
@@ -1179,7 +1194,9 @@ class _FrostRestore implements FrostRestore {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, account, dkgVersion);
+  int get hashCode {
+    return Object.hash(runtimeType, account, dkgVersion);
+  }
 
   @override
   String toString() {
@@ -1243,23 +1260,29 @@ mixin _$FrostSignParams {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as FrostSignParams;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is FrostSignParams &&
-            (identical(other.account, account) || other.account == account) &&
-            (identical(other.coordinator, coordinator) ||
-                other.coordinator == coordinator) &&
-            (identical(other.fundingAccount, fundingAccount) ||
-                other.fundingAccount == fundingAccount));
+            (identical(other.account, _this.account) ||
+                other.account == _this.account) &&
+            (identical(other.coordinator, _this.coordinator) ||
+                other.coordinator == _this.coordinator) &&
+            (identical(other.fundingAccount, _this.fundingAccount) ||
+                other.fundingAccount == _this.fundingAccount));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, account, coordinator, fundingAccount);
+  int get hashCode {
+    final _this = this as FrostSignParams;
+    return Object.hash(
+        runtimeType, _this.account, _this.coordinator, _this.fundingAccount);
+  }
 
   @override
   String toString() {
-    return 'FrostSignParams(account: $account, coordinator: $coordinator, fundingAccount: $fundingAccount)';
+    final _this = this as FrostSignParams;
+    return 'FrostSignParams(account: ${_this.account}, coordinator: ${_this.coordinator}, fundingAccount: ${_this.fundingAccount})';
   }
 }
 
@@ -1289,7 +1312,7 @@ class _$FrostSignParamsCopyWithImpl<$Res>
     Object? coordinator = null,
     Object? fundingAccount = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(FrostSignParams(
       account: null == account
           ? _self.account
           : account // ignore: cast_nullable_to_non_nullable
@@ -1498,8 +1521,9 @@ class _FrostSignParams extends FrostSignParams {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, account, coordinator, fundingAccount);
+  int get hashCode {
+    return Object.hash(runtimeType, account, coordinator, fundingAccount);
+  }
 
   @override
   String toString() {
@@ -1568,21 +1592,29 @@ mixin _$FundingShortfall {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as FundingShortfall;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is FundingShortfall &&
-            (identical(other.account, account) || other.account == account) &&
-            (identical(other.balance, balance) || other.balance == balance) &&
-            (identical(other.messageCost, messageCost) ||
-                other.messageCost == messageCost));
+            (identical(other.account, _this.account) ||
+                other.account == _this.account) &&
+            (identical(other.balance, _this.balance) ||
+                other.balance == _this.balance) &&
+            (identical(other.messageCost, _this.messageCost) ||
+                other.messageCost == _this.messageCost));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, account, balance, messageCost);
+  int get hashCode {
+    final _this = this as FundingShortfall;
+    return Object.hash(
+        runtimeType, _this.account, _this.balance, _this.messageCost);
+  }
 
   @override
   String toString() {
-    return 'FundingShortfall(account: $account, balance: $balance, messageCost: $messageCost)';
+    final _this = this as FundingShortfall;
+    return 'FundingShortfall(account: ${_this.account}, balance: ${_this.balance}, messageCost: ${_this.messageCost})';
   }
 }
 
@@ -1612,7 +1644,7 @@ class _$FundingShortfallCopyWithImpl<$Res>
     Object? balance = null,
     Object? messageCost = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(FundingShortfall(
       account: null == account
           ? _self.account
           : account // ignore: cast_nullable_to_non_nullable
@@ -1819,7 +1851,9 @@ class _FundingShortfall implements FundingShortfall {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, account, balance, messageCost);
+  int get hashCode {
+    return Object.hash(runtimeType, account, balance, messageCost);
+  }
 
   @override
   String toString() {
@@ -1878,19 +1912,24 @@ mixin _$ProtocolStatus {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as ProtocolStatus;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is ProtocolStatus &&
-            const DeepCollectionEquality().equals(other.field0, field0));
+            const DeepCollectionEquality().equals(other.field0, _this.field0));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, const DeepCollectionEquality().hash(field0));
+  int get hashCode {
+    final _this = this as ProtocolStatus;
+    return Object.hash(
+        runtimeType, const DeepCollectionEquality().hash(_this.field0));
+  }
 
   @override
   String toString() {
-    return 'ProtocolStatus(field0: $field0)';
+    final _this = this as ProtocolStatus;
+    return 'ProtocolStatus(field0: ${_this.field0})';
   }
 }
 
@@ -2112,7 +2151,9 @@ class ProtocolStatus_Dkg extends ProtocolStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
@@ -2189,7 +2230,9 @@ class ProtocolStatus_Sign extends ProtocolStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
@@ -2267,7 +2310,9 @@ class ProtocolStatus_Warning extends ProtocolStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
@@ -3097,7 +3142,9 @@ class SigningStatus_WaitProgress extends SigningStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, what, have, of);
+  int get hashCode {
+    return Object.hash(runtimeType, what, have, of);
+  }
 
   @override
   String toString() {
@@ -3174,7 +3221,9 @@ class SigningStatus_ExpiringSoon extends SigningStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, blocksLeft);
+  int get hashCode {
+    return Object.hash(runtimeType, blocksLeft);
+  }
 
   @override
   String toString() {
@@ -3301,7 +3350,9 @@ class SigningStatus_TransactionSent extends SigningStatus {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {

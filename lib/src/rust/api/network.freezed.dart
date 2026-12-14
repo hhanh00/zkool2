@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'network.dart';
@@ -9,6 +9,7 @@ part of 'network.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -30,24 +31,31 @@ mixin _$Candle {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Candle;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Candle &&
-            (identical(other.time, time) || other.time == time) &&
-            (identical(other.open, open) || other.open == open) &&
-            (identical(other.high, high) || other.high == high) &&
-            (identical(other.low, low) || other.low == low) &&
-            (identical(other.close, close) || other.close == close) &&
-            (identical(other.volume, volume) || other.volume == volume));
+            (identical(other.time, _this.time) || other.time == _this.time) &&
+            (identical(other.open, _this.open) || other.open == _this.open) &&
+            (identical(other.high, _this.high) || other.high == _this.high) &&
+            (identical(other.low, _this.low) || other.low == _this.low) &&
+            (identical(other.close, _this.close) ||
+                other.close == _this.close) &&
+            (identical(other.volume, _this.volume) ||
+                other.volume == _this.volume));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, time, open, high, low, close, volume);
+  int get hashCode {
+    final _this = this as Candle;
+    return Object.hash(runtimeType, _this.time, _this.open, _this.high,
+        _this.low, _this.close, _this.volume);
+  }
 
   @override
   String toString() {
-    return 'Candle(time: $time, open: $open, high: $high, low: $low, close: $close, volume: $volume)';
+    final _this = this as Candle;
+    return 'Candle(time: ${_this.time}, open: ${_this.open}, high: ${_this.high}, low: ${_this.low}, close: ${_this.close}, volume: ${_this.volume})';
   }
 }
 
@@ -84,7 +92,7 @@ class _$CandleCopyWithImpl<$Res> implements $CandleCopyWith<$Res> {
     Object? close = null,
     Object? volume = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Candle(
       time: null == time
           ? _self.time
           : time // ignore: cast_nullable_to_non_nullable
@@ -321,8 +329,9 @@ class _Candle implements Candle {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, time, open, high, low, close, volume);
+  int get hashCode {
+    return Object.hash(runtimeType, time, open, high, low, close, volume);
+  }
 
   @override
   String toString() {
@@ -410,25 +419,31 @@ mixin _$ExchangeRate {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as ExchangeRate;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is ExchangeRate &&
-            (identical(other.fromPrice, fromPrice) ||
-                other.fromPrice == fromPrice) &&
-            (identical(other.toPrice, toPrice) || other.toPrice == toPrice) &&
-            (identical(other.fromCurrency, fromCurrency) ||
-                other.fromCurrency == fromCurrency) &&
-            (identical(other.toCurrency, toCurrency) ||
-                other.toCurrency == toCurrency));
+            (identical(other.fromPrice, _this.fromPrice) ||
+                other.fromPrice == _this.fromPrice) &&
+            (identical(other.toPrice, _this.toPrice) ||
+                other.toPrice == _this.toPrice) &&
+            (identical(other.fromCurrency, _this.fromCurrency) ||
+                other.fromCurrency == _this.fromCurrency) &&
+            (identical(other.toCurrency, _this.toCurrency) ||
+                other.toCurrency == _this.toCurrency));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, fromPrice, toPrice, fromCurrency, toCurrency);
+  int get hashCode {
+    final _this = this as ExchangeRate;
+    return Object.hash(runtimeType, _this.fromPrice, _this.toPrice,
+        _this.fromCurrency, _this.toCurrency);
+  }
 
   @override
   String toString() {
-    return 'ExchangeRate(fromPrice: $fromPrice, toPrice: $toPrice, fromCurrency: $fromCurrency, toCurrency: $toCurrency)';
+    final _this = this as ExchangeRate;
+    return 'ExchangeRate(fromPrice: ${_this.fromPrice}, toPrice: ${_this.toPrice}, fromCurrency: ${_this.fromCurrency}, toCurrency: ${_this.toCurrency})';
   }
 }
 
@@ -462,7 +477,7 @@ class _$ExchangeRateCopyWithImpl<$Res> implements $ExchangeRateCopyWith<$Res> {
     Object? fromCurrency = null,
     Object? toCurrency = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(ExchangeRate(
       fromPrice: null == fromPrice
           ? _self.fromPrice
           : fromPrice // ignore: cast_nullable_to_non_nullable
@@ -686,8 +701,10 @@ class _ExchangeRate implements ExchangeRate {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, fromPrice, toPrice, fromCurrency, toCurrency);
+  int get hashCode {
+    return Object.hash(
+        runtimeType, fromPrice, toPrice, fromCurrency, toCurrency);
+  }
 
   @override
   String toString() {
@@ -768,25 +785,35 @@ mixin _$LWDInfo {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as LWDInfo;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is LWDInfo &&
-            (identical(other.url, url) || other.url == url) &&
-            (identical(other.isTor, isTor) || other.isTor == isTor) &&
-            (identical(other.height, height) || other.height == height) &&
-            (identical(other.status, status) || other.status == status) &&
-            (identical(other.uptime, uptime) || other.uptime == uptime) &&
-            (identical(other.version, version) || other.version == version) &&
-            (identical(other.ping, ping) || other.ping == ping));
+            (identical(other.url, _this.url) || other.url == _this.url) &&
+            (identical(other.isTor, _this.isTor) ||
+                other.isTor == _this.isTor) &&
+            (identical(other.height, _this.height) ||
+                other.height == _this.height) &&
+            (identical(other.status, _this.status) ||
+                other.status == _this.status) &&
+            (identical(other.uptime, _this.uptime) ||
+                other.uptime == _this.uptime) &&
+            (identical(other.version, _this.version) ||
+                other.version == _this.version) &&
+            (identical(other.ping, _this.ping) || other.ping == _this.ping));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType, url, isTor, height, status, uptime, version, ping);
+  int get hashCode {
+    final _this = this as LWDInfo;
+    return Object.hash(runtimeType, _this.url, _this.isTor, _this.height,
+        _this.status, _this.uptime, _this.version, _this.ping);
+  }
 
   @override
   String toString() {
-    return 'LWDInfo(url: $url, isTor: $isTor, height: $height, status: $status, uptime: $uptime, version: $version, ping: $ping)';
+    final _this = this as LWDInfo;
+    return 'LWDInfo(url: ${_this.url}, isTor: ${_this.isTor}, height: ${_this.height}, status: ${_this.status}, uptime: ${_this.uptime}, version: ${_this.version}, ping: ${_this.ping})';
   }
 }
 
@@ -825,7 +852,7 @@ class _$LWDInfoCopyWithImpl<$Res> implements $LWDInfoCopyWith<$Res> {
     Object? version = null,
     Object? ping = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(LWDInfo(
       url: null == url
           ? _self.url
           : url // ignore: cast_nullable_to_non_nullable
@@ -1070,8 +1097,10 @@ class _LWDInfo implements LWDInfo {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType, url, isTor, height, status, uptime, version, ping);
+  int get hashCode {
+    return Object.hash(
+        runtimeType, url, isTor, height, status, uptime, version, ping);
+  }
 
   @override
   String toString() {

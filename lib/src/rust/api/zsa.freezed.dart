@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'zsa.dart';
@@ -9,6 +9,7 @@ part of 'zsa.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -32,38 +33,46 @@ mixin _$ZsaHolding {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as ZsaHolding;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is ZsaHolding &&
-            (identical(other.idAsset, idAsset) || other.idAsset == idAsset) &&
+            (identical(other.idAsset, _this.idAsset) ||
+                other.idAsset == _this.idAsset) &&
             const DeepCollectionEquality()
-                .equals(other.assetDescHash, assetDescHash) &&
-            (identical(other.assetName, assetName) ||
-                other.assetName == assetName) &&
-            const DeepCollectionEquality().equals(other.ik, ik) &&
-            const DeepCollectionEquality().equals(other.assetBase, assetBase) &&
-            (identical(other.finalized, finalized) ||
-                other.finalized == finalized) &&
-            (identical(other.firstSeenHeight, firstSeenHeight) ||
-                other.firstSeenHeight == firstSeenHeight) &&
-            (identical(other.balance, balance) || other.balance == balance));
+                .equals(other.assetDescHash, _this.assetDescHash) &&
+            (identical(other.assetName, _this.assetName) ||
+                other.assetName == _this.assetName) &&
+            const DeepCollectionEquality().equals(other.ik, _this.ik) &&
+            const DeepCollectionEquality()
+                .equals(other.assetBase, _this.assetBase) &&
+            (identical(other.finalized, _this.finalized) ||
+                other.finalized == _this.finalized) &&
+            (identical(other.firstSeenHeight, _this.firstSeenHeight) ||
+                other.firstSeenHeight == _this.firstSeenHeight) &&
+            (identical(other.balance, _this.balance) ||
+                other.balance == _this.balance));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      idAsset,
-      const DeepCollectionEquality().hash(assetDescHash),
-      assetName,
-      const DeepCollectionEquality().hash(ik),
-      const DeepCollectionEquality().hash(assetBase),
-      finalized,
-      firstSeenHeight,
-      balance);
+  int get hashCode {
+    final _this = this as ZsaHolding;
+    return Object.hash(
+        runtimeType,
+        _this.idAsset,
+        const DeepCollectionEquality().hash(_this.assetDescHash),
+        _this.assetName,
+        const DeepCollectionEquality().hash(_this.ik),
+        const DeepCollectionEquality().hash(_this.assetBase),
+        _this.finalized,
+        _this.firstSeenHeight,
+        _this.balance);
+  }
 
   @override
   String toString() {
-    return 'ZsaHolding(idAsset: $idAsset, assetDescHash: $assetDescHash, assetName: $assetName, ik: $ik, assetBase: $assetBase, finalized: $finalized, firstSeenHeight: $firstSeenHeight, balance: $balance)';
+    final _this = this as ZsaHolding;
+    return 'ZsaHolding(idAsset: ${_this.idAsset}, assetDescHash: ${_this.assetDescHash}, assetName: ${_this.assetName}, ik: ${_this.ik}, assetBase: ${_this.assetBase}, finalized: ${_this.finalized}, firstSeenHeight: ${_this.firstSeenHeight}, balance: ${_this.balance})';
   }
 }
 
@@ -105,7 +114,7 @@ class _$ZsaHoldingCopyWithImpl<$Res> implements $ZsaHoldingCopyWith<$Res> {
     Object? firstSeenHeight = null,
     Object? balance = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(ZsaHolding(
       idAsset: null == idAsset
           ? _self.idAsset
           : idAsset // ignore: cast_nullable_to_non_nullable
@@ -404,16 +413,18 @@ class _ZsaHolding implements ZsaHolding {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      idAsset,
-      const DeepCollectionEquality().hash(assetDescHash),
-      assetName,
-      const DeepCollectionEquality().hash(ik),
-      const DeepCollectionEquality().hash(assetBase),
-      finalized,
-      firstSeenHeight,
-      balance);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        idAsset,
+        const DeepCollectionEquality().hash(assetDescHash),
+        assetName,
+        const DeepCollectionEquality().hash(ik),
+        const DeepCollectionEquality().hash(assetBase),
+        finalized,
+        firstSeenHeight,
+        balance);
+  }
 
   @override
   String toString() {

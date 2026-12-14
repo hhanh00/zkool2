@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'plugin.dart';
@@ -9,6 +9,7 @@ part of 'plugin.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -26,20 +27,26 @@ mixin _$MemoCell {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as MemoCell;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is MemoCell &&
-            (identical(other.cellType, cellType) ||
-                other.cellType == cellType) &&
-            (identical(other.value, value) || other.value == value));
+            (identical(other.cellType, _this.cellType) ||
+                other.cellType == _this.cellType) &&
+            (identical(other.value, _this.value) ||
+                other.value == _this.value));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, cellType, value);
+  int get hashCode {
+    final _this = this as MemoCell;
+    return Object.hash(runtimeType, _this.cellType, _this.value);
+  }
 
   @override
   String toString() {
-    return 'MemoCell(cellType: $cellType, value: $value)';
+    final _this = this as MemoCell;
+    return 'MemoCell(cellType: ${_this.cellType}, value: ${_this.value})';
   }
 }
 
@@ -66,7 +73,7 @@ class _$MemoCellCopyWithImpl<$Res> implements $MemoCellCopyWith<$Res> {
     Object? cellType = null,
     Object? value = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(MemoCell(
       cellType: null == cellType
           ? _self.cellType
           : cellType // ignore: cast_nullable_to_non_nullable
@@ -261,7 +268,9 @@ class _MemoCell implements MemoCell {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, cellType, value);
+  int get hashCode {
+    return Object.hash(runtimeType, cellType, value);
+  }
 
   @override
   String toString() {
@@ -320,19 +329,24 @@ mixin _$MemoRow {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as MemoRow;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is MemoRow &&
-            const DeepCollectionEquality().equals(other.cells, cells));
+            const DeepCollectionEquality().equals(other.cells, _this.cells));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, const DeepCollectionEquality().hash(cells));
+  int get hashCode {
+    final _this = this as MemoRow;
+    return Object.hash(
+        runtimeType, const DeepCollectionEquality().hash(_this.cells));
+  }
 
   @override
   String toString() {
-    return 'MemoRow(cells: $cells)';
+    final _this = this as MemoRow;
+    return 'MemoRow(cells: ${_this.cells})';
   }
 }
 
@@ -358,7 +372,7 @@ class _$MemoRowCopyWithImpl<$Res> implements $MemoRowCopyWith<$Res> {
   $Res call({
     Object? cells = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(MemoRow(
       cells: null == cells
           ? _self.cells
           : cells // ignore: cast_nullable_to_non_nullable
@@ -523,7 +537,7 @@ extension MemoRowPatterns on MemoRow {
 /// @nodoc
 
 class _MemoRow implements MemoRow {
-  const _MemoRow({required final List<MemoCell> cells}) : _cells = cells;
+  const _MemoRow({required List<MemoCell> cells}) : _cells = cells;
 
   final List<MemoCell> _cells;
   @override
@@ -546,12 +560,14 @@ class _MemoRow implements MemoRow {
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is _MemoRow &&
-            const DeepCollectionEquality().equals(other._cells, _cells));
+            const DeepCollectionEquality().equals(other.cells, _cells));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, const DeepCollectionEquality().hash(_cells));
+  int get hashCode {
+    return Object.hash(
+        runtimeType, const DeepCollectionEquality().hash(_cells));
+  }
 
   @override
   String toString() {
@@ -606,24 +622,31 @@ mixin _$MemoSection {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as MemoSection;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is MemoSection &&
-            (identical(other.title, title) || other.title == title) &&
-            const DeepCollectionEquality().equals(other.headers, headers) &&
-            const DeepCollectionEquality().equals(other.rows, rows));
+            (identical(other.title, _this.title) ||
+                other.title == _this.title) &&
+            const DeepCollectionEquality()
+                .equals(other.headers, _this.headers) &&
+            const DeepCollectionEquality().equals(other.rows, _this.rows));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      title,
-      const DeepCollectionEquality().hash(headers),
-      const DeepCollectionEquality().hash(rows));
+  int get hashCode {
+    final _this = this as MemoSection;
+    return Object.hash(
+        runtimeType,
+        _this.title,
+        const DeepCollectionEquality().hash(_this.headers),
+        const DeepCollectionEquality().hash(_this.rows));
+  }
 
   @override
   String toString() {
-    return 'MemoSection(title: $title, headers: $headers, rows: $rows)';
+    final _this = this as MemoSection;
+    return 'MemoSection(title: ${_this.title}, headers: ${_this.headers}, rows: ${_this.rows})';
   }
 }
 
@@ -652,7 +675,7 @@ class _$MemoSectionCopyWithImpl<$Res> implements $MemoSectionCopyWith<$Res> {
     Object? headers = null,
     Object? rows = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(MemoSection(
       title: null == title
           ? _self.title
           : title // ignore: cast_nullable_to_non_nullable
@@ -830,8 +853,8 @@ extension MemoSectionPatterns on MemoSection {
 class _MemoSection implements MemoSection {
   const _MemoSection(
       {required this.title,
-      required final List<String> headers,
-      required final List<MemoRow> rows})
+      required List<String> headers,
+      required List<MemoRow> rows})
       : _headers = headers,
         _rows = rows;
 
@@ -867,16 +890,18 @@ class _MemoSection implements MemoSection {
         (other.runtimeType == runtimeType &&
             other is _MemoSection &&
             (identical(other.title, title) || other.title == title) &&
-            const DeepCollectionEquality().equals(other._headers, _headers) &&
-            const DeepCollectionEquality().equals(other._rows, _rows));
+            const DeepCollectionEquality().equals(other.headers, _headers) &&
+            const DeepCollectionEquality().equals(other.rows, _rows));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      title,
-      const DeepCollectionEquality().hash(_headers),
-      const DeepCollectionEquality().hash(_rows));
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        title,
+        const DeepCollectionEquality().hash(_headers),
+        const DeepCollectionEquality().hash(_rows));
+  }
 
   @override
   String toString() {
@@ -948,36 +973,44 @@ mixin _$PluginInfo {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as PluginInfo;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is PluginInfo &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name) &&
-            (identical(other.version, version) || other.version == version) &&
-            (identical(other.author, author) || other.author == author) &&
-            (identical(other.description, description) ||
-                other.description == description) &&
-            (identical(other.enabled, enabled) || other.enabled == enabled) &&
-            const DeepCollectionEquality().equals(other.types, types) &&
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            (identical(other.version, _this.version) ||
+                other.version == _this.version) &&
+            (identical(other.author, _this.author) ||
+                other.author == _this.author) &&
+            (identical(other.description, _this.description) ||
+                other.description == _this.description) &&
+            (identical(other.enabled, _this.enabled) ||
+                other.enabled == _this.enabled) &&
+            const DeepCollectionEquality().equals(other.types, _this.types) &&
             const DeepCollectionEquality()
-                .equals(other.memoPrefixes, memoPrefixes));
+                .equals(other.memoPrefixes, _this.memoPrefixes));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      name,
-      version,
-      author,
-      description,
-      enabled,
-      const DeepCollectionEquality().hash(types),
-      const DeepCollectionEquality().hash(memoPrefixes));
+  int get hashCode {
+    final _this = this as PluginInfo;
+    return Object.hash(
+        runtimeType,
+        _this.id,
+        _this.name,
+        _this.version,
+        _this.author,
+        _this.description,
+        _this.enabled,
+        const DeepCollectionEquality().hash(_this.types),
+        const DeepCollectionEquality().hash(_this.memoPrefixes));
+  }
 
   @override
   String toString() {
-    return 'PluginInfo(id: $id, name: $name, version: $version, author: $author, description: $description, enabled: $enabled, types: $types, memoPrefixes: $memoPrefixes)';
+    final _this = this as PluginInfo;
+    return 'PluginInfo(id: ${_this.id}, name: ${_this.name}, version: ${_this.version}, author: ${_this.author}, description: ${_this.description}, enabled: ${_this.enabled}, types: ${_this.types}, memoPrefixes: ${_this.memoPrefixes})';
   }
 }
 
@@ -1019,7 +1052,7 @@ class _$PluginInfoCopyWithImpl<$Res> implements $PluginInfoCopyWith<$Res> {
     Object? types = null,
     Object? memoPrefixes = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(PluginInfo(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -1249,8 +1282,8 @@ class _PluginInfo implements PluginInfo {
       this.author,
       this.description,
       required this.enabled,
-      required final List<String> types,
-      required final List<String> memoPrefixes})
+      required List<String> types,
+      required List<String> memoPrefixes})
       : _types = types,
         _memoPrefixes = memoPrefixes;
 
@@ -1302,22 +1335,24 @@ class _PluginInfo implements PluginInfo {
             (identical(other.description, description) ||
                 other.description == description) &&
             (identical(other.enabled, enabled) || other.enabled == enabled) &&
-            const DeepCollectionEquality().equals(other._types, _types) &&
+            const DeepCollectionEquality().equals(other.types, _types) &&
             const DeepCollectionEquality()
-                .equals(other._memoPrefixes, _memoPrefixes));
+                .equals(other.memoPrefixes, _memoPrefixes));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      name,
-      version,
-      author,
-      description,
-      enabled,
-      const DeepCollectionEquality().hash(_types),
-      const DeepCollectionEquality().hash(_memoPrefixes));
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        id,
+        name,
+        version,
+        author,
+        description,
+        enabled,
+        const DeepCollectionEquality().hash(_types),
+        const DeepCollectionEquality().hash(_memoPrefixes));
+  }
 
   @override
   String toString() {

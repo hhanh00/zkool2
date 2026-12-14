@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'account.dart';
@@ -9,6 +9,7 @@ part of 'account.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -47,71 +48,86 @@ mixin _$Account {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Account;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Account &&
-            (identical(other.coin, coin) || other.coin == coin) &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name) &&
-            (identical(other.seed, seed) || other.seed == seed) &&
-            (identical(other.passphrase, passphrase) ||
-                other.passphrase == passphrase) &&
-            (identical(other.aindex, aindex) || other.aindex == aindex) &&
-            (identical(other.dindex, dindex) || other.dindex == dindex) &&
-            const DeepCollectionEquality().equals(other.icon, icon) &&
-            (identical(other.useInternal, useInternal) ||
-                other.useInternal == useInternal) &&
-            (identical(other.birth, birth) || other.birth == birth) &&
-            (identical(other.folder, folder) || other.folder == folder) &&
-            (identical(other.position, position) ||
-                other.position == position) &&
-            (identical(other.hidden, hidden) || other.hidden == hidden) &&
-            (identical(other.saved, saved) || other.saved == saved) &&
-            (identical(other.enabled, enabled) || other.enabled == enabled) &&
-            (identical(other.internal, internal) ||
-                other.internal == internal) &&
-            (identical(other.hw, hw) || other.hw == hw) &&
-            (identical(other.height, height) || other.height == height) &&
-            (identical(other.time, time) || other.time == time) &&
-            (identical(other.balance, balance) || other.balance == balance) &&
-            (identical(other.incomingOnly, incomingOnly) ||
-                other.incomingOnly == incomingOnly) &&
-            (identical(other.frost, frost) || other.frost == frost) &&
-            (identical(other.fixedInternalChange, fixedInternalChange) ||
-                other.fixedInternalChange == fixedInternalChange));
+            (identical(other.coin, _this.coin) || other.coin == _this.coin) &&
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            (identical(other.seed, _this.seed) || other.seed == _this.seed) &&
+            (identical(other.passphrase, _this.passphrase) ||
+                other.passphrase == _this.passphrase) &&
+            (identical(other.aindex, _this.aindex) ||
+                other.aindex == _this.aindex) &&
+            (identical(other.dindex, _this.dindex) ||
+                other.dindex == _this.dindex) &&
+            const DeepCollectionEquality().equals(other.icon, _this.icon) &&
+            (identical(other.useInternal, _this.useInternal) ||
+                other.useInternal == _this.useInternal) &&
+            (identical(other.birth, _this.birth) ||
+                other.birth == _this.birth) &&
+            (identical(other.folder, _this.folder) ||
+                other.folder == _this.folder) &&
+            (identical(other.position, _this.position) ||
+                other.position == _this.position) &&
+            (identical(other.hidden, _this.hidden) ||
+                other.hidden == _this.hidden) &&
+            (identical(other.saved, _this.saved) ||
+                other.saved == _this.saved) &&
+            (identical(other.enabled, _this.enabled) ||
+                other.enabled == _this.enabled) &&
+            (identical(other.internal, _this.internal) ||
+                other.internal == _this.internal) &&
+            (identical(other.hw, _this.hw) || other.hw == _this.hw) &&
+            (identical(other.height, _this.height) ||
+                other.height == _this.height) &&
+            (identical(other.time, _this.time) || other.time == _this.time) &&
+            (identical(other.balance, _this.balance) ||
+                other.balance == _this.balance) &&
+            (identical(other.incomingOnly, _this.incomingOnly) ||
+                other.incomingOnly == _this.incomingOnly) &&
+            (identical(other.frost, _this.frost) ||
+                other.frost == _this.frost) &&
+            (identical(other.fixedInternalChange, _this.fixedInternalChange) ||
+                other.fixedInternalChange == _this.fixedInternalChange));
   }
 
   @override
-  int get hashCode => Object.hashAll([
-        runtimeType,
-        coin,
-        id,
-        name,
-        seed,
-        passphrase,
-        aindex,
-        dindex,
-        const DeepCollectionEquality().hash(icon),
-        useInternal,
-        birth,
-        folder,
-        position,
-        hidden,
-        saved,
-        enabled,
-        internal,
-        hw,
-        height,
-        time,
-        balance,
-        incomingOnly,
-        frost,
-        fixedInternalChange
-      ]);
+  int get hashCode {
+    final _this = this as Account;
+    return Object.hashAll([
+      runtimeType,
+      _this.coin,
+      _this.id,
+      _this.name,
+      _this.seed,
+      _this.passphrase,
+      _this.aindex,
+      _this.dindex,
+      const DeepCollectionEquality().hash(_this.icon),
+      _this.useInternal,
+      _this.birth,
+      _this.folder,
+      _this.position,
+      _this.hidden,
+      _this.saved,
+      _this.enabled,
+      _this.internal,
+      _this.hw,
+      _this.height,
+      _this.time,
+      _this.balance,
+      _this.incomingOnly,
+      _this.frost,
+      _this.fixedInternalChange
+    ]);
+  }
 
   @override
   String toString() {
-    return 'Account(coin: $coin, id: $id, name: $name, seed: $seed, passphrase: $passphrase, aindex: $aindex, dindex: $dindex, icon: $icon, useInternal: $useInternal, birth: $birth, folder: $folder, position: $position, hidden: $hidden, saved: $saved, enabled: $enabled, internal: $internal, hw: $hw, height: $height, time: $time, balance: $balance, incomingOnly: $incomingOnly, frost: $frost, fixedInternalChange: $fixedInternalChange)';
+    final _this = this as Account;
+    return 'Account(coin: ${_this.coin}, id: ${_this.id}, name: ${_this.name}, seed: ${_this.seed}, passphrase: ${_this.passphrase}, aindex: ${_this.aindex}, dindex: ${_this.dindex}, icon: ${_this.icon}, useInternal: ${_this.useInternal}, birth: ${_this.birth}, folder: ${_this.folder}, position: ${_this.position}, hidden: ${_this.hidden}, saved: ${_this.saved}, enabled: ${_this.enabled}, internal: ${_this.internal}, hw: ${_this.hw}, height: ${_this.height}, time: ${_this.time}, balance: ${_this.balance}, incomingOnly: ${_this.incomingOnly}, frost: ${_this.frost}, fixedInternalChange: ${_this.fixedInternalChange})';
   }
 }
 
@@ -184,7 +200,7 @@ class _$AccountCopyWithImpl<$Res> implements $AccountCopyWith<$Res> {
     Object? frost = null,
     Object? fixedInternalChange = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Account(
       coin: null == coin
           ? _self.coin
           : coin // ignore: cast_nullable_to_non_nullable
@@ -705,32 +721,34 @@ class _Account implements Account {
   }
 
   @override
-  int get hashCode => Object.hashAll([
-        runtimeType,
-        coin,
-        id,
-        name,
-        seed,
-        passphrase,
-        aindex,
-        dindex,
-        const DeepCollectionEquality().hash(icon),
-        useInternal,
-        birth,
-        folder,
-        position,
-        hidden,
-        saved,
-        enabled,
-        internal,
-        hw,
-        height,
-        time,
-        balance,
-        incomingOnly,
-        frost,
-        fixedInternalChange
-      ]);
+  int get hashCode {
+    return Object.hashAll([
+      runtimeType,
+      coin,
+      id,
+      name,
+      seed,
+      passphrase,
+      aindex,
+      dindex,
+      const DeepCollectionEquality().hash(icon),
+      useInternal,
+      birth,
+      folder,
+      position,
+      hidden,
+      saved,
+      enabled,
+      internal,
+      hw,
+      height,
+      time,
+      balance,
+      incomingOnly,
+      frost,
+      fixedInternalChange
+    ]);
+  }
 
   @override
   String toString() {
@@ -938,37 +956,46 @@ mixin _$AccountUpdate {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as AccountUpdate;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is AccountUpdate &&
-            (identical(other.coin, coin) || other.coin == coin) &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name) &&
-            const DeepCollectionEquality().equals(other.icon, icon) &&
-            (identical(other.birth, birth) || other.birth == birth) &&
-            (identical(other.folder, folder) || other.folder == folder) &&
-            (identical(other.hidden, hidden) || other.hidden == hidden) &&
-            (identical(other.enabled, enabled) || other.enabled == enabled) &&
-            (identical(other.useInternal, useInternal) ||
-                other.useInternal == useInternal));
+            (identical(other.coin, _this.coin) || other.coin == _this.coin) &&
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            const DeepCollectionEquality().equals(other.icon, _this.icon) &&
+            (identical(other.birth, _this.birth) ||
+                other.birth == _this.birth) &&
+            (identical(other.folder, _this.folder) ||
+                other.folder == _this.folder) &&
+            (identical(other.hidden, _this.hidden) ||
+                other.hidden == _this.hidden) &&
+            (identical(other.enabled, _this.enabled) ||
+                other.enabled == _this.enabled) &&
+            (identical(other.useInternal, _this.useInternal) ||
+                other.useInternal == _this.useInternal));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      coin,
-      id,
-      name,
-      const DeepCollectionEquality().hash(icon),
-      birth,
-      folder,
-      hidden,
-      enabled,
-      useInternal);
+  int get hashCode {
+    final _this = this as AccountUpdate;
+    return Object.hash(
+        runtimeType,
+        _this.coin,
+        _this.id,
+        _this.name,
+        const DeepCollectionEquality().hash(_this.icon),
+        _this.birth,
+        _this.folder,
+        _this.hidden,
+        _this.enabled,
+        _this.useInternal);
+  }
 
   @override
   String toString() {
-    return 'AccountUpdate(coin: $coin, id: $id, name: $name, icon: $icon, birth: $birth, folder: $folder, hidden: $hidden, enabled: $enabled, useInternal: $useInternal)';
+    final _this = this as AccountUpdate;
+    return 'AccountUpdate(coin: ${_this.coin}, id: ${_this.id}, name: ${_this.name}, icon: ${_this.icon}, birth: ${_this.birth}, folder: ${_this.folder}, hidden: ${_this.hidden}, enabled: ${_this.enabled}, useInternal: ${_this.useInternal})';
   }
 }
 
@@ -1013,7 +1040,7 @@ class _$AccountUpdateCopyWithImpl<$Res>
     Object? enabled = freezed,
     Object? useInternal = freezed,
   }) {
-    return _then(_self.copyWith(
+    return _then(AccountUpdate(
       coin: null == coin
           ? _self.coin
           : coin // ignore: cast_nullable_to_non_nullable
@@ -1323,17 +1350,19 @@ class _AccountUpdate implements AccountUpdate {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      coin,
-      id,
-      name,
-      const DeepCollectionEquality().hash(icon),
-      birth,
-      folder,
-      hidden,
-      enabled,
-      useInternal);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        coin,
+        id,
+        name,
+        const DeepCollectionEquality().hash(icon),
+        birth,
+        folder,
+        hidden,
+        enabled,
+        useInternal);
+  }
 
   @override
   String toString() {
@@ -1440,21 +1469,26 @@ mixin _$Category {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Category;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Category &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name) &&
-            (identical(other.isIncome, isIncome) ||
-                other.isIncome == isIncome));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            (identical(other.isIncome, _this.isIncome) ||
+                other.isIncome == _this.isIncome));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name, isIncome);
+  int get hashCode {
+    final _this = this as Category;
+    return Object.hash(runtimeType, _this.id, _this.name, _this.isIncome);
+  }
 
   @override
   String toString() {
-    return 'Category(id: $id, name: $name, isIncome: $isIncome)';
+    final _this = this as Category;
+    return 'Category(id: ${_this.id}, name: ${_this.name}, isIncome: ${_this.isIncome})';
   }
 }
 
@@ -1482,7 +1516,7 @@ class _$CategoryCopyWithImpl<$Res> implements $CategoryCopyWith<$Res> {
     Object? name = null,
     Object? isIncome = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Category(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -1685,7 +1719,9 @@ class _Category implements Category {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name, isIncome);
+  int get hashCode {
+    return Object.hash(runtimeType, id, name, isIncome);
+  }
 
   @override
   String toString() {
@@ -1750,19 +1786,24 @@ mixin _$Folder {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Folder;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Folder &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name);
+  int get hashCode {
+    final _this = this as Folder;
+    return Object.hash(runtimeType, _this.id, _this.name);
+  }
 
   @override
   String toString() {
-    return 'Folder(id: $id, name: $name)';
+    final _this = this as Folder;
+    return 'Folder(id: ${_this.id}, name: ${_this.name})';
   }
 }
 
@@ -1789,7 +1830,7 @@ class _$FolderCopyWithImpl<$Res> implements $FolderCopyWith<$Res> {
     Object? id = null,
     Object? name = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Folder(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -1983,7 +2024,9 @@ class _Folder implements Folder {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name);
+  int get hashCode {
+    return Object.hash(runtimeType, id, name);
+  }
 
   @override
   String toString() {
@@ -2046,26 +2089,32 @@ mixin _$FrostParams {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as FrostParams;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is FrostParams &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.n, n) || other.n == n) &&
-            (identical(other.t, t) || other.t == t) &&
-            (identical(other.dkgVersion, dkgVersion) ||
-                other.dkgVersion == dkgVersion) &&
-            (identical(other.sibling, sibling) || other.sibling == sibling) &&
-            (identical(other.quantumRecoverable, quantumRecoverable) ||
-                other.quantumRecoverable == quantumRecoverable));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.n, _this.n) || other.n == _this.n) &&
+            (identical(other.t, _this.t) || other.t == _this.t) &&
+            (identical(other.dkgVersion, _this.dkgVersion) ||
+                other.dkgVersion == _this.dkgVersion) &&
+            (identical(other.sibling, _this.sibling) ||
+                other.sibling == _this.sibling) &&
+            (identical(other.quantumRecoverable, _this.quantumRecoverable) ||
+                other.quantumRecoverable == _this.quantumRecoverable));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType, id, n, t, dkgVersion, sibling, quantumRecoverable);
+  int get hashCode {
+    final _this = this as FrostParams;
+    return Object.hash(runtimeType, _this.id, _this.n, _this.t,
+        _this.dkgVersion, _this.sibling, _this.quantumRecoverable);
+  }
 
   @override
   String toString() {
-    return 'FrostParams(id: $id, n: $n, t: $t, dkgVersion: $dkgVersion, sibling: $sibling, quantumRecoverable: $quantumRecoverable)';
+    final _this = this as FrostParams;
+    return 'FrostParams(id: ${_this.id}, n: ${_this.n}, t: ${_this.t}, dkgVersion: ${_this.dkgVersion}, sibling: ${_this.sibling}, quantumRecoverable: ${_this.quantumRecoverable})';
   }
 }
 
@@ -2103,7 +2152,7 @@ class _$FrostParamsCopyWithImpl<$Res> implements $FrostParamsCopyWith<$Res> {
     Object? sibling = freezed,
     Object? quantumRecoverable = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(FrostParams(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -2342,8 +2391,10 @@ class _FrostParams implements FrostParams {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType, id, n, t, dkgVersion, sibling, quantumRecoverable);
+  int get hashCode {
+    return Object.hash(
+        runtimeType, id, n, t, dkgVersion, sibling, quantumRecoverable);
+  }
 
   @override
   String toString() {
@@ -2431,20 +2482,27 @@ mixin _$KeyFace {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as KeyFace;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is KeyFace &&
-            (identical(other.label, label) || other.label == label) &&
-            (identical(other.value, value) || other.value == value) &&
-            (identical(other.note, note) || other.note == note));
+            (identical(other.label, _this.label) ||
+                other.label == _this.label) &&
+            (identical(other.value, _this.value) ||
+                other.value == _this.value) &&
+            (identical(other.note, _this.note) || other.note == _this.note));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, label, value, note);
+  int get hashCode {
+    final _this = this as KeyFace;
+    return Object.hash(runtimeType, _this.label, _this.value, _this.note);
+  }
 
   @override
   String toString() {
-    return 'KeyFace(label: $label, value: $value, note: $note)';
+    final _this = this as KeyFace;
+    return 'KeyFace(label: ${_this.label}, value: ${_this.value}, note: ${_this.note})';
   }
 }
 
@@ -2472,7 +2530,7 @@ class _$KeyFaceCopyWithImpl<$Res> implements $KeyFaceCopyWith<$Res> {
     Object? value = freezed,
     Object? note = freezed,
   }) {
-    return _then(_self.copyWith(
+    return _then(KeyFace(
       label: null == label
           ? _self.label
           : label // ignore: cast_nullable_to_non_nullable
@@ -2673,7 +2731,9 @@ class _KeyFace implements KeyFace {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, label, value, note);
+  int get hashCode {
+    return Object.hash(runtimeType, label, value, note);
+  }
 
   @override
   String toString() {
@@ -2741,24 +2801,40 @@ mixin _$KeyNode {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as KeyNode;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is KeyNode &&
-            (identical(other.name, name) || other.name == name) &&
-            (identical(other.summary, summary) || other.summary == summary) &&
-            (identical(other.secret, secret) || other.secret == secret) &&
-            (identical(other.viewing, viewing) || other.viewing == viewing) &&
-            (identical(other.detail, detail) || other.detail == detail) &&
-            const DeepCollectionEquality().equals(other.children, children));
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            (identical(other.summary, _this.summary) ||
+                other.summary == _this.summary) &&
+            (identical(other.secret, _this.secret) ||
+                other.secret == _this.secret) &&
+            (identical(other.viewing, _this.viewing) ||
+                other.viewing == _this.viewing) &&
+            (identical(other.detail, _this.detail) ||
+                other.detail == _this.detail) &&
+            const DeepCollectionEquality()
+                .equals(other.children, _this.children));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, name, summary, secret, viewing,
-      detail, const DeepCollectionEquality().hash(children));
+  int get hashCode {
+    final _this = this as KeyNode;
+    return Object.hash(
+        runtimeType,
+        _this.name,
+        _this.summary,
+        _this.secret,
+        _this.viewing,
+        _this.detail,
+        const DeepCollectionEquality().hash(_this.children));
+  }
 
   @override
   String toString() {
-    return 'KeyNode(name: $name, summary: $summary, secret: $secret, viewing: $viewing, detail: $detail, children: $children)';
+    final _this = this as KeyNode;
+    return 'KeyNode(name: ${_this.name}, summary: ${_this.summary}, secret: ${_this.secret}, viewing: ${_this.viewing}, detail: ${_this.detail}, children: ${_this.children})';
   }
 }
 
@@ -2798,7 +2874,7 @@ class _$KeyNodeCopyWithImpl<$Res> implements $KeyNodeCopyWith<$Res> {
     Object? detail = freezed,
     Object? children = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(KeyNode(
       name: null == name
           ? _self.name
           : name // ignore: cast_nullable_to_non_nullable
@@ -3018,7 +3094,7 @@ class _KeyNode implements KeyNode {
       required this.secret,
       required this.viewing,
       this.detail,
-      required final List<KeyNode> children})
+      required List<KeyNode> children})
       : _children = children;
 
   @override
@@ -3057,12 +3133,14 @@ class _KeyNode implements KeyNode {
             (identical(other.secret, secret) || other.secret == secret) &&
             (identical(other.viewing, viewing) || other.viewing == viewing) &&
             (identical(other.detail, detail) || other.detail == detail) &&
-            const DeepCollectionEquality().equals(other._children, _children));
+            const DeepCollectionEquality().equals(other.children, _children));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, name, summary, secret, viewing,
-      detail, const DeepCollectionEquality().hash(_children));
+  int get hashCode {
+    return Object.hash(runtimeType, name, summary, secret, viewing, detail,
+        const DeepCollectionEquality().hash(_children));
+  }
 
   @override
   String toString() {
@@ -3181,41 +3259,49 @@ mixin _$Memo {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Memo;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Memo &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.idTx, idTx) || other.idTx == idTx) &&
-            const DeepCollectionEquality().equals(other.txid, txid) &&
-            (identical(other.idNote, idNote) || other.idNote == idNote) &&
-            (identical(other.pool, pool) || other.pool == pool) &&
-            (identical(other.height, height) || other.height == height) &&
-            (identical(other.vout, vout) || other.vout == vout) &&
-            (identical(other.time, time) || other.time == time) &&
-            const DeepCollectionEquality().equals(other.memoBytes, memoBytes) &&
-            (identical(other.memo, memo) || other.memo == memo) &&
-            (identical(other.isUserMemo, isUserMemo) ||
-                other.isUserMemo == isUserMemo));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.idTx, _this.idTx) || other.idTx == _this.idTx) &&
+            const DeepCollectionEquality().equals(other.txid, _this.txid) &&
+            (identical(other.idNote, _this.idNote) ||
+                other.idNote == _this.idNote) &&
+            (identical(other.pool, _this.pool) || other.pool == _this.pool) &&
+            (identical(other.height, _this.height) ||
+                other.height == _this.height) &&
+            (identical(other.vout, _this.vout) || other.vout == _this.vout) &&
+            (identical(other.time, _this.time) || other.time == _this.time) &&
+            const DeepCollectionEquality()
+                .equals(other.memoBytes, _this.memoBytes) &&
+            (identical(other.memo, _this.memo) || other.memo == _this.memo) &&
+            (identical(other.isUserMemo, _this.isUserMemo) ||
+                other.isUserMemo == _this.isUserMemo));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      idTx,
-      const DeepCollectionEquality().hash(txid),
-      idNote,
-      pool,
-      height,
-      vout,
-      time,
-      const DeepCollectionEquality().hash(memoBytes),
-      memo,
-      isUserMemo);
+  int get hashCode {
+    final _this = this as Memo;
+    return Object.hash(
+        runtimeType,
+        _this.id,
+        _this.idTx,
+        const DeepCollectionEquality().hash(_this.txid),
+        _this.idNote,
+        _this.pool,
+        _this.height,
+        _this.vout,
+        _this.time,
+        const DeepCollectionEquality().hash(_this.memoBytes),
+        _this.memo,
+        _this.isUserMemo);
+  }
 
   @override
   String toString() {
-    return 'Memo(id: $id, idTx: $idTx, txid: $txid, idNote: $idNote, pool: $pool, height: $height, vout: $vout, time: $time, memoBytes: $memoBytes, memo: $memo, isUserMemo: $isUserMemo)';
+    final _this = this as Memo;
+    return 'Memo(id: ${_this.id}, idTx: ${_this.idTx}, txid: ${_this.txid}, idNote: ${_this.idNote}, pool: ${_this.pool}, height: ${_this.height}, vout: ${_this.vout}, time: ${_this.time}, memoBytes: ${_this.memoBytes}, memo: ${_this.memo}, isUserMemo: ${_this.isUserMemo})';
   }
 }
 
@@ -3262,7 +3348,7 @@ class _$MemoCopyWithImpl<$Res> implements $MemoCopyWith<$Res> {
     Object? memo = freezed,
     Object? isUserMemo = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Memo(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -3600,19 +3686,21 @@ class _Memo implements Memo {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      idTx,
-      const DeepCollectionEquality().hash(txid),
-      idNote,
-      pool,
-      height,
-      vout,
-      time,
-      const DeepCollectionEquality().hash(memoBytes),
-      memo,
-      isUserMemo);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        id,
+        idTx,
+        const DeepCollectionEquality().hash(txid),
+        idNote,
+        pool,
+        height,
+        vout,
+        time,
+        const DeepCollectionEquality().hash(memoBytes),
+        memo,
+        isUserMemo);
+  }
 
   @override
   String toString() {
@@ -3738,48 +3826,58 @@ mixin _$NewAccount {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as NewAccount;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is NewAccount &&
-            const DeepCollectionEquality().equals(other.icon, icon) &&
-            (identical(other.name, name) || other.name == name) &&
-            (identical(other.restore, restore) || other.restore == restore) &&
-            (identical(other.key, key) || other.key == key) &&
-            (identical(other.passphrase, passphrase) ||
-                other.passphrase == passphrase) &&
+            const DeepCollectionEquality().equals(other.icon, _this.icon) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            (identical(other.restore, _this.restore) ||
+                other.restore == _this.restore) &&
+            (identical(other.key, _this.key) || other.key == _this.key) &&
+            (identical(other.passphrase, _this.passphrase) ||
+                other.passphrase == _this.passphrase) &&
             const DeepCollectionEquality()
-                .equals(other.fingerprint, fingerprint) &&
-            (identical(other.aindex, aindex) || other.aindex == aindex) &&
-            (identical(other.birth, birth) || other.birth == birth) &&
-            (identical(other.folder, folder) || other.folder == folder) &&
-            (identical(other.pools, pools) || other.pools == pools) &&
-            (identical(other.useInternal, useInternal) ||
-                other.useInternal == useInternal) &&
-            (identical(other.internal, internal) ||
-                other.internal == internal) &&
-            (identical(other.hw, hw) || other.hw == hw));
+                .equals(other.fingerprint, _this.fingerprint) &&
+            (identical(other.aindex, _this.aindex) ||
+                other.aindex == _this.aindex) &&
+            (identical(other.birth, _this.birth) ||
+                other.birth == _this.birth) &&
+            (identical(other.folder, _this.folder) ||
+                other.folder == _this.folder) &&
+            (identical(other.pools, _this.pools) ||
+                other.pools == _this.pools) &&
+            (identical(other.useInternal, _this.useInternal) ||
+                other.useInternal == _this.useInternal) &&
+            (identical(other.internal, _this.internal) ||
+                other.internal == _this.internal) &&
+            (identical(other.hw, _this.hw) || other.hw == _this.hw));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      const DeepCollectionEquality().hash(icon),
-      name,
-      restore,
-      key,
-      passphrase,
-      const DeepCollectionEquality().hash(fingerprint),
-      aindex,
-      birth,
-      folder,
-      pools,
-      useInternal,
-      internal,
-      hw);
+  int get hashCode {
+    final _this = this as NewAccount;
+    return Object.hash(
+        runtimeType,
+        const DeepCollectionEquality().hash(_this.icon),
+        _this.name,
+        _this.restore,
+        _this.key,
+        _this.passphrase,
+        const DeepCollectionEquality().hash(_this.fingerprint),
+        _this.aindex,
+        _this.birth,
+        _this.folder,
+        _this.pools,
+        _this.useInternal,
+        _this.internal,
+        _this.hw);
+  }
 
   @override
   String toString() {
-    return 'NewAccount(icon: $icon, name: $name, restore: $restore, key: $key, passphrase: $passphrase, fingerprint: $fingerprint, aindex: $aindex, birth: $birth, folder: $folder, pools: $pools, useInternal: $useInternal, internal: $internal, hw: $hw)';
+    final _this = this as NewAccount;
+    return 'NewAccount(icon: ${_this.icon}, name: ${_this.name}, restore: ${_this.restore}, key: ${_this.key}, passphrase: ${_this.passphrase}, fingerprint: ${_this.fingerprint}, aindex: ${_this.aindex}, birth: ${_this.birth}, folder: ${_this.folder}, pools: ${_this.pools}, useInternal: ${_this.useInternal}, internal: ${_this.internal}, hw: ${_this.hw})';
   }
 }
 
@@ -3831,7 +3929,7 @@ class _$NewAccountCopyWithImpl<$Res> implements $NewAccountCopyWith<$Res> {
     Object? internal = null,
     Object? hw = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(NewAccount(
       icon: freezed == icon
           ? _self.icon
           : icon // ignore: cast_nullable_to_non_nullable
@@ -4200,21 +4298,23 @@ class _NewAccount implements NewAccount {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      const DeepCollectionEquality().hash(icon),
-      name,
-      restore,
-      key,
-      passphrase,
-      const DeepCollectionEquality().hash(fingerprint),
-      aindex,
-      birth,
-      folder,
-      pools,
-      useInternal,
-      internal,
-      hw);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        const DeepCollectionEquality().hash(icon),
+        name,
+        restore,
+        key,
+        passphrase,
+        const DeepCollectionEquality().hash(fingerprint),
+        aindex,
+        birth,
+        folder,
+        pools,
+        useInternal,
+        internal,
+        hw);
+  }
 
   @override
   String toString() {
@@ -4344,21 +4444,28 @@ mixin _$Seed {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Seed;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Seed &&
-            (identical(other.mnemonic, mnemonic) ||
-                other.mnemonic == mnemonic) &&
-            (identical(other.phrase, phrase) || other.phrase == phrase) &&
-            (identical(other.aindex, aindex) || other.aindex == aindex));
+            (identical(other.mnemonic, _this.mnemonic) ||
+                other.mnemonic == _this.mnemonic) &&
+            (identical(other.phrase, _this.phrase) ||
+                other.phrase == _this.phrase) &&
+            (identical(other.aindex, _this.aindex) ||
+                other.aindex == _this.aindex));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, mnemonic, phrase, aindex);
+  int get hashCode {
+    final _this = this as Seed;
+    return Object.hash(runtimeType, _this.mnemonic, _this.phrase, _this.aindex);
+  }
 
   @override
   String toString() {
-    return 'Seed(mnemonic: $mnemonic, phrase: $phrase, aindex: $aindex)';
+    final _this = this as Seed;
+    return 'Seed(mnemonic: ${_this.mnemonic}, phrase: ${_this.phrase}, aindex: ${_this.aindex})';
   }
 }
 
@@ -4386,7 +4493,7 @@ class _$SeedCopyWithImpl<$Res> implements $SeedCopyWith<$Res> {
     Object? phrase = null,
     Object? aindex = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Seed(
       mnemonic: null == mnemonic
           ? _self.mnemonic
           : mnemonic // ignore: cast_nullable_to_non_nullable
@@ -4589,7 +4696,9 @@ class _Seed implements Seed {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, mnemonic, phrase, aindex);
+  int get hashCode {
+    return Object.hash(runtimeType, mnemonic, phrase, aindex);
+  }
 
   @override
   String toString() {
@@ -4666,55 +4775,65 @@ mixin _$Tx {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Tx;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Tx &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.account, account) || other.account == account) &&
-            const DeepCollectionEquality().equals(other.txid, txid) &&
-            (identical(other.height, height) || other.height == height) &&
-            (identical(other.time, time) || other.time == time) &&
-            (identical(other.value, value) || other.value == value) &&
-            (identical(other.fee, fee) || other.fee == fee) &&
-            (identical(other.tpe, tpe) || other.tpe == tpe) &&
-            (identical(other.category, category) ||
-                other.category == category) &&
-            (identical(other.zsaValue, zsaValue) ||
-                other.zsaValue == zsaValue) &&
-            (identical(other.assetId, assetId) || other.assetId == assetId) &&
-            (identical(other.assetDisplay, assetDisplay) ||
-                other.assetDisplay == assetDisplay) &&
-            (identical(other.price, price) || other.price == price) &&
-            (identical(other.memo, memo) || other.memo == memo) &&
-            (identical(other.isUserMemo, isUserMemo) ||
-                other.isUserMemo == isUserMemo) &&
-            (identical(other.contactName, contactName) ||
-                other.contactName == contactName));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.account, _this.account) ||
+                other.account == _this.account) &&
+            const DeepCollectionEquality().equals(other.txid, _this.txid) &&
+            (identical(other.height, _this.height) ||
+                other.height == _this.height) &&
+            (identical(other.time, _this.time) || other.time == _this.time) &&
+            (identical(other.value, _this.value) ||
+                other.value == _this.value) &&
+            (identical(other.fee, _this.fee) || other.fee == _this.fee) &&
+            (identical(other.tpe, _this.tpe) || other.tpe == _this.tpe) &&
+            (identical(other.category, _this.category) ||
+                other.category == _this.category) &&
+            (identical(other.zsaValue, _this.zsaValue) ||
+                other.zsaValue == _this.zsaValue) &&
+            (identical(other.assetId, _this.assetId) ||
+                other.assetId == _this.assetId) &&
+            (identical(other.assetDisplay, _this.assetDisplay) ||
+                other.assetDisplay == _this.assetDisplay) &&
+            (identical(other.price, _this.price) ||
+                other.price == _this.price) &&
+            (identical(other.memo, _this.memo) || other.memo == _this.memo) &&
+            (identical(other.isUserMemo, _this.isUserMemo) ||
+                other.isUserMemo == _this.isUserMemo) &&
+            (identical(other.contactName, _this.contactName) ||
+                other.contactName == _this.contactName));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      account,
-      const DeepCollectionEquality().hash(txid),
-      height,
-      time,
-      value,
-      fee,
-      tpe,
-      category,
-      zsaValue,
-      assetId,
-      assetDisplay,
-      price,
-      memo,
-      isUserMemo,
-      contactName);
+  int get hashCode {
+    final _this = this as Tx;
+    return Object.hash(
+        runtimeType,
+        _this.id,
+        _this.account,
+        const DeepCollectionEquality().hash(_this.txid),
+        _this.height,
+        _this.time,
+        _this.value,
+        _this.fee,
+        _this.tpe,
+        _this.category,
+        _this.zsaValue,
+        _this.assetId,
+        _this.assetDisplay,
+        _this.price,
+        _this.memo,
+        _this.isUserMemo,
+        _this.contactName);
+  }
 
   @override
   String toString() {
-    return 'Tx(id: $id, account: $account, txid: $txid, height: $height, time: $time, value: $value, fee: $fee, tpe: $tpe, category: $category, zsaValue: $zsaValue, assetId: $assetId, assetDisplay: $assetDisplay, price: $price, memo: $memo, isUserMemo: $isUserMemo, contactName: $contactName)';
+    final _this = this as Tx;
+    return 'Tx(id: ${_this.id}, account: ${_this.account}, txid: ${_this.txid}, height: ${_this.height}, time: ${_this.time}, value: ${_this.value}, fee: ${_this.fee}, tpe: ${_this.tpe}, category: ${_this.category}, zsaValue: ${_this.zsaValue}, assetId: ${_this.assetId}, assetDisplay: ${_this.assetDisplay}, price: ${_this.price}, memo: ${_this.memo}, isUserMemo: ${_this.isUserMemo}, contactName: ${_this.contactName})';
   }
 }
 
@@ -4770,7 +4889,7 @@ class _$TxCopyWithImpl<$Res> implements $TxCopyWith<$Res> {
     Object? isUserMemo = null,
     Object? contactName = freezed,
   }) {
-    return _then(_self.copyWith(
+    return _then(Tx(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -5181,24 +5300,26 @@ class _Tx implements Tx {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      account,
-      const DeepCollectionEquality().hash(txid),
-      height,
-      time,
-      value,
-      fee,
-      tpe,
-      category,
-      zsaValue,
-      assetId,
-      assetDisplay,
-      price,
-      memo,
-      isUserMemo,
-      contactName);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        id,
+        account,
+        const DeepCollectionEquality().hash(txid),
+        height,
+        time,
+        value,
+        fee,
+        tpe,
+        category,
+        zsaValue,
+        assetId,
+        assetDisplay,
+        price,
+        memo,
+        isUserMemo,
+        contactName);
+  }
 
   @override
   String toString() {

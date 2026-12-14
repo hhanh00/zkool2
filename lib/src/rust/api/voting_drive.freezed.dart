@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'voting_drive.dart';
@@ -9,6 +9,7 @@ part of 'voting_drive.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -36,47 +37,57 @@ mixin _$VotingDriveStatus {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingDriveStatus;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingDriveStatus &&
-            (identical(other.roundId, roundId) || other.roundId == roundId) &&
-            (identical(other.phase, phase) || other.phase == phase) &&
-            (identical(other.running, running) || other.running == running) &&
-            (identical(other.dispatches, dispatches) ||
-                other.dispatches == dispatches) &&
-            (identical(other.completedProposals, completedProposals) ||
-                other.completedProposals == completedProposals) &&
-            (identical(other.totalProposals, totalProposals) ||
-                other.totalProposals == totalProposals) &&
-            (identical(other.remainingObligations, remainingObligations) ||
-                other.remainingObligations == remainingObligations) &&
-            (identical(other.sharesConfirmed, sharesConfirmed) ||
-                other.sharesConfirmed == sharesConfirmed) &&
-            (identical(other.sharesTotal, sharesTotal) ||
-                other.sharesTotal == sharesTotal) &&
-            (identical(other.quiescence, quiescence) ||
-                other.quiescence == quiescence) &&
-            const DeepCollectionEquality().equals(other.failures, failures));
+            (identical(other.roundId, _this.roundId) ||
+                other.roundId == _this.roundId) &&
+            (identical(other.phase, _this.phase) ||
+                other.phase == _this.phase) &&
+            (identical(other.running, _this.running) ||
+                other.running == _this.running) &&
+            (identical(other.dispatches, _this.dispatches) ||
+                other.dispatches == _this.dispatches) &&
+            (identical(other.completedProposals, _this.completedProposals) ||
+                other.completedProposals == _this.completedProposals) &&
+            (identical(other.totalProposals, _this.totalProposals) ||
+                other.totalProposals == _this.totalProposals) &&
+            (identical(
+                    other.remainingObligations, _this.remainingObligations) ||
+                other.remainingObligations == _this.remainingObligations) &&
+            (identical(other.sharesConfirmed, _this.sharesConfirmed) ||
+                other.sharesConfirmed == _this.sharesConfirmed) &&
+            (identical(other.sharesTotal, _this.sharesTotal) ||
+                other.sharesTotal == _this.sharesTotal) &&
+            (identical(other.quiescence, _this.quiescence) ||
+                other.quiescence == _this.quiescence) &&
+            const DeepCollectionEquality()
+                .equals(other.failures, _this.failures));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      roundId,
-      phase,
-      running,
-      dispatches,
-      completedProposals,
-      totalProposals,
-      remainingObligations,
-      sharesConfirmed,
-      sharesTotal,
-      quiescence,
-      const DeepCollectionEquality().hash(failures));
+  int get hashCode {
+    final _this = this as VotingDriveStatus;
+    return Object.hash(
+        runtimeType,
+        _this.roundId,
+        _this.phase,
+        _this.running,
+        _this.dispatches,
+        _this.completedProposals,
+        _this.totalProposals,
+        _this.remainingObligations,
+        _this.sharesConfirmed,
+        _this.sharesTotal,
+        _this.quiescence,
+        const DeepCollectionEquality().hash(_this.failures));
+  }
 
   @override
   String toString() {
-    return 'VotingDriveStatus(roundId: $roundId, phase: $phase, running: $running, dispatches: $dispatches, completedProposals: $completedProposals, totalProposals: $totalProposals, remainingObligations: $remainingObligations, sharesConfirmed: $sharesConfirmed, sharesTotal: $sharesTotal, quiescence: $quiescence, failures: $failures)';
+    final _this = this as VotingDriveStatus;
+    return 'VotingDriveStatus(roundId: ${_this.roundId}, phase: ${_this.phase}, running: ${_this.running}, dispatches: ${_this.dispatches}, completedProposals: ${_this.completedProposals}, totalProposals: ${_this.totalProposals}, remainingObligations: ${_this.remainingObligations}, sharesConfirmed: ${_this.sharesConfirmed}, sharesTotal: ${_this.sharesTotal}, quiescence: ${_this.quiescence}, failures: ${_this.failures})';
   }
 }
 
@@ -125,7 +136,7 @@ class _$VotingDriveStatusCopyWithImpl<$Res>
     Object? quiescence = freezed,
     Object? failures = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingDriveStatus(
       roundId: null == roundId
           ? _self.roundId
           : roundId // ignore: cast_nullable_to_non_nullable
@@ -410,7 +421,7 @@ class _VotingDriveStatus implements VotingDriveStatus {
       required this.sharesConfirmed,
       required this.sharesTotal,
       this.quiescence,
-      required final List<String> failures})
+      required List<String> failures})
       : _failures = failures;
 
   @override
@@ -471,23 +482,25 @@ class _VotingDriveStatus implements VotingDriveStatus {
                 other.sharesTotal == sharesTotal) &&
             (identical(other.quiescence, quiescence) ||
                 other.quiescence == quiescence) &&
-            const DeepCollectionEquality().equals(other._failures, _failures));
+            const DeepCollectionEquality().equals(other.failures, _failures));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      roundId,
-      phase,
-      running,
-      dispatches,
-      completedProposals,
-      totalProposals,
-      remainingObligations,
-      sharesConfirmed,
-      sharesTotal,
-      quiescence,
-      const DeepCollectionEquality().hash(_failures));
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        roundId,
+        phase,
+        running,
+        dispatches,
+        completedProposals,
+        totalProposals,
+        remainingObligations,
+        sharesConfirmed,
+        sharesTotal,
+        quiescence,
+        const DeepCollectionEquality().hash(_failures));
+  }
 
   @override
   String toString() {
@@ -611,42 +624,50 @@ mixin _$VotingEligibilityPreview {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingEligibilityPreview;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingEligibilityPreview &&
-            (identical(other.noteCount, noteCount) ||
-                other.noteCount == noteCount) &&
-            (identical(other.eligibleWeightZatoshi, eligibleWeightZatoshi) ||
-                other.eligibleWeightZatoshi == eligibleWeightZatoshi) &&
-            (identical(other.isEligible, isEligible) ||
-                other.isEligible == isEligible) &&
+            (identical(other.noteCount, _this.noteCount) ||
+                other.noteCount == _this.noteCount) &&
+            (identical(
+                    other.eligibleWeightZatoshi, _this.eligibleWeightZatoshi) ||
+                other.eligibleWeightZatoshi == _this.eligibleWeightZatoshi) &&
+            (identical(other.isEligible, _this.isEligible) ||
+                other.isEligible == _this.isEligible) &&
             (identical(other.privacyTrimDroppedValueZatoshi,
-                    privacyTrimDroppedValueZatoshi) ||
+                    _this.privacyTrimDroppedValueZatoshi) ||
                 other.privacyTrimDroppedValueZatoshi ==
-                    privacyTrimDroppedValueZatoshi) &&
-            (identical(other.skippedSuffixBundles, skippedSuffixBundles) ||
-                other.skippedSuffixBundles == skippedSuffixBundles) &&
-            (identical(other.skippedSuffixNotes, skippedSuffixNotes) ||
-                other.skippedSuffixNotes == skippedSuffixNotes) &&
+                    _this.privacyTrimDroppedValueZatoshi) &&
+            (identical(
+                    other.skippedSuffixBundles, _this.skippedSuffixBundles) ||
+                other.skippedSuffixBundles == _this.skippedSuffixBundles) &&
+            (identical(other.skippedSuffixNotes, _this.skippedSuffixNotes) ||
+                other.skippedSuffixNotes == _this.skippedSuffixNotes) &&
             (identical(other.skippedSuffixValueZatoshi,
-                    skippedSuffixValueZatoshi) ||
-                other.skippedSuffixValueZatoshi == skippedSuffixValueZatoshi));
+                    _this.skippedSuffixValueZatoshi) ||
+                other.skippedSuffixValueZatoshi ==
+                    _this.skippedSuffixValueZatoshi));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      noteCount,
-      eligibleWeightZatoshi,
-      isEligible,
-      privacyTrimDroppedValueZatoshi,
-      skippedSuffixBundles,
-      skippedSuffixNotes,
-      skippedSuffixValueZatoshi);
+  int get hashCode {
+    final _this = this as VotingEligibilityPreview;
+    return Object.hash(
+        runtimeType,
+        _this.noteCount,
+        _this.eligibleWeightZatoshi,
+        _this.isEligible,
+        _this.privacyTrimDroppedValueZatoshi,
+        _this.skippedSuffixBundles,
+        _this.skippedSuffixNotes,
+        _this.skippedSuffixValueZatoshi);
+  }
 
   @override
   String toString() {
-    return 'VotingEligibilityPreview(noteCount: $noteCount, eligibleWeightZatoshi: $eligibleWeightZatoshi, isEligible: $isEligible, privacyTrimDroppedValueZatoshi: $privacyTrimDroppedValueZatoshi, skippedSuffixBundles: $skippedSuffixBundles, skippedSuffixNotes: $skippedSuffixNotes, skippedSuffixValueZatoshi: $skippedSuffixValueZatoshi)';
+    final _this = this as VotingEligibilityPreview;
+    return 'VotingEligibilityPreview(noteCount: ${_this.noteCount}, eligibleWeightZatoshi: ${_this.eligibleWeightZatoshi}, isEligible: ${_this.isEligible}, privacyTrimDroppedValueZatoshi: ${_this.privacyTrimDroppedValueZatoshi}, skippedSuffixBundles: ${_this.skippedSuffixBundles}, skippedSuffixNotes: ${_this.skippedSuffixNotes}, skippedSuffixValueZatoshi: ${_this.skippedSuffixValueZatoshi})';
   }
 }
 
@@ -687,7 +708,7 @@ class _$VotingEligibilityPreviewCopyWithImpl<$Res>
     Object? skippedSuffixNotes = null,
     Object? skippedSuffixValueZatoshi = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingEligibilityPreview(
       noteCount: null == noteCount
           ? _self.noteCount
           : noteCount // ignore: cast_nullable_to_non_nullable
@@ -979,15 +1000,17 @@ class _VotingEligibilityPreview implements VotingEligibilityPreview {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      noteCount,
-      eligibleWeightZatoshi,
-      isEligible,
-      privacyTrimDroppedValueZatoshi,
-      skippedSuffixBundles,
-      skippedSuffixNotes,
-      skippedSuffixValueZatoshi);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        noteCount,
+        eligibleWeightZatoshi,
+        isEligible,
+        privacyTrimDroppedValueZatoshi,
+        skippedSuffixBundles,
+        skippedSuffixNotes,
+        skippedSuffixValueZatoshi);
+  }
 
   @override
   String toString() {
@@ -1085,28 +1108,33 @@ mixin _$VotingRoundStanding {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingRoundStanding;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingRoundStanding &&
-            (identical(other.submissionStarted, submissionStarted) ||
-                other.submissionStarted == submissionStarted) &&
-            (identical(other.votesCast, votesCast) ||
-                other.votesCast == votesCast) &&
-            (identical(other.sharesConfirmed, sharesConfirmed) ||
-                other.sharesConfirmed == sharesConfirmed) &&
-            (identical(other.sharesTotal, sharesTotal) ||
-                other.sharesTotal == sharesTotal) &&
-            (identical(other.workPending, workPending) ||
-                other.workPending == workPending));
+            (identical(other.submissionStarted, _this.submissionStarted) ||
+                other.submissionStarted == _this.submissionStarted) &&
+            (identical(other.votesCast, _this.votesCast) ||
+                other.votesCast == _this.votesCast) &&
+            (identical(other.sharesConfirmed, _this.sharesConfirmed) ||
+                other.sharesConfirmed == _this.sharesConfirmed) &&
+            (identical(other.sharesTotal, _this.sharesTotal) ||
+                other.sharesTotal == _this.sharesTotal) &&
+            (identical(other.workPending, _this.workPending) ||
+                other.workPending == _this.workPending));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, submissionStarted, votesCast,
-      sharesConfirmed, sharesTotal, workPending);
+  int get hashCode {
+    final _this = this as VotingRoundStanding;
+    return Object.hash(runtimeType, _this.submissionStarted, _this.votesCast,
+        _this.sharesConfirmed, _this.sharesTotal, _this.workPending);
+  }
 
   @override
   String toString() {
-    return 'VotingRoundStanding(submissionStarted: $submissionStarted, votesCast: $votesCast, sharesConfirmed: $sharesConfirmed, sharesTotal: $sharesTotal, workPending: $workPending)';
+    final _this = this as VotingRoundStanding;
+    return 'VotingRoundStanding(submissionStarted: ${_this.submissionStarted}, votesCast: ${_this.votesCast}, sharesConfirmed: ${_this.sharesConfirmed}, sharesTotal: ${_this.sharesTotal}, workPending: ${_this.workPending})';
   }
 }
 
@@ -1143,7 +1171,7 @@ class _$VotingRoundStandingCopyWithImpl<$Res>
     Object? sharesTotal = null,
     Object? workPending = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingRoundStanding(
       submissionStarted: null == submissionStarted
           ? _self.submissionStarted
           : submissionStarted // ignore: cast_nullable_to_non_nullable
@@ -1378,8 +1406,10 @@ class _VotingRoundStanding implements VotingRoundStanding {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, submissionStarted, votesCast,
-      sharesConfirmed, sharesTotal, workPending);
+  int get hashCode {
+    return Object.hash(runtimeType, submissionStarted, votesCast,
+        sharesConfirmed, sharesTotal, workPending);
+  }
 
   @override
   String toString() {

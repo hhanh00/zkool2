@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'pay.dart';
@@ -9,6 +9,7 @@ part of 'pay.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -34,44 +35,52 @@ mixin _$PcztPackage {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as PcztPackage;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is PcztPackage &&
-            const DeepCollectionEquality().equals(other.pczt, pczt) &&
-            const DeepCollectionEquality().equals(other.nSpends, nSpends) &&
+            const DeepCollectionEquality().equals(other.pczt, _this.pczt) &&
             const DeepCollectionEquality()
-                .equals(other.saplingIndices, saplingIndices) &&
+                .equals(other.nSpends, _this.nSpends) &&
             const DeepCollectionEquality()
-                .equals(other.orchardIndices, orchardIndices) &&
+                .equals(other.saplingIndices, _this.saplingIndices) &&
             const DeepCollectionEquality()
-                .equals(other.ironwoodIndices, ironwoodIndices) &&
-            (identical(other.canSign, canSign) || other.canSign == canSign) &&
-            (identical(other.canBroadcast, canBroadcast) ||
-                other.canBroadcast == canBroadcast) &&
-            (identical(other.price, price) || other.price == price) &&
-            (identical(other.category, category) ||
-                other.category == category) &&
-            (identical(other.isIssuance, isIssuance) ||
-                other.isIssuance == isIssuance));
+                .equals(other.orchardIndices, _this.orchardIndices) &&
+            const DeepCollectionEquality()
+                .equals(other.ironwoodIndices, _this.ironwoodIndices) &&
+            (identical(other.canSign, _this.canSign) ||
+                other.canSign == _this.canSign) &&
+            (identical(other.canBroadcast, _this.canBroadcast) ||
+                other.canBroadcast == _this.canBroadcast) &&
+            (identical(other.price, _this.price) ||
+                other.price == _this.price) &&
+            (identical(other.category, _this.category) ||
+                other.category == _this.category) &&
+            (identical(other.isIssuance, _this.isIssuance) ||
+                other.isIssuance == _this.isIssuance));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      const DeepCollectionEquality().hash(pczt),
-      const DeepCollectionEquality().hash(nSpends),
-      const DeepCollectionEquality().hash(saplingIndices),
-      const DeepCollectionEquality().hash(orchardIndices),
-      const DeepCollectionEquality().hash(ironwoodIndices),
-      canSign,
-      canBroadcast,
-      price,
-      category,
-      isIssuance);
+  int get hashCode {
+    final _this = this as PcztPackage;
+    return Object.hash(
+        runtimeType,
+        const DeepCollectionEquality().hash(_this.pczt),
+        const DeepCollectionEquality().hash(_this.nSpends),
+        const DeepCollectionEquality().hash(_this.saplingIndices),
+        const DeepCollectionEquality().hash(_this.orchardIndices),
+        const DeepCollectionEquality().hash(_this.ironwoodIndices),
+        _this.canSign,
+        _this.canBroadcast,
+        _this.price,
+        _this.category,
+        _this.isIssuance);
+  }
 
   @override
   String toString() {
-    return 'PcztPackage(pczt: $pczt, nSpends: $nSpends, saplingIndices: $saplingIndices, orchardIndices: $orchardIndices, ironwoodIndices: $ironwoodIndices, canSign: $canSign, canBroadcast: $canBroadcast, price: $price, category: $category, isIssuance: $isIssuance)';
+    final _this = this as PcztPackage;
+    return 'PcztPackage(pczt: ${_this.pczt}, nSpends: ${_this.nSpends}, saplingIndices: ${_this.saplingIndices}, orchardIndices: ${_this.orchardIndices}, ironwoodIndices: ${_this.ironwoodIndices}, canSign: ${_this.canSign}, canBroadcast: ${_this.canBroadcast}, price: ${_this.price}, category: ${_this.category}, isIssuance: ${_this.isIssuance})';
   }
 }
 
@@ -117,7 +126,7 @@ class _$PcztPackageCopyWithImpl<$Res> implements $PcztPackageCopyWith<$Res> {
     Object? category = freezed,
     Object? isIssuance = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(PcztPackage(
       pczt: null == pczt
           ? _self.pczt
           : pczt // ignore: cast_nullable_to_non_nullable
@@ -446,18 +455,20 @@ class _PcztPackage implements PcztPackage {
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      const DeepCollectionEquality().hash(pczt),
-      const DeepCollectionEquality().hash(nSpends),
-      const DeepCollectionEquality().hash(saplingIndices),
-      const DeepCollectionEquality().hash(orchardIndices),
-      const DeepCollectionEquality().hash(ironwoodIndices),
-      canSign,
-      canBroadcast,
-      price,
-      category,
-      isIssuance);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        const DeepCollectionEquality().hash(pczt),
+        const DeepCollectionEquality().hash(nSpends),
+        const DeepCollectionEquality().hash(saplingIndices),
+        const DeepCollectionEquality().hash(orchardIndices),
+        const DeepCollectionEquality().hash(ironwoodIndices),
+        canSign,
+        canBroadcast,
+        price,
+        category,
+        isIssuance);
+  }
 
   @override
   String toString() {
@@ -560,19 +571,24 @@ mixin _$SigningEvent {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as SigningEvent;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is SigningEvent &&
-            const DeepCollectionEquality().equals(other.field0, field0));
+            const DeepCollectionEquality().equals(other.field0, _this.field0));
   }
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, const DeepCollectionEquality().hash(field0));
+  int get hashCode {
+    final _this = this as SigningEvent;
+    return Object.hash(
+        runtimeType, const DeepCollectionEquality().hash(_this.field0));
+  }
 
   @override
   String toString() {
-    return 'SigningEvent(field0: $field0)';
+    final _this = this as SigningEvent;
+    return 'SigningEvent(field0: ${_this.field0})';
   }
 }
 
@@ -777,7 +793,9 @@ class SigningEvent_Progress extends SigningEvent {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
@@ -842,7 +860,9 @@ class SigningEvent_Result extends SigningEvent {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, field0);
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
 
   @override
   String toString() {
