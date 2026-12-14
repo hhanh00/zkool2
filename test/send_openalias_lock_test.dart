@@ -43,7 +43,7 @@ class _Api implements RustLibApi {
 
   @override
   Future<Addresses> crateApiAccountGetAddresses({required int uaPools, required int account, required Coin c}) async =>
-      const Addresses(ua: 'u1self', diversifierIndex: 0);
+      const Addresses(ua: 'u1self', pqIndex: 0, diversifierIndex: 0);
 
   @override
   Future<List<ZsaHolding>> crateApiZsaListZsaHoldings({required int account, required Coin c}) async => [];

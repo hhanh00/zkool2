@@ -76,7 +76,7 @@ use crate::{
     api::account::FrostParams,
     sync::chain_log,
     transparent_keys::{
-        ensure_pq_address, ensure_transparent_address, DerivedTransparentAddr, TransparentKeySource,
+        advance_pq_address, ensure_pq_addresses, ensure_transparent_address, DerivedTransparentAddr, TransparentKeySource,
     },
     warp::{AuthPath, Witness, MERKLE_DEPTH},
 };
@@ -844,9 +844,11 @@ async fn store_account_keys(
     if let Some(t) = &keys.transparent {
         for a in &t.addresses {
             ensure_internal_change_address(network, db_tx, account, a.dindex).await?;
-            ensure_pq_address(network, db_tx, account, a.dindex).await?;
         }
     }
+    // The first post-quantum address is at key index 0 (ZIP 333), not at
+    // the index of the other addresses (#1751).
+    ensure_pq_addresses(network, db_tx, account).await?;
     Ok(())
 }
 
@@ -2070,8 +2072,10 @@ pub async fn generate_next_dindex(
         )
         .await?;
         ensure_internal_change_address(network, &mut db_tx, account, dindex).await?;
-        ensure_pq_address(network, &mut db_tx, account, dindex).await?;
     }
+    // The post-quantum address moves with the others, but by one key index:
+    // it has no index to skip (#1751).
+    advance_pq_address(network, &mut db_tx, account).await?;
     db_tx.commit().await?;
 
     Ok(dindex)
@@ -2122,25 +2126,23 @@ pub async fn transparent_change_address(
 
 /// The stored post-quantum address that receives the transparent change of a
 /// transaction spending a post-quantum coin: the account's receiving one at
-/// the current dindex, the one the Receive page shows. ZIP 333's "Initial
+/// its current post-quantum index, the one the Receive page shows, which is
+/// not the index of its other addresses (#1751). ZIP 333's "Initial
 /// restrictions" forbid deriving an internal-scope post-quantum key and make a
 /// wallet pay such change to an issued external one of the spending account.
 /// The address is stored when the wallet opens, so a missing row is an error.
-pub async fn pq_change_address(
-    connection: &mut SqliteConnection,
-    account: u32,
-    dindex: u32,
-) -> Result<String> {
+pub async fn pq_change_address(connection: &mut SqliteConnection, account: u32) -> Result<String> {
+    let pqindex = crate::db::get_account_pqindex(connection, account).await?;
     let address = stored_transparent_address(
         connection,
         account,
         crate::transparent_keys::PQ_SCOPE,
-        dindex,
+        pqindex,
     )
     .await?;
     address.ok_or_else(|| {
         anyhow!(
-            "no stored post-quantum address at dindex {dindex} for account {account}; \
+            "no stored post-quantum address at index {pqindex} for account {account}; \
              reopen the wallet to store it"
         )
     })
@@ -2282,13 +2284,15 @@ pub async fn get_addresses(
     let tkeys = crate::db::select_account_transparent(&mut tx, account, dindex).await?;
     let skeys = crate::db::select_account_sapling(network, &mut tx, account).await?;
     let okeys = crate::db::select_account_orchard(&mut tx, account).await?;
+    // The post-quantum address has its own key index (#1751).
+    let pq_index = crate::db::get_account_pqindex(&mut tx, account).await?;
     let pq: Option<(String,)> = sqlx::query_as(
         "SELECT address FROM transparent_address_accounts
         WHERE account = ? AND scope = ? AND dindex = ?",
     )
     .bind(account)
     .bind(crate::transparent_keys::PQ_SCOPE)
-    .bind(dindex)
+    .bind(pq_index)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -2337,6 +2341,7 @@ pub async fn get_addresses(
     let addresses = Addresses {
         taddr,
         pq: pq.map(|(address,)| address),
+        pq_index,
         saddr: saddr.map(|x| x.encode(&network)),
         oaddr: ua_orchard.map(|x| x.encode(&network)),
         ua: ua.map(|x| x.encode(&network)),
@@ -2747,23 +2752,22 @@ pub async fn fetch_address_tx_count(
 
     // Post-quantum addresses are rows of their own: a unified address
     // cannot hold one next to other receivers here, so the aggregate view
-    // lists them apart too.
+    // lists them apart too. Every stored one is listed: their key indexes
+    // are their own, not bounded by `dindex` (#1751).
     if selected.has_pool(0) {
         let pq_scope = crate::transparent_keys::PQ_SCOPE as u8;
-        for d in 0..=dindex {
-            if let Some(address) = taddrs.get(&(pq_scope, d)) {
-                let (amount, tx_count, time) =
-                    t_stats.get(&(pq_scope, d)).copied().unwrap_or((0, 0, 0));
-                results.push(TAddressTxCount {
-                    pool: 0,
-                    address: address.clone(),
-                    scope: pq_scope,
-                    dindex: d,
-                    amount,
-                    tx_count,
-                    time,
-                });
-            }
+        for ((_, d), address) in taddrs.iter().filter(|((scope, _), _)| *scope == pq_scope) {
+            let (amount, tx_count, time) =
+                t_stats.get(&(pq_scope, *d)).copied().unwrap_or((0, 0, 0));
+            results.push(TAddressTxCount {
+                pool: 0,
+                address: address.clone(),
+                scope: pq_scope,
+                dindex: *d,
+                amount,
+                tx_count,
+                time,
+            });
         }
     }
 
@@ -3536,16 +3540,18 @@ mod post_quantum_view_tests {
         .unwrap()
     }
 
-    /// The Receive page's post-quantum address is the one at the
-    /// transparent address's index, and moves with it.
+    /// The Receive page's post-quantum address is the one at the account's
+    /// post-quantum index, which starts at 0 (ZIP 333) and moves by one with
+    /// each new address, apart from the index of the others (#1751).
     #[tokio::test]
-    async fn the_post_quantum_address_follows_the_current_index() {
+    async fn the_post_quantum_address_follows_its_own_index() {
         let network = regtest();
         let (mut db, account) = seed_account(&network).await;
-        for _ in 0..2 {
+        for pq_index in 0..3 {
             let addresses = get_addresses(&network, &mut db, account, 7).await.unwrap();
-            let dindex = addresses.diversifier_index;
-            let (_, pq) = stored(&mut db, account, PQ_SCOPE, dindex).await;
+            assert_eq!(addresses.pq_index, pq_index);
+            assert_ne!(addresses.diversifier_index, pq_index);
+            let (_, pq) = stored(&mut db, account, PQ_SCOPE, pq_index).await;
             assert_eq!(addresses.pq, Some(pq));
             generate_next_dindex(&network, &mut db, account).await.unwrap();
         }

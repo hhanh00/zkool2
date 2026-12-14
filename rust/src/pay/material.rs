@@ -317,7 +317,7 @@ impl SpendMaterial {
         // Spending a post-quantum coin keeps the change post-quantum.
         if selection.transparent_change {
             material.transparent_change_address = if !material.post_quantum.is_empty() {
-                Some(pq_change_address(connection, account, dindex).await?)
+                Some(pq_change_address(connection, account).await?)
             } else if tkeys.xvk.is_some() {
                 Some(transparent_change_address(connection, account, use_internal, dindex).await?)
             } else {
@@ -559,12 +559,16 @@ mod tests {
         Ok(())
     }
 
-    const PQ_ADDR: &str = "post-quantum address at dindex 3";
+    const PQ_ADDR: &str = "post-quantum address at index 1";
 
-    /// Adds a post-quantum coin of 7000 zat received at dindex 0, and the
-    /// post-quantum address of the current dindex 3. Returns the coin's id.
+    /// Adds a post-quantum coin of 7000 zat received at key index 0, and the
+    /// post-quantum address of the current index 1, which is not the
+    /// account's dindex 3. Returns the coin's id.
     async fn add_post_quantum_coin(db: &mut SqliteConnection) -> Result<u32> {
-        for (id, dindex, address) in [(2, 0, "post-quantum address at dindex 0"), (3, 3, PQ_ADDR)] {
+        sqlx::query("UPDATE accounts SET pqindex = 1 WHERE id_account = 1")
+            .execute(&mut *db)
+            .await?;
+        for (id, dindex, address) in [(2, 0, "post-quantum address at index 0"), (3, 1, PQ_ADDR)] {
             sqlx::query(
                 "INSERT INTO transparent_address_accounts(id_taddress, account, scope, dindex, pk, address)
                  VALUES (?, 1, ?, ?, ?, ?)",
@@ -602,8 +606,9 @@ mod tests {
     }
 
     /// Spending a post-quantum coin, alone or beside a P2PKH one, sends the
-    /// transparent change to the post-quantum address of the current dindex,
-    /// not to the one that received the coin (#1737).
+    /// transparent change to the post-quantum address of the account's
+    /// current post-quantum index, not to the one that received the coin
+    /// (#1737) nor to one at the index of its other addresses (#1751).
     #[tokio::test]
     async fn spending_a_post_quantum_coin_sends_change_to_the_post_quantum_address() -> Result<()> {
         let (mut db, legacy) = transparent_wallet(true, true).await?;
@@ -646,7 +651,7 @@ mod tests {
         let err = SpendMaterial::load(&Network::Main, &mut db, 1, &sel, &edges())
             .await
             .err()
-            .expect("no post-quantum address at the current dindex");
+            .expect("no post-quantum address at the current index");
         assert!(
             err.to_string().contains("no stored post-quantum address"),
             "{err}"

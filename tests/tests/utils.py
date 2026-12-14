@@ -238,6 +238,7 @@ ADDRESS_BY_ACCOUNT_QUERY = gql(
             orchard
             ironwood
             postQuantum
+            postQuantumIndex
         }
     }
     """
@@ -319,7 +320,8 @@ async def get_address(client, account_id: int, pool: str = "ironwood") -> str:
     Args:
         client: GraphQL client
         account_id: Account ID
-        pool: Address pool (ironwood, orchard, sapling, transparent, postQuantum, ua)
+        pool: Address pool (ironwood, orchard, sapling, transparent, postQuantum, ua),
+            or postQuantumIndex for the key index of the postQuantum one
 
     Returns:
         Address string
