@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'contacts.dart';
@@ -9,6 +9,7 @@ part of 'contacts.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -28,22 +29,29 @@ mixin _$Contact {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as Contact;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is Contact &&
-            (identical(other.id, id) || other.id == id) &&
-            (identical(other.name, name) || other.name == name) &&
-            const DeepCollectionEquality().equals(other.addresses, addresses) &&
-            (identical(other.notes, notes) || other.notes == notes));
+            (identical(other.id, _this.id) || other.id == _this.id) &&
+            (identical(other.name, _this.name) || other.name == _this.name) &&
+            const DeepCollectionEquality()
+                .equals(other.addresses, _this.addresses) &&
+            (identical(other.notes, _this.notes) ||
+                other.notes == _this.notes));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name,
-      const DeepCollectionEquality().hash(addresses), notes);
+  int get hashCode {
+    final _this = this as Contact;
+    return Object.hash(runtimeType, _this.id, _this.name,
+        const DeepCollectionEquality().hash(_this.addresses), _this.notes);
+  }
 
   @override
   String toString() {
-    return 'Contact(id: $id, name: $name, addresses: $addresses, notes: $notes)';
+    final _this = this as Contact;
+    return 'Contact(id: ${_this.id}, name: ${_this.name}, addresses: ${_this.addresses}, notes: ${_this.notes})';
   }
 }
 
@@ -72,7 +80,7 @@ class _$ContactCopyWithImpl<$Res> implements $ContactCopyWith<$Res> {
     Object? addresses = null,
     Object? notes = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(Contact(
       id: null == id
           ? _self.id
           : id // ignore: cast_nullable_to_non_nullable
@@ -256,7 +264,7 @@ class _Contact implements Contact {
   const _Contact(
       {required this.id,
       required this.name,
-      required final List<String> addresses,
+      required List<String> addresses,
       required this.notes})
       : _addresses = addresses;
 
@@ -291,13 +299,15 @@ class _Contact implements Contact {
             (identical(other.id, id) || other.id == id) &&
             (identical(other.name, name) || other.name == name) &&
             const DeepCollectionEquality()
-                .equals(other._addresses, _addresses) &&
+                .equals(other.addresses, _addresses) &&
             (identical(other.notes, notes) || other.notes == notes));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, id, name,
-      const DeepCollectionEquality().hash(_addresses), notes);
+  int get hashCode {
+    return Object.hash(runtimeType, id, name,
+        const DeepCollectionEquality().hash(_addresses), notes);
+  }
 
   @override
   String toString() {
@@ -367,20 +377,26 @@ mixin _$ContactMatch {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as ContactMatch;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is ContactMatch &&
-            (identical(other.contact, contact) || other.contact == contact) &&
-            (identical(other.matchedAddress, matchedAddress) ||
-                other.matchedAddress == matchedAddress));
+            (identical(other.contact, _this.contact) ||
+                other.contact == _this.contact) &&
+            (identical(other.matchedAddress, _this.matchedAddress) ||
+                other.matchedAddress == _this.matchedAddress));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, contact, matchedAddress);
+  int get hashCode {
+    final _this = this as ContactMatch;
+    return Object.hash(runtimeType, _this.contact, _this.matchedAddress);
+  }
 
   @override
   String toString() {
-    return 'ContactMatch(contact: $contact, matchedAddress: $matchedAddress)';
+    final _this = this as ContactMatch;
+    return 'ContactMatch(contact: ${_this.contact}, matchedAddress: ${_this.matchedAddress})';
   }
 }
 
@@ -410,7 +426,7 @@ class _$ContactMatchCopyWithImpl<$Res> implements $ContactMatchCopyWith<$Res> {
     Object? contact = null,
     Object? matchedAddress = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(ContactMatch(
       contact: null == contact
           ? _self.contact
           : contact // ignore: cast_nullable_to_non_nullable
@@ -615,7 +631,9 @@ class _ContactMatch implements ContactMatch {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, contact, matchedAddress);
+  int get hashCode {
+    return Object.hash(runtimeType, contact, matchedAddress);
+  }
 
   @override
   String toString() {

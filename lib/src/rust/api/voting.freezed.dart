@@ -1,6 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // coverage:ignore-file
-// ignore_for_file: type=lint
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
 // ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
 
 part of 'voting.dart';
@@ -9,6 +9,7 @@ part of 'voting.dart';
 // FreezedGenerator
 // **************************************************************************
 
+// GENERATED CODE - DO NOT MODIFY BY HAND
 // dart format off
 T _$identity<T>(T value) => value;
 
@@ -228,7 +229,9 @@ class Decision_Choice extends Decision {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, choice);
+  int get hashCode {
+    return Object.hash(runtimeType, choice);
+  }
 
   @override
   String toString() {
@@ -305,22 +308,29 @@ mixin _$VotingProposalListItem {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingProposalListItem;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingProposalListItem &&
-            (identical(other.proposalId, proposalId) ||
-                other.proposalId == proposalId) &&
-            (identical(other.title, title) || other.title == title) &&
-            const DeepCollectionEquality().equals(other.options, options));
+            (identical(other.proposalId, _this.proposalId) ||
+                other.proposalId == _this.proposalId) &&
+            (identical(other.title, _this.title) ||
+                other.title == _this.title) &&
+            const DeepCollectionEquality()
+                .equals(other.options, _this.options));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, proposalId, title,
-      const DeepCollectionEquality().hash(options));
+  int get hashCode {
+    final _this = this as VotingProposalListItem;
+    return Object.hash(runtimeType, _this.proposalId, _this.title,
+        const DeepCollectionEquality().hash(_this.options));
+  }
 
   @override
   String toString() {
-    return 'VotingProposalListItem(proposalId: $proposalId, title: $title, options: $options)';
+    final _this = this as VotingProposalListItem;
+    return 'VotingProposalListItem(proposalId: ${_this.proposalId}, title: ${_this.title}, options: ${_this.options})';
   }
 }
 
@@ -350,7 +360,7 @@ class _$VotingProposalListItemCopyWithImpl<$Res>
     Object? title = null,
     Object? options = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingProposalListItem(
       proposalId: null == proposalId
           ? _self.proposalId
           : proposalId // ignore: cast_nullable_to_non_nullable
@@ -529,7 +539,7 @@ class _VotingProposalListItem implements VotingProposalListItem {
   const _VotingProposalListItem(
       {required this.proposalId,
       required this.title,
-      required final List<String> options})
+      required List<String> options})
       : _options = options;
 
   @override
@@ -561,12 +571,14 @@ class _VotingProposalListItem implements VotingProposalListItem {
             (identical(other.proposalId, proposalId) ||
                 other.proposalId == proposalId) &&
             (identical(other.title, title) || other.title == title) &&
-            const DeepCollectionEquality().equals(other._options, _options));
+            const DeepCollectionEquality().equals(other.options, _options));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, proposalId, title,
-      const DeepCollectionEquality().hash(_options));
+  int get hashCode {
+    return Object.hash(runtimeType, proposalId, title,
+        const DeepCollectionEquality().hash(_options));
+  }
 
   @override
   String toString() {
@@ -641,40 +653,50 @@ mixin _$VotingRoundListItem {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingRoundListItem;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingRoundListItem &&
-            (identical(other.roundId, roundId) || other.roundId == roundId) &&
-            (identical(other.title, title) || other.title == title) &&
-            (identical(other.status, status) || other.status == status) &&
-            (identical(other.snapshotHeight, snapshotHeight) ||
-                other.snapshotHeight == snapshotHeight) &&
-            (identical(other.bundleCount, bundleCount) ||
-                other.bundleCount == bundleCount) &&
-            (identical(other.action, action) || other.action == action) &&
-            const DeepCollectionEquality().equals(other.proposals, proposals) &&
+            (identical(other.roundId, _this.roundId) ||
+                other.roundId == _this.roundId) &&
+            (identical(other.title, _this.title) ||
+                other.title == _this.title) &&
+            (identical(other.status, _this.status) ||
+                other.status == _this.status) &&
+            (identical(other.snapshotHeight, _this.snapshotHeight) ||
+                other.snapshotHeight == _this.snapshotHeight) &&
+            (identical(other.bundleCount, _this.bundleCount) ||
+                other.bundleCount == _this.bundleCount) &&
+            (identical(other.action, _this.action) ||
+                other.action == _this.action) &&
             const DeepCollectionEquality()
-                .equals(other.helperUrls, helperUrls) &&
-            (identical(other.voteEndTime, voteEndTime) ||
-                other.voteEndTime == voteEndTime));
+                .equals(other.proposals, _this.proposals) &&
+            const DeepCollectionEquality()
+                .equals(other.helperUrls, _this.helperUrls) &&
+            (identical(other.voteEndTime, _this.voteEndTime) ||
+                other.voteEndTime == _this.voteEndTime));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      roundId,
-      title,
-      status,
-      snapshotHeight,
-      bundleCount,
-      action,
-      const DeepCollectionEquality().hash(proposals),
-      const DeepCollectionEquality().hash(helperUrls),
-      voteEndTime);
+  int get hashCode {
+    final _this = this as VotingRoundListItem;
+    return Object.hash(
+        runtimeType,
+        _this.roundId,
+        _this.title,
+        _this.status,
+        _this.snapshotHeight,
+        _this.bundleCount,
+        _this.action,
+        const DeepCollectionEquality().hash(_this.proposals),
+        const DeepCollectionEquality().hash(_this.helperUrls),
+        _this.voteEndTime);
+  }
 
   @override
   String toString() {
-    return 'VotingRoundListItem(roundId: $roundId, title: $title, status: $status, snapshotHeight: $snapshotHeight, bundleCount: $bundleCount, action: $action, proposals: $proposals, helperUrls: $helperUrls, voteEndTime: $voteEndTime)';
+    final _this = this as VotingRoundListItem;
+    return 'VotingRoundListItem(roundId: ${_this.roundId}, title: ${_this.title}, status: ${_this.status}, snapshotHeight: ${_this.snapshotHeight}, bundleCount: ${_this.bundleCount}, action: ${_this.action}, proposals: ${_this.proposals}, helperUrls: ${_this.helperUrls}, voteEndTime: ${_this.voteEndTime})';
   }
 }
 
@@ -719,7 +741,7 @@ class _$VotingRoundListItemCopyWithImpl<$Res>
     Object? helperUrls = null,
     Object? voteEndTime = freezed,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingRoundListItem(
       roundId: null == roundId
           ? _self.roundId
           : roundId // ignore: cast_nullable_to_non_nullable
@@ -980,8 +1002,8 @@ class _VotingRoundListItem implements VotingRoundListItem {
       required this.snapshotHeight,
       required this.bundleCount,
       required this.action,
-      required final List<VotingProposalListItem> proposals,
-      required final List<String> helperUrls,
+      required List<VotingProposalListItem> proposals,
+      required List<String> helperUrls,
       this.voteEndTime})
       : _proposals = proposals,
         _helperUrls = helperUrls;
@@ -1040,25 +1062,27 @@ class _VotingRoundListItem implements VotingRoundListItem {
                 other.bundleCount == bundleCount) &&
             (identical(other.action, action) || other.action == action) &&
             const DeepCollectionEquality()
-                .equals(other._proposals, _proposals) &&
+                .equals(other.proposals, _proposals) &&
             const DeepCollectionEquality()
-                .equals(other._helperUrls, _helperUrls) &&
+                .equals(other.helperUrls, _helperUrls) &&
             (identical(other.voteEndTime, voteEndTime) ||
                 other.voteEndTime == voteEndTime));
   }
 
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      roundId,
-      title,
-      status,
-      snapshotHeight,
-      bundleCount,
-      action,
-      const DeepCollectionEquality().hash(_proposals),
-      const DeepCollectionEquality().hash(_helperUrls),
-      voteEndTime);
+  int get hashCode {
+    return Object.hash(
+        runtimeType,
+        roundId,
+        title,
+        status,
+        snapshotHeight,
+        bundleCount,
+        action,
+        const DeepCollectionEquality().hash(_proposals),
+        const DeepCollectionEquality().hash(_helperUrls),
+        voteEndTime);
+  }
 
   @override
   String toString() {
@@ -1165,21 +1189,26 @@ mixin _$VotingSelection {
 
   @override
   bool operator ==(Object other) {
+    final _this = this as VotingSelection;
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is VotingSelection &&
-            (identical(other.proposalId, proposalId) ||
-                other.proposalId == proposalId) &&
-            (identical(other.decision, decision) ||
-                other.decision == decision));
+            (identical(other.proposalId, _this.proposalId) ||
+                other.proposalId == _this.proposalId) &&
+            (identical(other.decision, _this.decision) ||
+                other.decision == _this.decision));
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, proposalId, decision);
+  int get hashCode {
+    final _this = this as VotingSelection;
+    return Object.hash(runtimeType, _this.proposalId, _this.decision);
+  }
 
   @override
   String toString() {
-    return 'VotingSelection(proposalId: $proposalId, decision: $decision)';
+    final _this = this as VotingSelection;
+    return 'VotingSelection(proposalId: ${_this.proposalId}, decision: ${_this.decision})';
   }
 }
 
@@ -1210,7 +1239,7 @@ class _$VotingSelectionCopyWithImpl<$Res>
     Object? proposalId = null,
     Object? decision = null,
   }) {
-    return _then(_self.copyWith(
+    return _then(VotingSelection(
       proposalId: null == proposalId
           ? _self.proposalId
           : proposalId // ignore: cast_nullable_to_non_nullable
@@ -1416,7 +1445,9 @@ class _VotingSelection implements VotingSelection {
   }
 
   @override
-  int get hashCode => Object.hash(runtimeType, proposalId, decision);
+  int get hashCode {
+    return Object.hash(runtimeType, proposalId, decision);
+  }
 
   @override
   String toString() {
