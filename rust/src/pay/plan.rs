@@ -56,7 +56,7 @@ use crate::{
     api::{coin::Network, issuance::IssuanceInfo, pay::PcztPackage},
     keys::SaplingFullViewingKey,
     pay::{
-        fee::{fee_rule, resolve_cost_per_action, MAX_PQ_INPUTS, PQ_INPUT_ACTIONS},
+        fee::{fee_rule, pq_dust, resolve_cost_per_action, InputPricing, MAX_PQ_INPUTS},
         material::{SpendMaterial, TreeEdges},
         pool::{PoolMask, NUM_POOLS},
         prepare::to_zec,
@@ -445,7 +445,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     }
 
     // A post-quantum coin worth less than its own spend's fee is dust.
-    let pq_dust = PQ_INPUT_ACTIONS * cost_per_action;
+    let pq_dust = pq_dust(network, height, cost_per_action);
     let (mut input_pools, recipients, recipient_pays_fee) = if smart_transparent {
         let mut notes = std::mem::take(&mut input_pools[0]);
         notes.retain(|n| !n.post_quantum || n.amount >= pq_dust);
@@ -703,7 +703,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     // Before that, an Orchard split pairs them like any other payment, and
     // the builder checks the fee exactly.
     // Post-quantum coins are spent only when the others do not pay: each
-    // costs 53 logical actions. Then the largest that fit in a transaction
+    // costs 50 logical actions (53 before NU8). Then the largest that fit in a transaction
     // are offered, and never to pay a TEX address, which takes only funds
     // from P2PKH coins (ZIP 320).
     let (mut pq_notes, other_notes): (Vec<solve::Note>, Vec<solve::Note>) =
@@ -716,6 +716,9 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     }
     pq_notes.sort_by_key(|n| std::cmp::Reverse(n.amount));
     let n_pq_offered = pq_notes.len().min(MAX_PQ_INPUTS);
+    // The transaction is v7 when asked for or when it pays a post-quantum
+    // output; the solver adds the case where it spends a post-quantum coin.
+    let pricing = InputPricing::at(network, height, use_v7 || pays_post_quantum);
     let select = |n_pq: usize, sapling_closed| {
         let notes = other_notes
             .iter()
@@ -726,6 +729,7 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
             &notes,
             &select_outputs,
             cost_per_action,
+            pricing,
             migration && ironwood_active,
             recipient_pays_fee,
             recipients.first().map(|r| r.amount).unwrap_or(0),
@@ -1308,7 +1312,13 @@ pub(crate) fn assemble_pczt(
         builder.set_zsa_builder(zsa);
     }
 
-    let r = builder.build_for_pczt(UnwrapErr(SysRng), &fee_rule(cost_per_action))?;
+    // A v7 transaction carries 2 more bytes for each P2PKH input, which the
+    // planner priced and the rule adds to the builder's input sizes.
+    let v7_legacy_inputs = if use_v7 { material.transparent.len() } else { 0 };
+    let r = builder.build_for_pczt(
+        UnwrapErr(SysRng),
+        &fee_rule(cost_per_action, v7_legacy_inputs),
+    )?;
     let sapling_meta = &r.sapling_meta;
     let ironwood_meta = &r.ironwood_meta;
 
@@ -1995,11 +2005,15 @@ pub(crate) mod tests {
         fn signed_tx(package: &PcztPackage) -> Vec<u8> {
             use pczt::roles::{signer::Signer, spend_finalizer::SpendFinalizer};
             let pczt = Pczt::parse(&package.pczt).unwrap();
+            let inputs = pczt.transparent().inputs().len();
             let mut signer = Signer::new(pczt).unwrap();
-            let sighash = signer.transparent_sighash(0).unwrap();
             let sk = SecretKey::from_secret_bytes([1u8; 32]).unwrap();
-            let sig = secp256k1::ecdsa::sign(secp256k1::Message::from_digest(sighash), &sk);
-            signer.append_transparent_signature(0, sig).unwrap();
+            // Every transparent coin of the fixtures is held by `pubkey()`.
+            for index in 0..inputs {
+                let sighash = signer.transparent_sighash(index).unwrap();
+                let sig = secp256k1::ecdsa::sign(secp256k1::Message::from_digest(sighash), &sk);
+                signer.append_transparent_signature(index, sig).unwrap();
+            }
             let pczt = SpendFinalizer::new(signer.finish()).finalize_spends().unwrap();
             let tx = TransactionExtractor::new(pczt).extract(UnwrapErr(SysRng)).unwrap();
             let mut bytes = vec![];
@@ -2067,6 +2081,180 @@ pub(crate) mod tests {
                 public_key: PqPublicKey::from_bytes(public_key).unwrap(),
             });
             assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA).unwrap()
+        }
+
+        /// `n` compressed-key coins of 100,000 paying one zatoshi more than
+        /// `n - 1` of them hold, so that all are spent, planned and built at
+        /// height 360, after NU8. The builder refuses a plan whose fee is not
+        /// exactly its own.
+        fn legacy_inputs_package(n: usize, use_v7: bool) -> (u64, PcztPackage) {
+            const VALUE: u64 = 100_000;
+            let net = regtest();
+            let mut input_pools = vec![vec![]; NUM_POOLS];
+            let mut m = material(&net, true);
+            m.transparent.clear();
+            for i in 0..n {
+                input_pools[0].push(InputNote {
+                    id: i as u32 + 1,
+                    height: 100,
+                    amount: VALUE,
+                    remaining: VALUE,
+                    pool: 0,
+                    id_asset: None,
+                    asset_base: vec![],
+                    taddress: Some(1),
+                    uncompressed: false,
+                    post_quantum: false,
+                });
+                m.transparent.push(Utxo {
+                    outpoint: OutPoint::new([7u8; 32], i as u32),
+                    amount: VALUE,
+                    ..utxo(&net)
+                });
+            }
+            let plan = plan_outputs(PlanInputs {
+                network: &net,
+                height: 360,
+                cost_per_action: LEGACY_COST_PER_ACTION,
+                input_pools,
+                request: PaymentRequest {
+                    recipients: vec![Recipient {
+                        address: recipient_address(&net),
+                        amount: (n as u64 - 1) * VALUE + 1,
+                        ..Recipient::default()
+                    }],
+                    src_pools: ALL_POOLS,
+                    use_v7,
+                    ..Default::default()
+                },
+                mode: PlanMode::Standard,
+            })
+            .unwrap();
+            let used = plan.input_pools[0].iter().filter(|n| n.is_used()).count();
+            assert_eq!(used, n, "every coin is needed");
+            assert_eq!(plan.change_pool, 0);
+            let fee = plan.fee;
+            let package =
+                assemble_pczt(&net, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                    .unwrap();
+            (fee, package)
+        }
+
+        /// ZIP 317 logical actions of a transparent-only transaction as
+        /// zebra 8.0.0-rc.1 counts them from NU8 (`conventional_actions`):
+        /// each input at its serialized size, 2 bytes more in v7, per 160
+        /// bytes, and each output at its serialized size, per 34 bytes.
+        ///
+        /// The fixtures' signer grinds for a short R, so its inputs are 148
+        /// bytes. Another signer's may be 149, with a 72-byte DER signature:
+        /// a `scriptSig` counts at least that.
+        fn zebra_actions(tx: &[u8]) -> u64 {
+            // Pushes of a 72-byte signature with its sighash type, and of a
+            // compressed key.
+            const LONGEST_SCRIPT_SIG: u64 = 1 + 73 + 1 + 33;
+            use zcash_primitives::transaction::fees::transparent::OutputView as _;
+            let tx = crate::net::read_transaction(&mut &tx[..], BranchId::Nu8).unwrap();
+            let sighash_info = if tx.version() == TxVersion::V7 { 2 } else { 0 };
+            let bundle = tx.transparent_bundle().unwrap();
+            let inputs: u64 = bundle
+                .vin()
+                .iter()
+                .map(|input| {
+                    let script =
+                        (input.script_sig().0 .0.len() as u64).max(LONGEST_SCRIPT_SIG);
+                    assert!(script < 253, "a one-byte CompactSize");
+                    36 + 1 + script + 4 + sighash_info
+                })
+                .sum();
+            let outputs: u64 = bundle.vout().iter().map(|o| o.serialized_size() as u64).sum();
+            inputs.div_ceil(160).max(outputs.div_ceil(34)).max(2)
+        }
+
+        /// From NU8, 16 compressed-key inputs cost 15 actions in v6, and 16
+        /// in v7, which counts 2 more bytes for each (#1736).
+        #[test]
+        fn legacy_inputs_are_priced_by_revision_3_after_nu8() {
+            for (use_v7, actions) in [(false, 15), (true, 16)] {
+                let (fee, _) = legacy_inputs_package(16, use_v7);
+                assert_eq!(fee, actions * LEGACY_COST_PER_ACTION, "v7: {use_v7}");
+            }
+        }
+
+        /// A signed payment never pays less than zebra asks for, whatever
+        /// the number of inputs and the version.
+        #[test]
+        fn a_payment_never_pays_less_than_zebra_asks() {
+            for n in [1, 2, 3, 8, 15, 16] {
+                for use_v7 in [false, true] {
+                    let (fee, package) = legacy_inputs_package(n, use_v7);
+                    let zebra = zebra_actions(&signed_tx(&package)) * LEGACY_COST_PER_ACTION;
+                    assert!(fee >= zebra, "{n} inputs, v7: {use_v7}: pays {fee}, zebra asks {zebra}");
+                }
+            }
+        }
+
+        /// Seven P2PKH coins beside a post-quantum one count their 2 v7 bytes
+        /// each: 7 × 152 + 7,903 = 8,967 bytes, 57 actions where 56 without
+        /// them. The solver adds them when it picks the post-quantum coin,
+        /// and the builder agrees.
+        #[test]
+        fn legacy_coins_beside_a_post_quantum_one_count_their_sighash_info() {
+            use crate::pay::fee::REDUCED_COST_PER_ACTION;
+            const LEGACY: u64 = 100_000;
+            const PQ: u64 = 1_000_000;
+            let net = regtest();
+            let note = |id: u32, amount: u64, post_quantum: bool| InputNote {
+                id,
+                height: 100,
+                amount,
+                remaining: amount,
+                pool: 0,
+                id_asset: None,
+                asset_base: vec![],
+                taddress: Some(if post_quantum { 2 } else { 1 }),
+                uncompressed: false,
+                post_quantum,
+            };
+            let mut input_pools = vec![vec![]; NUM_POOLS];
+            let mut m = material(&net, true);
+            m.transparent.clear();
+            for i in 0..7u32 {
+                input_pools[0].push(note(i + 1, LEGACY, false));
+                m.transparent.push(Utxo {
+                    outpoint: OutPoint::new([7u8; 32], i),
+                    amount: LEGACY,
+                    ..utxo(&net)
+                });
+            }
+            input_pools[0].push(note(8, PQ, true));
+            m.post_quantum.push(PqUtxo {
+                outpoint: OutPoint::new([9u8; 32], 0),
+                amount: PQ,
+                public_key: PqPublicKey::from_bytes(&[7; 40]).unwrap(),
+            });
+            // Six P2PKH coins and the post-quantum one fall short.
+            let plan = plan_outputs(PlanInputs {
+                network: &net,
+                height: 360,
+                cost_per_action: REDUCED_COST_PER_ACTION,
+                input_pools,
+                request: PaymentRequest {
+                    recipients: vec![Recipient {
+                        address: recipient_address(&net),
+                        amount: 1_600_000,
+                        ..Recipient::default()
+                    }],
+                    src_pools: ALL_POOLS,
+                    ..Default::default()
+                },
+                mode: PlanMode::Standard,
+            })
+            .unwrap();
+            assert!(plan.use_v7);
+            assert_eq!(plan.input_pools[0].iter().filter(|n| n.is_used()).count(), 8);
+            assert_eq!(plan.fee, 57 * REDUCED_COST_PER_ACTION);
+            assemble_pczt(&net, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                .unwrap();
         }
 
         /// Version and consensus branch follow the height, and v7 is only
@@ -2560,7 +2748,7 @@ pub(crate) mod tests {
         }
 
         /// Post-quantum coins are spent only when the other coins do not
-        /// pay, and then the spend is v7 and each costs 53 actions.
+        /// pay, and then the spend is v7 and each costs 53 actions before NU8.
         #[test]
         fn post_quantum_coins_are_spent_last() {
             let n = net();
@@ -2576,14 +2764,14 @@ pub(crate) mod tests {
             assert!(selected_ids(&out).contains(&2));
             assert!(out.use_v7);
             assert_plan_balances(&out);
-            assert!(out.fee >= PQ_INPUT_ACTIONS * LEGACY_COST_PER_ACTION);
+            assert!(out.fee >= InputPricing::BEFORE_NU8.pq_input_actions() * LEGACY_COST_PER_ACTION);
         }
 
         /// A post-quantum coin worth less than its own spend's fee is left out.
         #[test]
         fn a_post_quantum_coin_below_its_fee_is_dust() {
             let n = net();
-            let dust = PQ_INPUT_ACTIONS * LEGACY_COST_PER_ACTION - 1;
+            let dust = InputPricing::BEFORE_NU8.pq_input_actions() * LEGACY_COST_PER_ACTION - 1;
             let notes = pools(vec![note(1, 2, 100_000, 100), pq_note(2, dust, 1)]);
             let result = plan_outputs(plan_inputs(&n, notes, vec![recipient(T_ADDR, 150_000)]));
             assert!(matches!(

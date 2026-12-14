@@ -542,11 +542,24 @@ async fn dust_threshold(
     connection: &mut sqlx::SqliteConnection,
     account: u32,
 ) -> Result<u64> {
+    Ok(dust_thresholds(c, connection, account).await?.0)
+}
+
+/// [`dust_threshold`], and the threshold of a post-quantum coin, read at the
+/// account's checkpoint as the planner reads them at the tip.
+async fn dust_thresholds(
+    c: &Coin,
+    connection: &mut sqlx::SqliteConnection,
+    account: u32,
+) -> Result<(u64, u64)> {
+    let network = c.network();
     let height = crate::sync::get_db_height(&mut *connection, account)
         .await?
         .height;
-    crate::pay::fee::resolve_cost_per_action(&c.network(), connection, height.saturating_add(1))
-        .await
+    let dust =
+        crate::pay::fee::resolve_cost_per_action(&network, connection, height.saturating_add(1))
+            .await?;
+    Ok((dust, crate::pay::fee::pq_dust(&network, height, dust)))
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -671,8 +684,8 @@ async fn lock(account: u32, op: LockOp, c: &Coin) -> Result<()> {
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn max_spendable(pools: u8, account: u32, c: &Coin) -> Result<u64> {
     let mut connection = c.get_connection().await?;
-    let dust = dust_threshold(c, &mut connection, account).await?;
-    crate::db::max_spendable(&mut connection, account, pools, dust).await
+    let (dust, pq_dust) = dust_thresholds(c, &mut connection, account).await?;
+    crate::db::max_spendable(&mut connection, account, pools, dust, pq_dust).await
 }
 
 #[derive(Default, Debug)]

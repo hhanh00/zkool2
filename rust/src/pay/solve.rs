@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use tracing::info;
 
+use super::fee::InputPricing;
+
 // ---------------------------------------------------------------------
 // Domain types
 // ---------------------------------------------------------------------
@@ -82,9 +84,13 @@ struct State {
     /// Number of inputs selected per pool.  Drives the fee computation.
     n_inputs: [u32; N_POOLS],
     /// Total ZIP 317 size of the transparent inputs selected, in bytes. The
-    /// transparent fee term is `ceil(t_in_size / 150)`, not the input count:
-    /// an uncompressed-key coin's spend is bigger than a compressed one's.
+    /// transparent fee term divides the size, not the input count: an
+    /// uncompressed-key coin's spend is bigger than a compressed one's.
     t_in_size: u64,
+    /// Number of P2PKH inputs selected: each counts 2 more bytes in v7.
+    legacy_inputs: u32,
+    /// A post-quantum coin is selected, which makes the transaction v7.
+    spends_post_quantum: bool,
     /// Number of Orchard inputs selected per asset. ZSA Orchard actions must
     /// pair spends and outputs within the same asset.
     orchard_asset_inputs: Vec<u32>,
@@ -106,6 +112,7 @@ struct Context<'a> {
     t_out_size: u64,   // ZIP 317 size of the fixed transparent outputs (bytes)
     orchard_asset_outputs: Vec<u32>, // fixed Orchard recipient outputs per asset
     f_unit: u64,       // COST_PER_ACTION (5000)
+    pricing: InputPricing, // how ZIP 317 prices the transparent inputs
     migration: bool,   // orchard fee = inputs+outputs instead of max
     recipient_pays_fee: bool,
     first_recipient_amount: u64,
@@ -175,7 +182,7 @@ impl BudgetTracker {
 /// ZSA bundles, whose spends and outputs must instead be paired per asset.
 #[allow(clippy::too_many_arguments)]
 fn compute_fee(
-    t_in_size: u64,
+    t_in_actions: u64,
     t_out_size: u64,
     n_inputs: &[u32; N_POOLS],
     n_outputs: &[u32; N_POOLS],
@@ -188,11 +195,11 @@ fn compute_fee(
     let mut n_outs = *n_outputs;
     n_outs[cp] = n_outs[cp].saturating_add(1); // ZEC change output
 
-    // Transparent: max(ceil(input bytes / 150), ceil(output bytes / 34)), no
-    // padding. Transparent change is always P2PKH.
+    // Transparent: max(input actions, ceil(output bytes / 34)), no padding.
+    // The input actions come from `InputPricing::input_actions`. Transparent
+    // change is always P2PKH.
     let t_change_size = if cp == 0 { super::fee::P2PKH_OUTPUT_SIZE } else { 0 };
-    let t = t_in_size
-        .div_ceil(super::fee::P2PKH_INPUT_SIZE)
+    let t = t_in_actions
         .max((t_out_size + t_change_size).div_ceil(super::fee::P2PKH_OUTPUT_SIZE));
 
     // Sapling: if any activity, max(inputs, outputs, 2)
@@ -311,7 +318,11 @@ fn adds_to_sapling(state: &State, ctx: &Context, change_pool: u8, change: u64, f
 
 fn fee_for_change_pool(state: &State, ctx: &Context, change_pool: u8) -> u64 {
     compute_fee(
-        state.t_in_size,
+        ctx.pricing.input_actions(
+            state.t_in_size,
+            state.legacy_inputs as u64,
+            state.spends_post_quantum,
+        ),
         ctx.t_out_size,
         &state.n_inputs,
         &ctx.n_outputs,
@@ -438,6 +449,8 @@ fn initial_state(ctx: &Context) -> State {
         orchard_asset_inputs: vec![0; ctx.n_assets as usize],
         tin: 0,
         t_in_size: 0,
+        legacy_inputs: 0,
+        spends_post_quantum: false,
         tout: ctx.output_amounts[0],
         selected: Vec::new(),
     }
@@ -452,6 +465,11 @@ fn apply(state: &State, note_idx: usize, note: &Note) -> State {
     if note.pool == 0 {
         child.t_in_size +=
             super::fee::transparent_input_size(note.post_quantum, note.uncompressed);
+        if note.post_quantum {
+            child.spends_post_quantum = true;
+        } else {
+            child.legacy_inputs = child.legacy_inputs.saturating_add(1);
+        }
     }
     if note.pool == 2 {
         child.orchard_asset_inputs[note.asset_index as usize] =
@@ -605,7 +623,8 @@ impl Ord for QueueItem {
 
 /// Select notes to cover `outputs`, minimizing privacy cost and then fee.
 ///
-/// `f_unit` is `COST_PER_ACTION` (5000). ZEC notes with `amount < f_unit`
+/// `f_unit` is `COST_PER_ACTION` (5000), and `pricing` how the transparent
+/// inputs are priced. ZEC notes with `amount < f_unit`
 /// are filtered out because they can never pay for their own marginal fee.
 /// ZSA notes are retained because their amounts are not denominated in
 /// zatoshis and cannot pay transaction fees.
@@ -619,6 +638,7 @@ pub(super) fn select_notes(
     notes: &[Note],
     outputs: &[Output],
     f_unit: u64,
+    pricing: InputPricing,
     migration: bool,
     recipient_pays_fee: bool,
     first_recipient_amount: u64,
@@ -699,6 +719,7 @@ pub(super) fn select_notes(
         t_out_size,
         orchard_asset_outputs,
         f_unit,
+        pricing,
         migration,
         recipient_pays_fee,
         first_recipient_amount,
@@ -942,7 +963,7 @@ mod tests {
 
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, f_unit, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Total input >= total output + fee
@@ -1000,7 +1021,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let sel = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, f_unit, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // Should only use the non-dust note
@@ -1035,7 +1056,7 @@ mod tests {
             t_size: P2PKH_OUTPUT_SIZE,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("sub-fee-unit ZSA note should remain selectable");
 
         assert!(sel
@@ -1081,7 +1102,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient has 200_000, fee will be well under that
-        let sel = select_notes(&notes, &outputs, f_unit, false, true, 200_000, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, f_unit, InputPricing::BEFORE_NU8, false, true, 200_000, ALL_CHANGE_POOLS, false)
             .expect("should find a feasible selection");
 
         // With recipient_pays_fee, target = output_sum (no fee added)
@@ -1139,7 +1160,7 @@ mod tests {
         let f_unit = 5_000u64;
 
         // First recipient only has 1_000 zats — fee will exceed that
-        let result = select_notes(&notes, &outputs, f_unit, false, true, 1_000, ALL_CHANGE_POOLS, false);
+        let result = select_notes(&notes, &outputs, f_unit, InputPricing::BEFORE_NU8, false, true, 1_000, ALL_CHANGE_POOLS, false);
         // Should still work if it can find a change pool where fee <= 1000,
         // but with 4 pools and enough notes the min fee is >= 10000.
         // This may or may not find a solution depending on fee structure.
@@ -1170,7 +1191,7 @@ mod tests {
         }];
         let f_unit = 5_000u64;
 
-        let result = select_notes(&notes, &outputs, f_unit, false, false, 0, ALL_CHANGE_POOLS, false);
+        let result = select_notes(&notes, &outputs, f_unit, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false);
         assert!(
             result.is_none(),
             "should return None for insufficient funds"
@@ -1208,7 +1229,7 @@ mod tests {
                 asset_index: 0,
                 t_size: P2PKH_OUTPUT_SIZE,
             }];
-            select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
+            select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
                 .expect("feasible")
                 .fee
         };
@@ -1248,6 +1269,7 @@ mod tests {
             t_out_size: 0,
             orchard_asset_outputs: vec![0, 1],
             f_unit: 5_000,
+            pricing: InputPricing::BEFORE_NU8,
             migration: false,
             recipient_pays_fee: false,
             first_recipient_amount: 0,
@@ -1262,6 +1284,8 @@ mod tests {
             orchard_asset_inputs: vec![2, 1],
             tin: 0,
             t_in_size: 0,
+            legacy_inputs: 0,
+            spends_post_quantum: false,
             tout: 0,
             selected: vec![],
         };
@@ -1305,7 +1329,7 @@ mod tests {
             t_size: P2PKH_OUTPUT_SIZE,
         }];
 
-        let selection = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
+        let selection = select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("ZSA transfer should be selectable");
 
         // One ZEC spend pairs with ZEC change. The ZSA spend needs one
@@ -1326,6 +1350,7 @@ mod tests {
             t_out_size: 2 * P2PKH_OUTPUT_SIZE,
             orchard_asset_outputs: vec![0],
             f_unit: 5_000,
+            pricing: InputPricing::BEFORE_NU8,
             migration: false,
             recipient_pays_fee: false,
             first_recipient_amount: 0,
@@ -1338,6 +1363,8 @@ mod tests {
             balance: [-40_000, 20_000, 0, 0],
             n_inputs: [2, 1, 0, 0],
             t_in_size: 2 * super::super::fee::P2PKH_INPUT_SIZE,
+            legacy_inputs: 2,
+            spends_post_quantum: false,
             orchard_asset_inputs: vec![0],
             tin: 80_000,
             tout: 40_000,
@@ -1366,6 +1393,7 @@ mod tests {
             t_out_size: 2 * P2PKH_OUTPUT_SIZE,
             orchard_asset_outputs: vec![0],
             f_unit: 5_000,
+            pricing: InputPricing::BEFORE_NU8,
             migration: false,
             recipient_pays_fee: false,
             first_recipient_amount: 0,
@@ -1378,6 +1406,8 @@ mod tests {
             balance: [-40_000, 20_000, 0, 0],
             n_inputs: [2, 1, 0, 0],
             t_in_size: 2 * super::super::fee::P2PKH_INPUT_SIZE,
+            legacy_inputs: 2,
+            spends_post_quantum: false,
             orchard_asset_inputs: vec![0],
             tin: 80_000,
             tout: 40_000,
@@ -1428,7 +1458,7 @@ mod tests {
             t_size: P2PKH_OUTPUT_SIZE,
         }];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("Orchard-only inputs should fund a Sapling output");
 
         assert!(
@@ -1476,7 +1506,7 @@ mod tests {
             },
         ];
 
-        let sel = select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false)
+        let sel = select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false)
             .expect("should fund both outputs");
 
         let total_input: u64 = sel.inputs.iter().map(|n| n.amount).sum();
@@ -1513,7 +1543,7 @@ mod tests {
             t_size: P2PKH_OUTPUT_SIZE,
         }];
 
-        assert!(select_notes(&notes, &outputs, 5_000, false, false, 0, ALL_CHANGE_POOLS, false).is_none());
+        assert!(select_notes(&notes, &outputs, 5_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, false).is_none());
     }
 
     fn zec(pool: u8, amount: u64) -> Note {
@@ -1559,7 +1589,7 @@ mod tests {
     #[test]
     fn a_closed_sapling_pool_takes_nothing_from_other_pools() {
         let select = |notes: &[Note], outputs: &[Output], closed| {
-            select_notes(notes, outputs, 1_000, false, false, 0, ALL_CHANGE_POOLS, closed)
+            select_notes(notes, outputs, 1_000, InputPricing::BEFORE_NU8, false, false, 0, ALL_CHANGE_POOLS, closed)
         };
         let outputs = [pay(1, 100_000)];
         for other in [0, 2, 3] {
@@ -1591,7 +1621,7 @@ mod tests {
         let notes = [zec(1, 100_000)];
         let outputs = [pay(1, 100_000)];
         let sel =
-            select_notes(&notes, &outputs, 1_000, false, true, 100_000, ALL_CHANGE_POOLS, true)
+            select_notes(&notes, &outputs, 1_000, InputPricing::BEFORE_NU8, false, true, 100_000, ALL_CHANGE_POOLS, true)
                 .unwrap();
         assert_eq!(sapling_deposit(&sel, &outputs, true), -(sel.fee as i64));
     }
@@ -1617,6 +1647,7 @@ mod tests {
                         &notes,
                         &outputs,
                         1_000,
+                        InputPricing::BEFORE_NU8,
                         false,
                         recipient_pays_fee,
                         90_000,

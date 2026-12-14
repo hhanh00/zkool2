@@ -219,7 +219,8 @@ pub async fn plan_sweep(
         height.saturating_add(1),
     )
     .await?;
-    let amount = max_spendable(connection, account, ALL_SHIELDED_POOLS, dust).await?;
+    let pq_dust = crate::pay::fee::pq_dust(network, height, dust);
+    let amount = max_spendable(connection, account, ALL_SHIELDED_POOLS, dust, pq_dust).await?;
     if amount == 0 {
         bail!("nothing to sweep: the account has no spendable balance");
     }
@@ -426,11 +427,11 @@ mod tests {
         add_note(&mut db, legacy, 0, 7_000, false).await; // transparent: not in a sweep
         add_note(&mut db, legacy, 2, 9_000, true).await; // locked
         assert_eq!(
-            max_spendable(&mut db, legacy, ALL_SHIELDED_POOLS, DUST).await.unwrap(),
+            max_spendable(&mut db, legacy, ALL_SHIELDED_POOLS, DUST, 50 * DUST).await.unwrap(),
             25_000
         );
         assert_eq!(
-            max_spendable(&mut db, legacy, crate::pay::pool::ALL_POOLS, DUST).await.unwrap(),
+            max_spendable(&mut db, legacy, crate::pay::pool::ALL_POOLS, DUST, 50 * DUST).await.unwrap(),
             32_000,
             "the send page's Max counts transparent too, never dust"
         );
