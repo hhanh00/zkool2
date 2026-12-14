@@ -1,6 +1,20 @@
 # Changelog
 
 
+## [6.40.0-rc.2](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.1...zkool-v6.40.0-rc.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **account:** one pool segment for the shared Orchard/Ironwood key on New Account ([#1742](https://github.com/hhanh00/zkool2/issues/1742)) ([fa6b15b](https://github.com/hhanh00/zkool2/commit/fa6b15b5f4c3e7d7e5330382a36db2ce45e541d5)), closes [#1741](https://github.com/hhanh00/zkool2/issues/1741)
+* **fee:** price transparent inputs with ZIP 317 Revision 3 from NU8 ([#1746](https://github.com/hhanh00/zkool2/issues/1746)) ([3ad6f5c](https://github.com/hhanh00/zkool2/commit/3ad6f5cb1f76724b739413326414fd008ebcc53b))
+* **mempool:** notify listeners when a transaction arrives ([#1747](https://github.com/hhanh00/zkool2/issues/1747)) ([8a1f61d](https://github.com/hhanh00/zkool2/commit/8a1f61da64081aa1ec1f6d9649a212616c96d2b9)), closes [#1738](https://github.com/hhanh00/zkool2/issues/1738)
+* **pay:** build transactions for the block after the tip ([12ca42c](https://github.com/hhanh00/zkool2/commit/12ca42c9b295784f4cd740f58a999a51412c17ef)), closes [#1739](https://github.com/hhanh00/zkool2/issues/1739)
+* **pay:** pay transparent-only unified addresses ([e010165](https://github.com/hhanh00/zkool2/commit/e010165096ae91ebcb7e8ea8681c5e1c6dae0df4)), closes [#1733](https://github.com/hhanh00/zkool2/issues/1733)
+* **pay:** reject a pool hint the address cannot receive ([ee22d6d](https://github.com/hhanh00/zkool2/commit/ee22d6d7d055a47584cd8d8e7e832373a87b3357))
+* **pay:** send transparent change to the PQ address when a PQ coin is spent ([#1748](https://github.com/hhanh00/zkool2/issues/1748)) ([fa3e04e](https://github.com/hhanh00/zkool2/commit/fa3e04e7317e9683d64608294231d64b9caf3dd5)), closes [#1737](https://github.com/hhanh00/zkool2/issues/1737)
+* **ui:** re-evaluate the upgrade checks as the wallet syncs ([9cb415d](https://github.com/hhanh00/zkool2/commit/9cb415d820a38ebc497358a4db66b4069d2ee386)), closes [#1740](https://github.com/hhanh00/zkool2/issues/1740)
+
 ## [6.40.0-rc.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc...zkool-v6.40.0-rc.1) (2026-12-12)
 
 
