@@ -1,9 +1,13 @@
 use anyhow::Result;
 use sqlx::SqliteConnection;
-use zcash_primitives::transaction::fees::zip317::{
-    FeeRule, GRACE_ACTIONS, P2PKH_STANDARD_INPUT_SIZE, P2PKH_STANDARD_OUTPUT_SIZE,
+use zcash_primitives::transaction::fees::{
+    transparent::InputSize,
+    zip317::{self, GRACE_ACTIONS, P2PKH_STANDARD_OUTPUT_SIZE},
 };
-use zcash_protocol::value::Zatoshis;
+use zcash_protocol::{
+    consensus::{BlockHeight, NetworkUpgrade, Parameters},
+    value::Zatoshis,
+};
 
 use crate::api::coin::Network;
 
@@ -73,16 +77,141 @@ pub async fn resolve_cost_per_action(
 }
 
 /// The fee rule the builder checks a plan against: ZIP 317 with the marginal
-/// fee the plan was priced at. The builder requires the plan's fee to match
-/// this rule exactly, so it must be built from the same `cost_per_action`.
-pub fn fee_rule(cost_per_action: u64) -> FeeRule {
-    FeeRule::non_standard(
-        Zatoshis::const_from_u64(cost_per_action),
-        GRACE_ACTIONS,
-        P2PKH_STANDARD_INPUT_SIZE,
-        P2PKH_STANDARD_OUTPUT_SIZE,
-    )
-    .expect("standard P2PKH sizes are non-zero")
+/// fee the plan was priced at, and the transparent input pricing of
+/// [`InputPricing`]. The builder requires the plan's fee to match this rule
+/// exactly, so it must be built from the same `cost_per_action`, and
+/// `v7_legacy_inputs` must be the number of P2PKH inputs when the
+/// transaction is v7, and 0 otherwise.
+pub fn fee_rule(cost_per_action: u64, v7_legacy_inputs: usize) -> FeeRule {
+    FeeRule {
+        cost_per_action,
+        v7_legacy_inputs,
+    }
+}
+
+/// ZIP 317 as zebra 8.0.0-rc.1 enforces it (#1736): the library's rule, with
+/// 160 bytes of transparent input per action from NU8, and the 2-byte
+/// `TransparentSighashInfo` of each legacy input of a v7 transaction counted.
+/// The builder's input sizes leave those 2 bytes out.
+pub struct FeeRule {
+    cost_per_action: u64,
+    v7_legacy_inputs: usize,
+}
+
+impl zcash_primitives::transaction::fees::FeeRule for FeeRule {
+    type Error = <zip317::FeeRule as zcash_primitives::transaction::fees::FeeRule>::Error;
+
+    fn fee_required<P: Parameters>(
+        &self,
+        params: &P,
+        target_height: BlockHeight,
+        transparent_input_sizes: impl IntoIterator<Item = InputSize>,
+        transparent_output_sizes: impl IntoIterator<Item = usize>,
+        sapling_input_count: usize,
+        sapling_output_count: usize,
+        orchard_action_count: usize,
+        ironwood_action_count: usize,
+    ) -> std::result::Result<Zatoshis, Self::Error> {
+        let rule = zip317::FeeRule::non_standard(
+            Zatoshis::const_from_u64(self.cost_per_action),
+            GRACE_ACTIONS,
+            input_bytes_per_action(params, target_height) as usize,
+            P2PKH_STANDARD_OUTPUT_SIZE,
+        )
+        .expect("the input and output sizes are non-zero");
+        // ZIP 317 sums the input sizes before dividing, so the sighash info
+        // bytes can be counted as one more input of their total size.
+        let sighash_info = V7_SIGHASH_INFO_SIZE as usize * self.v7_legacy_inputs;
+        let sighash_info = (sighash_info > 0).then_some(InputSize::Known(sighash_info));
+        rule.fee_required(
+            params,
+            target_height,
+            transparent_input_sizes.into_iter().chain(sighash_info),
+            transparent_output_sizes,
+            sapling_input_count,
+            sapling_output_count,
+            orchard_action_count,
+            ironwood_action_count,
+        )
+    }
+}
+
+/// Bytes of transparent input ZIP 317 counts as one logical action before
+/// NU8 (`p2pkh_standard_input_size`).
+pub const INPUT_BYTES_PER_ACTION: u64 = 150;
+
+/// Bytes of transparent input ZIP 317 Revision 3 counts as one logical
+/// action from NU8, for transactions of every version.
+pub const NU8_INPUT_BYTES_PER_ACTION: u64 = 160;
+
+/// Size of the `TransparentSighashInfo` a v7 transaction carries for each
+/// legacy (P2PKH) input (ZIP 248), which ZIP 317 counts with the input. A
+/// post-quantum input's size already holds it.
+pub const V7_SIGHASH_INFO_SIZE: u64 = 2;
+
+/// Bytes of transparent input per logical action in a transaction for
+/// `height`: 160 once NU8 is active there, 150 before.
+pub fn input_bytes_per_action<P: Parameters>(params: &P, height: BlockHeight) -> u64 {
+    if params.is_nu_active(NetworkUpgrade::Nu8, height) {
+        NU8_INPUT_BYTES_PER_ACTION
+    } else {
+        INPUT_BYTES_PER_ACTION
+    }
+}
+
+/// How ZIP 317 prices the transparent inputs of one transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputPricing {
+    /// Bytes of transparent input per logical action: see
+    /// [`input_bytes_per_action`].
+    pub bytes_per_action: u64,
+    /// The transaction is v7 whatever coins it spends: v7 was asked for, or
+    /// an output is post-quantum. Spending a post-quantum coin also makes it
+    /// v7.
+    pub v7: bool,
+}
+
+impl InputPricing {
+    /// The pricing before NU8: 150 bytes per action, and no v7.
+    pub const BEFORE_NU8: Self = Self {
+        bytes_per_action: INPUT_BYTES_PER_ACTION,
+        v7: false,
+    };
+
+    /// The pricing of a transaction for `height`, v7 already when `v7`.
+    pub fn at<P: Parameters>(params: &P, height: u32, v7: bool) -> Self {
+        Self {
+            bytes_per_action: input_bytes_per_action(params, BlockHeight::from_u32(height)),
+            v7,
+        }
+    }
+
+    /// Logical actions for transparent inputs of `size` bytes in all,
+    /// `legacy` of them P2PKH, when the transaction spends post-quantum coins
+    /// or not. In a v7 transaction each P2PKH input counts
+    /// [`V7_SIGHASH_INFO_SIZE`] more bytes.
+    pub fn input_actions(&self, size: u64, legacy: u64, spends_post_quantum: bool) -> u64 {
+        let sighash_info = if self.v7 || spends_post_quantum {
+            V7_SIGHASH_INFO_SIZE * legacy
+        } else {
+            0
+        };
+        (size + sighash_info).div_ceil(self.bytes_per_action)
+    }
+
+    /// Logical actions one post-quantum input costs on its own: 50 from NU8,
+    /// 53 before. A coin worth less than that many actions' fee cannot pay
+    /// for its own spend.
+    pub fn pq_input_actions(&self) -> u64 {
+        PQ_INPUT_SIZE.div_ceil(self.bytes_per_action)
+    }
+}
+
+/// The value below which a post-quantum coin cannot pay for its own spend in
+/// a transaction for `height`: [`InputPricing::pq_input_actions`] actions at
+/// `cost_per_action`.
+pub fn pq_dust<P: Parameters>(params: &P, height: u32, cost_per_action: u64) -> u64 {
+    InputPricing::at(params, height, true).pq_input_actions() * cost_per_action
 }
 
 /// ZIP 317 size of a P2PKH input spending a compressed-key coin: the standard
@@ -102,10 +231,6 @@ pub const P2PKH_OUTPUT_SIZE: u64 = P2PKH_STANDARD_OUTPUT_SIZE as u64;
 /// key (ZIP 273): its 7,812-byte signature and the key's script, as the
 /// builder prices it.
 pub const PQ_INPUT_SIZE: u64 = 7_903;
-
-/// Logical actions one post-quantum input costs on its own. A coin worth
-/// less than that many actions' fee cannot pay for its own spend.
-pub const PQ_INPUT_ACTIONS: u64 = PQ_INPUT_SIZE.div_ceil(P2PKH_INPUT_SIZE);
 
 /// The most post-quantum coins one transaction spends. A transaction may be
 /// at most 320,000 bytes: 38 of these inputs take 300,314 bytes, which leaves
@@ -143,10 +268,16 @@ pub struct FeeManager {
     pub cost_per_action: u64,
     pub num_inputs: [u8; 4],
     pub num_outputs: [u8; 4],
+    /// How the transparent inputs are priced: see [`InputPricing`].
+    pub pricing: InputPricing,
     /// Total ZIP 317 size of the transparent inputs, in bytes. ZIP 317 prices
-    /// transparent inputs by size (`ceil(t_in_size / 150)` actions), not by
-    /// count: a coin held by an uncompressed key takes a bigger `scriptSig`.
+    /// transparent inputs by size, not by count: a coin held by an
+    /// uncompressed key takes a bigger `scriptSig`.
     pub t_in_size: u64,
+    /// Number of P2PKH inputs: each counts 2 more bytes in a v7 transaction.
+    pub legacy_inputs: u64,
+    /// A post-quantum coin is spent, which makes the transaction v7.
+    pub spends_post_quantum: bool,
     /// Total ZIP 317 size of the transparent outputs, in bytes. They are also
     /// priced by size (`ceil(t_out_size / 34)` actions): a post-quantum output
     /// is bigger than a P2PKH one, and a P2SH one is smaller.
@@ -161,13 +292,17 @@ pub struct FeeManager {
 }
 
 impl FeeManager {
-    /// An empty fee manager pricing actions at `cost_per_action`.
-    pub fn new(cost_per_action: u64) -> Self {
+    /// An empty fee manager pricing actions at `cost_per_action`, and
+    /// transparent inputs by `pricing`.
+    pub fn new(cost_per_action: u64, pricing: InputPricing) -> Self {
         Self {
             cost_per_action,
             num_inputs: [0; 4],
             num_outputs: [0; 4],
+            pricing,
             t_in_size: 0,
+            legacy_inputs: 0,
+            spends_post_quantum: false,
             t_out_size: 0,
             issuance_actions: 0,
             migration: false,
@@ -183,17 +318,23 @@ impl FeeManager {
         }
     }
 
-    // Add a transparent input, priced by the key encoding its coin commits to.
+    // Add a P2PKH input, priced by the key encoding its coin commits to.
     pub fn add_transparent_input(&mut self, uncompressed: bool) {
         self.add_transparent_input_size(if uncompressed {
             P2PKH_UNCOMPRESSED_INPUT_SIZE
         } else {
             P2PKH_INPUT_SIZE
         });
+        self.legacy_inputs += 1;
     }
 
-    /// Add a transparent input of `size` bytes.
-    pub fn add_transparent_input_size(&mut self, size: u64) {
+    /// Add a post-quantum input of `size` bytes.
+    pub fn add_pq_input(&mut self, size: u64) {
+        self.add_transparent_input_size(size);
+        self.spends_post_quantum = true;
+    }
+
+    fn add_transparent_input_size(&mut self, size: u64) {
         self.num_inputs[0] = self.num_inputs[0].saturating_add(1);
         self.t_in_size += size;
     }
@@ -223,8 +364,8 @@ impl FeeManager {
     // Return the current amount of fees
     pub fn fee(&self) -> u64 {
         let t = self
-            .t_in_size
-            .div_ceil(P2PKH_INPUT_SIZE)
+            .pricing
+            .input_actions(self.t_in_size, self.legacy_inputs, self.spends_post_quantum)
             .max(self.t_out_size.div_ceil(P2PKH_OUTPUT_SIZE));
         let s = if self.num_inputs[1] > 0 || self.num_outputs[1] > 0 {
             // if any sapling, # bundle outputs = max(2, # outputs)
@@ -338,7 +479,8 @@ mod tests {
     }
 
     /// A post-quantum input is priced the way the builder prices it, which
-    /// is 53 logical actions, and 38 of them fit in a transaction.
+    /// is 53 logical actions before NU8 and 50 from it, and 38 of them fit
+    /// in a transaction.
     #[test]
     fn the_post_quantum_input_size_matches_the_builder() {
         use zcash_transparent::{
@@ -358,7 +500,9 @@ mod tests {
             InputView::serialized_size(&input),
             InputSize::Known(PQ_INPUT_SIZE as usize)
         );
-        assert_eq!(PQ_INPUT_ACTIONS, 53);
+        assert_eq!(InputPricing::BEFORE_NU8.pq_input_actions(), 53);
+        let nu8 = InputPricing { bytes_per_action: NU8_INPUT_BYTES_PER_ACTION, v7: true };
+        assert_eq!(nu8.pq_input_actions(), 50);
         assert!(PQ_INPUT_SIZE * MAX_PQ_INPUTS as u64 <= 300_400);
     }
 
@@ -367,7 +511,7 @@ mod tests {
     #[test]
     fn uncompressed_inputs_are_priced_by_size() {
         let fee = |n: usize| {
-            let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION);
+            let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION, InputPricing::BEFORE_NU8);
             for _ in 0..n {
                 fm.add_transparent_input(true);
             }
@@ -379,7 +523,7 @@ mod tests {
         assert_eq!(fee(5), 7 * LEGACY_COST_PER_ACTION);
 
         // Compressed-key inputs stay one action each.
-        let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION);
+        let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION, InputPricing::BEFORE_NU8);
         for _ in 0..3 {
             fm.add_input(0);
         }
@@ -392,7 +536,7 @@ mod tests {
     #[test]
     fn transparent_outputs_are_priced_by_size() {
         let fee = |sizes: &[u64]| {
-            let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION);
+            let mut fm = FeeManager::new(LEGACY_COST_PER_ACTION, InputPricing::BEFORE_NU8);
             for size in sizes {
                 fm.add_transparent_output(*size);
             }
@@ -413,7 +557,7 @@ mod tests {
     #[test]
     fn fee_follows_the_marginal_fee() {
         let fee = |cost| {
-            let mut fm = FeeManager::new(cost);
+            let mut fm = FeeManager::new(cost, InputPricing::BEFORE_NU8);
             fm.add_input(2);
             fm.add_output(2);
             fm.add_output(2);
@@ -452,7 +596,7 @@ mod tests {
     fn fee_rule_matches_the_fee_manager() {
         use zcash_primitives::transaction::fees::FeeRule as _;
         for cost in [LEGACY_COST_PER_ACTION, REDUCED_COST_PER_ACTION] {
-            let rule = fee_rule(cost);
+            let rule = fee_rule(cost, 0);
             let required = rule
                 .fee_required(
                     &Network::Main,
@@ -465,12 +609,125 @@ mod tests {
                     0,
                 )
                 .unwrap();
-            let mut fm = FeeManager::new(cost);
+            let mut fm = FeeManager::new(cost, InputPricing::BEFORE_NU8);
             fm.add_input(2);
             fm.add_output(2);
             fm.add_output(2);
             assert_eq!(required.into_u64(), fm.fee());
         }
+    }
+
+    /// Regtest activates NU8 at height 350.
+    const REGTEST_NU8: u32 = 350;
+
+    /// The fees the builder's rule and the fee manager ask, at 1,000 per
+    /// action, for transparent inputs (`compressed` and `uncompressed`
+    /// P2PKH, `pq` post-quantum), one P2PKH output and two Ironwood
+    /// actions, in a transaction for regtest `height`, v7 when `v7` or
+    /// when it spends a post-quantum coin.
+    fn rule_and_manager(
+        height: u32,
+        compressed: usize,
+        uncompressed: usize,
+        pq: usize,
+        v7: bool,
+    ) -> (u64, u64) {
+        use zcash_primitives::transaction::fees::FeeRule as _;
+        let regtest = crate::api::coin::network_for_coin(2);
+        let cost = REDUCED_COST_PER_ACTION;
+        let is_v7 = v7 || pq > 0;
+        let sizes = std::iter::repeat_n(P2PKH_INPUT_SIZE, compressed)
+            .chain(std::iter::repeat_n(P2PKH_UNCOMPRESSED_INPUT_SIZE, uncompressed))
+            .chain(std::iter::repeat_n(PQ_INPUT_SIZE, pq))
+            .map(|size| InputSize::Known(size as usize));
+        let legacy = if is_v7 { compressed + uncompressed } else { 0 };
+        let rule = fee_rule(cost, legacy)
+            .fee_required(
+                &regtest,
+                zcash_protocol::consensus::BlockHeight::from_u32(height),
+                sizes,
+                [P2PKH_OUTPUT_SIZE as usize],
+                0,
+                0,
+                0,
+                2,
+            )
+            .unwrap()
+            .into_u64();
+
+        let mut fm = FeeManager::new(cost, InputPricing::at(&regtest, height, v7));
+        for _ in 0..compressed {
+            fm.add_transparent_input(false);
+        }
+        for _ in 0..uncompressed {
+            fm.add_transparent_input(true);
+        }
+        for _ in 0..pq {
+            fm.add_pq_input(PQ_INPUT_SIZE);
+        }
+        fm.add_output(0);
+        fm.add_output(3);
+        (rule, fm.fee())
+    }
+
+    /// The builder's rule and the planner's pricing agree on ZIP 317
+    /// Revision 3 from NU8, and on the old rule before it (#1736).
+    #[test]
+    fn revision_3_prices_transparent_inputs_from_nu8() {
+        let at = REGTEST_NU8;
+        let before = REGTEST_NU8 - 1;
+        // (height, compressed, uncompressed, pq, v7, actions with the two
+        // Ironwood ones)
+        let cases = [
+            // The Testnet transaction of #1736: one post-quantum coin.
+            (at, 0, 0, 1, true, 50 + 2),
+            (before, 0, 0, 1, true, 53 + 2),
+            // 16 compressed-key coins: 2,400 bytes, 2,432 in v7.
+            (at, 16, 0, 0, false, 15 + 2),
+            (at, 16, 0, 0, true, 16 + 2),
+            (before, 16, 0, 0, false, 16 + 2),
+            // One uncompressed-key coin in v7: 183 bytes.
+            (at, 0, 1, 0, true, 2 + 2),
+            // P2PKH coins beside a post-quantum one count their 2 bytes:
+            // 7 × 152 + 7,903 = 8,967 bytes, 57 actions where 7 × 150 would
+            // be 56.
+            (at, 7, 0, 1, false, 57 + 2),
+        ];
+        for (height, compressed, uncompressed, pq, v7, actions) in cases {
+            let (rule, manager) = rule_and_manager(height, compressed, uncompressed, pq, v7);
+            let case = format!("@{height}: {compressed}+{uncompressed}+{pq}pq v7={v7}");
+            assert_eq!(rule, manager, "{case}");
+            assert_eq!(rule, actions * REDUCED_COST_PER_ACTION, "{case}");
+        }
+    }
+
+    /// Before NU8 nothing changes: 150 bytes per action, 53 for a
+    /// post-quantum input.
+    #[test]
+    fn inputs_are_priced_as_before_until_nu8() {
+        let regtest = crate::api::coin::network_for_coin(2);
+        assert_eq!(InputPricing::at(&Network::Main, 3_000_000, false), InputPricing::BEFORE_NU8);
+        assert_eq!(
+            InputPricing::at(&regtest, REGTEST_NU8 - 1, false),
+            InputPricing::BEFORE_NU8
+        );
+        assert_eq!(
+            InputPricing::at(&regtest, REGTEST_NU8, false).bytes_per_action,
+            NU8_INPUT_BYTES_PER_ACTION
+        );
+        // The ZSA regtest has no NU8.
+        let zsa = crate::api::coin::network_for_coin(3);
+        assert_eq!(InputPricing::at(&zsa, u32::MAX, false), InputPricing::BEFORE_NU8);
+    }
+
+    /// A post-quantum coin is dust below the fee of its own spend: 50
+    /// actions from NU8, 53 before.
+    #[test]
+    fn the_post_quantum_dust_follows_the_divisor() {
+        let regtest = crate::api::coin::network_for_coin(2);
+        let cost = REDUCED_COST_PER_ACTION;
+        assert_eq!(pq_dust(&regtest, REGTEST_NU8 - 1, cost), 53 * cost);
+        assert_eq!(pq_dust(&regtest, REGTEST_NU8, cost), 50 * cost);
     }
 
     #[test]
