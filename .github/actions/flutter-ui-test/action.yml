@@ -17,7 +17,7 @@ inputs:
   flutter-version:
     description: Flutter git tag
     required: false
-    default: 3.47.4
+    default: 3.50.1
 
 runs:
   using: composite
