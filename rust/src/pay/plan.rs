@@ -1243,12 +1243,20 @@ pub(crate) fn assemble_pczt(
             .clone()
             .unwrap_or_else(|| change_address.clone());
         match change_pool {
-            0 => {
-                let to = get_transparent_address(network, &change_addr)?;
-                builder
+            // Post-quantum when the transaction spends a post-quantum coin
+            // (see `SpendMaterial::transparent_change_address`).
+            0 => match get_transparent_receiver(network, &change_addr)? {
+                TransparentReceiver::Legacy(to) => builder
                     .add_transparent_output(&to, Zatoshis::const_from_u64(change))
-                    .map_err(|e: zcash_transparent::builder::Error| anyhow!(e))?;
-            }
+                    .map_err(|e: zcash_transparent::builder::Error| anyhow!(e))?,
+                TransparentReceiver::PqP2sh(to) => {
+                    builder.add_transparent_pq_output(pq_output(
+                        &to,
+                        Zatoshis::const_from_u64(change),
+                    ));
+                    pq_addresses.push(change_addr);
+                }
+            },
             1 => {
                 let to = get_sapling_address(network, &change_addr)?;
                 builder.add_sapling_output::<Infallible>(
@@ -1904,6 +1912,14 @@ pub(crate) mod tests {
             TransparentAddress::PublicKeyHash([5u8; 20]).encode(network)
         }
 
+        /// The post-quantum address the loader gives for transparent change
+        /// when a post-quantum coin is spent.
+        fn pq_change_address(network: &Network) -> String {
+            use zcash_address::unified::PqScheme;
+            let receiver = PqP2shReceiver::from_parts(PqScheme::BONSAI, [3; 32]);
+            UnifiedAddress::from_pq_p2sh_receiver(None, receiver, None, None).encode(network)
+        }
+
         /// One transparent coin paying one transparent recipient, with
         /// transparent change.
         fn transparent_plan(network: &Network, height: u32) -> PlanOutputs {
@@ -2080,6 +2096,7 @@ pub(crate) mod tests {
                 amount: COIN,
                 public_key: PqPublicKey::from_bytes(public_key).unwrap(),
             });
+            m.transparent_change_address = Some(pq_change_address(&n));
             assemble_pczt(&n, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA).unwrap()
         }
 
@@ -2232,6 +2249,7 @@ pub(crate) mod tests {
                 amount: PQ,
                 public_key: PqPublicKey::from_bytes(&[7; 40]).unwrap(),
             });
+            m.transparent_change_address = Some(pq_change_address(&net));
             // Six P2PKH coins and the post-quantum one fall short.
             let plan = plan_outputs(PlanInputs {
                 network: &net,
@@ -2255,6 +2273,145 @@ pub(crate) mod tests {
             assert_eq!(plan.fee, 57 * REDUCED_COST_PER_ACTION);
             assemble_pczt(&net, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
                 .unwrap();
+        }
+
+        /// Pays `recipients` at height 360 from `legacy` P2PKH coins and,
+        /// with `post_quantum`, one post-quantum coin, with the change
+        /// address the loader picks for them. Every coin must be spent.
+        /// Returns the plan's change and fee, and the built package.
+        fn change_package(
+            legacy: &[u64],
+            post_quantum: Option<u64>,
+            recipients: Vec<Recipient>,
+        ) -> (u64, u64, PcztPackage) {
+            use crate::pay::fee::REDUCED_COST_PER_ACTION;
+            let net = regtest();
+            let note = |id: u32, amount: u64, post_quantum: bool| InputNote {
+                id,
+                height: 100,
+                amount,
+                remaining: amount,
+                pool: 0,
+                id_asset: None,
+                asset_base: vec![],
+                taddress: Some(if post_quantum { 2 } else { 1 }),
+                uncompressed: false,
+                post_quantum,
+            };
+            let mut input_pools = vec![vec![]; NUM_POOLS];
+            let mut m = material(&net, true);
+            m.transparent.clear();
+            for (i, &amount) in legacy.iter().enumerate() {
+                input_pools[0].push(note(i as u32 + 1, amount, false));
+                m.transparent.push(Utxo {
+                    outpoint: OutPoint::new([7u8; 32], i as u32),
+                    amount,
+                    ..utxo(&net)
+                });
+            }
+            if let Some(amount) = post_quantum {
+                input_pools[0].push(note(100, amount, true));
+                m.post_quantum.push(PqUtxo {
+                    outpoint: OutPoint::new([9u8; 32], 0),
+                    amount,
+                    public_key: PqPublicKey::from_bytes(&[7; 40]).unwrap(),
+                });
+                m.transparent_change_address = Some(pq_change_address(&net));
+            }
+            let plan = plan_outputs(PlanInputs {
+                network: &net,
+                height: 360,
+                cost_per_action: REDUCED_COST_PER_ACTION,
+                input_pools,
+                request: PaymentRequest {
+                    recipients,
+                    src_pools: ALL_POOLS,
+                    ..Default::default()
+                },
+                mode: PlanMode::Standard,
+            })
+            .unwrap();
+            let coins = legacy.len() + post_quantum.iter().count();
+            assert_eq!(
+                plan.input_pools[0].iter().filter(|n| n.is_used()).count(),
+                coins
+            );
+            assert_eq!(plan.change_pool, 0, "transparent change expected");
+            let (change, fee) = (plan.change, plan.fee);
+            let package = assemble_pczt(
+                &net,
+                360,
+                plan,
+                &m,
+                None,
+                None,
+                BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
+            )
+            .unwrap();
+            (change, fee, package)
+        }
+
+        fn pay(amount: u64) -> Vec<Recipient> {
+            vec![Recipient {
+                address: recipient_address(&regtest()),
+                amount,
+                ..Recipient::default()
+            }]
+        }
+
+        /// The change of a payment spending a post-quantum coin, alone or
+        /// beside a P2PKH one, is a post-quantum output; with P2PKH coins
+        /// only, a P2PKH one (#1737). The builder takes the plan's fee, which
+        /// it refuses unless exactly its own.
+        #[test]
+        fn transparent_change_is_post_quantum_when_a_post_quantum_coin_is_spent() {
+            use crate::pay::TxPlan;
+            let net = regtest();
+            let cases = [
+                (vec![], Some(COIN), pay(PAID), pq_change_address(&net)),
+                (vec![PAID], Some(COIN), pay(COIN), pq_change_address(&net)),
+                (vec![COIN], None, pay(PAID), change_address(&net)),
+            ];
+            for (legacy, post_quantum, recipients, expected) in cases {
+                let (change, _, package) = change_package(&legacy, post_quantum, recipients);
+                let pczt = Pczt::parse(&package.pczt).unwrap();
+                let bundle = pczt.transparent();
+                let post_quantum_change = post_quantum.is_some();
+                assert_eq!(bundle.pq_outputs().len(), post_quantum_change as usize);
+                // The recipient's P2PKH output, and the change if it is P2PKH.
+                assert_eq!(bundle.outputs().len(), 2 - post_quantum_change as usize);
+                let shown = TxPlan::from_package(&net, &package).unwrap();
+                let shown_change: Vec<_> = shown
+                    .outputs
+                    .iter()
+                    .filter(|o| o.address == expected)
+                    .collect();
+                assert_eq!(shown_change.len(), 1, "{legacy:?} {post_quantum:?}");
+                assert_eq!((shown_change[0].pool, shown_change[0].amount), (0, change));
+            }
+        }
+
+        /// The post-quantum change is priced at its 42 bytes. Beside 49 P2PKH
+        /// outputs, 1,708 bytes are 51 actions, one more than the 50 of the
+        /// post-quantum input and of 50 P2PKH outputs.
+        #[test]
+        fn a_post_quantum_change_is_priced_at_its_size() {
+            use crate::pay::fee::{PQ_OUTPUT_SIZE, REDUCED_COST_PER_ACTION};
+            let pq = PqP2shReceiver::from_parts(zcash_address::unified::PqScheme::BONSAI, [3; 32]);
+            assert_eq!(
+                transparent_output_size(&TransparentReceiver::PqP2sh(pq)),
+                PQ_OUTPUT_SIZE
+            );
+            let recipients = vec![
+                Recipient {
+                    address: recipient_address(&regtest()),
+                    amount: 10_000,
+                    ..Recipient::default()
+                };
+                49
+            ];
+            let (_, fee, _) = change_package(&[], Some(COIN), recipients);
+            assert_eq!(fee, 51 * REDUCED_COST_PER_ACTION);
         }
 
         /// Version and consensus branch follow the height, and v7 is only

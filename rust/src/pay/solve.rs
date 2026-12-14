@@ -187,6 +187,7 @@ fn compute_fee(
     n_inputs: &[u32; N_POOLS],
     n_outputs: &[u32; N_POOLS],
     change_pool: u8,
+    spends_post_quantum: bool,
     f_unit: u64,
     migration: bool,
     orchard_actions: Option<u64>,
@@ -197,8 +198,12 @@ fn compute_fee(
 
     // Transparent: max(input actions, ceil(output bytes / 34)), no padding.
     // The input actions come from `InputPricing::input_actions`. Transparent
-    // change is always P2PKH.
-    let t_change_size = if cp == 0 { super::fee::P2PKH_OUTPUT_SIZE } else { 0 };
+    // change is post-quantum when a post-quantum coin is spent, else P2PKH.
+    let t_change_size = match (cp, spends_post_quantum) {
+        (0, true) => super::fee::PQ_OUTPUT_SIZE,
+        (0, false) => super::fee::P2PKH_OUTPUT_SIZE,
+        _ => 0,
+    };
     let t = t_in_actions
         .max((t_out_size + t_change_size).div_ceil(super::fee::P2PKH_OUTPUT_SIZE));
 
@@ -327,6 +332,7 @@ fn fee_for_change_pool(state: &State, ctx: &Context, change_pool: u8) -> u64 {
         &state.n_inputs,
         &ctx.n_outputs,
         change_pool,
+        state.spends_post_quantum,
         ctx.f_unit,
         ctx.migration,
         zsa_orchard_actions(state, ctx, change_pool),
@@ -1247,12 +1253,40 @@ mod tests {
         // Total logical = max(2+3,2) = 5, fee = 25000
         let n_inputs: [u32; 4] = [0, 2, 1, 0];
         let n_outputs: [u32; 4] = [0, 1, 2, 0];
-        let fee = compute_fee(0, 0, &n_inputs, &n_outputs, 2, 5_000, false, None);
+        let fee = compute_fee(0, 0, &n_inputs, &n_outputs, 2, false, 5_000, false, None);
         // With change in pool 2: n_outputs[2] becomes 3
         // Sapling: max(2,1,2) = 2
         // Orchard: max(1,3,2) = 3
         // Total: max(5, 2) = 5, fee = 25000
         assert_eq!(fee, 25_000);
+    }
+
+    /// Transparent change is a 42-byte post-quantum output when a
+    /// post-quantum coin is spent, a 34-byte P2PKH one otherwise (#1737):
+    /// beside 16 P2PKH outputs, 586 bytes are 18 actions, 578 are 17.
+    #[test]
+    fn transparent_change_is_priced_as_post_quantum_when_a_post_quantum_coin_is_spent() {
+        use crate::pay::fee::{P2PKH_OUTPUT_SIZE, PQ_OUTPUT_SIZE};
+        let none = [0u32; 4];
+        let fee = |change_pool, spends_post_quantum| {
+            compute_fee(
+                0,
+                16 * P2PKH_OUTPUT_SIZE,
+                &none,
+                &none,
+                change_pool,
+                spends_post_quantum,
+                1,
+                false,
+                None,
+            )
+        };
+        assert_eq!(16 * P2PKH_OUTPUT_SIZE + PQ_OUTPUT_SIZE, 586);
+        assert_eq!(fee(0, true), 18);
+        assert_eq!(fee(0, false), 17);
+        // Shielded change is not transparent: 16 actions, and 2 for Ironwood.
+        assert_eq!(fee(3, true), 18);
+        assert_eq!(fee(3, false), 18);
     }
 
     #[test]

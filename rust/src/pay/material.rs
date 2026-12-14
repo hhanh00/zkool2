@@ -21,7 +21,8 @@ use zcash_transparent::bundle::OutPoint;
 use crate::{
     account::{
         get_account_full_address, get_orchard_note, get_orchard_sk, get_orchard_vk,
-        get_sapling_note, get_sapling_sk, get_sapling_vk, transparent_change_address,
+        get_sapling_note, get_sapling_sk, get_sapling_vk, pq_change_address,
+        transparent_change_address,
     },
     api::coin::Network,
     db::{get_account_dindex, get_account_hw, select_account_transparent},
@@ -194,8 +195,9 @@ pub struct SpendMaterial {
     /// The account's full address at its change scope; shielded change and
     /// ZSA change outputs go here.
     pub change_address: String,
-    /// The stored transparent change address, when the plan sends change to
-    /// pool 0 and the account has a transparent key.
+    /// Where change to pool 0 goes, when the plan sends change there: the
+    /// account's post-quantum address if a post-quantum coin is spent, else
+    /// its stored transparent change address if it has a transparent key.
     pub transparent_change_address: Option<String>,
     pub dindex: u32,
     pub anchors: Anchors,
@@ -223,11 +225,6 @@ impl SpendMaterial {
         let change_address =
             get_account_full_address(network, connection, account, change_scope, hw).await?;
         let tkeys = select_account_transparent(connection, account, dindex).await?;
-        let transparent_change_address = if selection.transparent_change && tkeys.xvk.is_some() {
-            Some(transparent_change_address(connection, account, use_internal, dindex).await?)
-        } else {
-            None
-        };
 
         let sapling_vk = get_sapling_vk(connection, account).await?;
         let orchard_vk = get_orchard_vk(connection, account).await?;
@@ -252,7 +249,7 @@ impl SpendMaterial {
             orchard_vk,
             can_sign: true,
             change_address,
-            transparent_change_address,
+            transparent_change_address: None,
             dindex,
             anchors: edges.anchors(),
             asset_names: HashMap::new(),
@@ -315,6 +312,17 @@ impl SpendMaterial {
                 }
                 _ => anyhow::bail!("Unknown pool {pool} for note {id}"),
             }
+        }
+
+        // Spending a post-quantum coin keeps the change post-quantum.
+        if selection.transparent_change {
+            material.transparent_change_address = if !material.post_quantum.is_empty() {
+                Some(pq_change_address(connection, account, dindex).await?)
+            } else if tkeys.xvk.is_some() {
+                Some(transparent_change_address(connection, account, use_internal, dindex).await?)
+            } else {
+                None
+            };
         }
 
         material.asset_names = load_asset_names(connection).await?;
@@ -547,6 +555,101 @@ mod tests {
         assert_eq!(
             m.transparent_change_address, None,
             "no transparent account key"
+        );
+        Ok(())
+    }
+
+    const PQ_ADDR: &str = "post-quantum address at dindex 3";
+
+    /// Adds a post-quantum coin of 7000 zat received at dindex 0, and the
+    /// post-quantum address of the current dindex 3. Returns the coin's id.
+    async fn add_post_quantum_coin(db: &mut SqliteConnection) -> Result<u32> {
+        for (id, dindex, address) in [(2, 0, "post-quantum address at dindex 0"), (3, 3, PQ_ADDR)] {
+            sqlx::query(
+                "INSERT INTO transparent_address_accounts(id_taddress, account, scope, dindex, pk, address)
+                 VALUES (?, 1, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(PQ_SCOPE)
+            .bind(dindex)
+            .bind(vec![7u8; 40])
+            .bind(address)
+            .execute(&mut *db)
+            .await?;
+        }
+        let id_tx = chain_log::record_transaction(db, 1, &TransactionRow::chain(&[8], 101, 0))
+            .await?
+            .unwrap();
+        let nf = chain_log::outpoint_key(&OutPoint::new([8u8; 32], 0));
+        chain_log::record_note(
+            db,
+            1,
+            &NoteRow {
+                id_tx,
+                height: 101,
+                pool: 0,
+                nullifier: &nf,
+                value: 7000,
+                taddress: Some(2),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let id_note: u32 = sqlx::query_scalar("SELECT id_note FROM notes WHERE taddress = 2")
+            .fetch_one(&mut *db)
+            .await?;
+        Ok(id_note)
+    }
+
+    /// Spending a post-quantum coin, alone or beside a P2PKH one, sends the
+    /// transparent change to the post-quantum address of the current dindex,
+    /// not to the one that received the coin (#1737).
+    #[tokio::test]
+    async fn spending_a_post_quantum_coin_sends_change_to_the_post_quantum_address() -> Result<()> {
+        let (mut db, legacy) = transparent_wallet(true, true).await?;
+        let pq = add_post_quantum_coin(&mut db).await?;
+        for notes in [vec![pq], vec![legacy, pq]] {
+            let notes = notes
+                .into_iter()
+                .map(|id| SelectedNote { id, pool: 0 })
+                .collect();
+            let m = SpendMaterial::load(
+                &Network::Main,
+                &mut db,
+                1,
+                &selection(notes, true),
+                &edges(),
+            )
+            .await?;
+            assert_eq!(m.post_quantum.len(), 1);
+            assert_eq!(m.transparent_change_address.as_deref(), Some(PQ_ADDR));
+        }
+
+        let sel = selection(
+            vec![SelectedNote {
+                id: legacy,
+                pool: 0,
+            }],
+            true,
+        );
+        let m = SpendMaterial::load(&Network::Main, &mut db, 1, &sel, &edges()).await?;
+        assert_eq!(
+            m.transparent_change_address.as_deref(),
+            Some(T_ADDR),
+            "P2PKH coins only"
+        );
+
+        sqlx::query("DELETE FROM transparent_address_accounts WHERE id_taddress = 3")
+            .execute(&mut db)
+            .await?;
+        let sel = selection(vec![SelectedNote { id: pq, pool: 0 }], true);
+        let err = SpendMaterial::load(&Network::Main, &mut db, 1, &sel, &edges())
+            .await
+            .err()
+            .expect("no post-quantum address at the current dindex");
+        assert!(
+            err.to_string().contains("no stored post-quantum address"),
+            "{err}"
         );
         Ok(())
     }

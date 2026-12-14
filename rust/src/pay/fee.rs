@@ -227,6 +227,10 @@ pub const P2PKH_UNCOMPRESSED_INPUT_SIZE: u64 = 181;
 /// ZIP 317 size of a P2PKH output, the unit transparent outputs are priced in.
 pub const P2PKH_OUTPUT_SIZE: u64 = P2PKH_STANDARD_OUTPUT_SIZE as u64;
 
+/// ZIP 317 size of a post-quantum output (ZIP 273): its value and its
+/// receiver's scheme and commitment.
+pub const PQ_OUTPUT_SIZE: u64 = 42;
+
 /// ZIP 317 size of a post-quantum input spending a coin of a single Bonsai
 /// key (ZIP 273): its 7,812-byte signature and the key's script, as the
 /// builder prices it.
