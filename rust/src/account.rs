@@ -2111,7 +2111,48 @@ pub async fn transparent_change_address(
 ) -> Result<String> {
     let scope: u32 = if use_internal { 1 } else { 0 };
     let kind = if use_internal { "change" } else { "external" };
-    let address: Option<String> = sqlx::query(
+    let address = stored_transparent_address(connection, account, scope, dindex).await?;
+    address.ok_or_else(|| {
+        anyhow!(
+            "no stored {kind} transparent address at dindex {dindex} for account {account}; \
+             generate a new address set or resync to materialize the change-address pair"
+        )
+    })
+}
+
+/// The stored post-quantum address that receives the transparent change of a
+/// transaction spending a post-quantum coin: the account's receiving one at
+/// the current dindex, the one the Receive page shows. ZIP 333's "Initial
+/// restrictions" forbid deriving an internal-scope post-quantum key and make a
+/// wallet pay such change to an issued external one of the spending account.
+/// The address is stored when the wallet opens, so a missing row is an error.
+pub async fn pq_change_address(
+    connection: &mut SqliteConnection,
+    account: u32,
+    dindex: u32,
+) -> Result<String> {
+    let address = stored_transparent_address(
+        connection,
+        account,
+        crate::transparent_keys::PQ_SCOPE,
+        dindex,
+    )
+    .await?;
+    address.ok_or_else(|| {
+        anyhow!(
+            "no stored post-quantum address at dindex {dindex} for account {account}; \
+             reopen the wallet to store it"
+        )
+    })
+}
+
+async fn stored_transparent_address(
+    connection: &mut SqliteConnection,
+    account: u32,
+    scope: u32,
+    dindex: u32,
+) -> Result<Option<String>> {
+    let address = sqlx::query(
         "SELECT address FROM transparent_address_accounts
         WHERE account = ?1 AND scope = ?2 AND dindex = ?3",
     )
@@ -2121,12 +2162,7 @@ pub async fn transparent_change_address(
     .map(|row: SqliteRow| row.get(0))
     .fetch_optional(&mut *connection)
     .await?;
-    address.ok_or_else(|| {
-        anyhow!(
-            "no stored {kind} transparent address at dindex {dindex} for account {account}; \
-             generate a new address set or resync to materialize the change-address pair"
-        )
-    })
+    Ok(address)
 }
 
 /// Derive and store the transparent address at (scope, dindex) when missing.
