@@ -250,9 +250,13 @@ sealed class AccountUpdate with _$AccountUpdate {
 class Addresses {
   final String? taddr;
 
-  /// The post-quantum address at the same index as `taddr` (ZIP 273),
-  /// for an account with a seed on a network that has these addresses.
+  /// The post-quantum address at key index `pq_index`, for an account
+  /// with a seed on a network that has these addresses.
   final String? pq;
+
+  /// The key index of `pq`. It starts at 0 (ZIP 333) and is not
+  /// `diversifier_index`, the index of the other addresses.
+  final int pqIndex;
   final String? saddr;
   final String? oaddr;
   final String? ua;
@@ -261,6 +265,7 @@ class Addresses {
   const Addresses({
     this.taddr,
     this.pq,
+    required this.pqIndex,
     this.saddr,
     this.oaddr,
     this.ua,
@@ -271,6 +276,7 @@ class Addresses {
   int get hashCode =>
       taddr.hashCode ^
       pq.hashCode ^
+      pqIndex.hashCode ^
       saddr.hashCode ^
       oaddr.hashCode ^
       ua.hashCode ^
@@ -283,6 +289,7 @@ class Addresses {
           runtimeType == other.runtimeType &&
           taddr == other.taddr &&
           pq == other.pq &&
+          pqIndex == other.pqIndex &&
           saddr == other.saddr &&
           oaddr == other.oaddr &&
           ua == other.ua &&

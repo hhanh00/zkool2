@@ -547,6 +547,13 @@ pub async fn create_schema(connection: &mut SqliteConnection) -> Result<()> {
     let _ = sqlx::query("ALTER TABLE accounts ADD COLUMN hw INTEGER NOT NULL DEFAULT(0)")
         .execute(&mut *connection)
         .await;
+
+    // The key index of the account's current post-quantum address, which
+    // ZIP 333 starts at 0 whatever `dindex` is (#1751). Added without a
+    // DB_VERSION bump: defaulted, and older builds ignore it.
+    let _ = sqlx::query("ALTER TABLE accounts ADD COLUMN pqindex INTEGER NOT NULL DEFAULT(0)")
+        .execute(&mut *connection)
+        .await;
     let _ = sqlx::query("ALTER TABLE dkg_params ADD COLUMN name TEXT NOT NULL DEFAULT('')")
         .execute(&mut *connection)
         .await;
@@ -2150,6 +2157,15 @@ pub async fn get_account_dindex(connection: &mut SqliteConnection, account: u32)
         .fetch_one(&mut *connection)
         .await?;
     Ok(dindex)
+}
+
+/// The key index of the account's current post-quantum address.
+pub async fn get_account_pqindex(connection: &mut SqliteConnection, account: u32) -> Result<u32> {
+    let (pqindex,): (u32,) = sqlx::query_as("SELECT pqindex FROM accounts WHERE id_account = ?")
+        .bind(account)
+        .fetch_one(&mut *connection)
+        .await?;
+    Ok(pqindex)
 }
 
 pub async fn get_account_hw(connection: &mut SqliteConnection, account: u32) -> Result<u8> {

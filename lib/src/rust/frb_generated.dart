@@ -7427,15 +7427,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Addresses dco_decode_addresses(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return Addresses(
       taddr: dco_decode_opt_String(arr[0]),
       pq: dco_decode_opt_String(arr[1]),
-      saddr: dco_decode_opt_String(arr[2]),
-      oaddr: dco_decode_opt_String(arr[3]),
-      ua: dco_decode_opt_String(arr[4]),
-      diversifierIndex: dco_decode_u_32(arr[5]),
+      pqIndex: dco_decode_u_32(arr[2]),
+      saddr: dco_decode_opt_String(arr[3]),
+      oaddr: dco_decode_opt_String(arr[4]),
+      ua: dco_decode_opt_String(arr[5]),
+      diversifierIndex: dco_decode_u_32(arr[6]),
     );
   }
 
@@ -9642,6 +9643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_taddr = sse_decode_opt_String(deserializer);
     var var_pq = sse_decode_opt_String(deserializer);
+    var var_pqIndex = sse_decode_u_32(deserializer);
     var var_saddr = sse_decode_opt_String(deserializer);
     var var_oaddr = sse_decode_opt_String(deserializer);
     var var_ua = sse_decode_opt_String(deserializer);
@@ -9649,6 +9651,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return Addresses(
         taddr: var_taddr,
         pq: var_pq,
+        pqIndex: var_pqIndex,
         saddr: var_saddr,
         oaddr: var_oaddr,
         ua: var_ua,
@@ -12298,6 +12301,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.taddr, serializer);
     sse_encode_opt_String(self.pq, serializer);
+    sse_encode_u_32(self.pqIndex, serializer);
     sse_encode_opt_String(self.saddr, serializer);
     sse_encode_opt_String(self.oaddr, serializer);
     sse_encode_opt_String(self.ua, serializer);

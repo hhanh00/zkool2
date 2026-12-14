@@ -461,9 +461,12 @@ pub async fn get_account_addresses(account: u32, ua_pools: u8, c: &Coin) -> Resu
 
 pub struct Addresses {
     pub taddr: Option<String>,
-    /// The post-quantum address at the same index as `taddr` (ZIP 273),
-    /// for an account with a seed on a network that has these addresses.
+    /// The post-quantum address at key index `pq_index`, for an account
+    /// with a seed on a network that has these addresses.
     pub pq: Option<String>,
+    /// The key index of `pq`. It starts at 0 (ZIP 333) and is not
+    /// `diversifier_index`, the index of the other addresses.
+    pub pq_index: u32,
     pub saddr: Option<String>,
     pub oaddr: Option<String>,
     pub ua: Option<String>,

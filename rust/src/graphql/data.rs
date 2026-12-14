@@ -67,8 +67,11 @@ pub struct Addresses {
     pub sapling: Option<String>,
     pub orchard: Option<String>,
     pub ironwood: Option<String>,
-    /// The post-quantum address at the same index as `transparent`.
+    /// The post-quantum address at key index `post_quantum_index`.
     pub post_quantum: Option<String>,
+    /// The key index of `post_quantum`. It starts at 0 (ZIP 333) and is not
+    /// `diversifier_index`, the index of the other addresses.
+    pub post_quantum_index: i32,
     pub diversifier_index: BigDecimal,
 }
 
@@ -78,6 +81,7 @@ impl From<crate::api::account::Addresses> for Addresses {
             ua: a.ua,
             transparent: a.taddr,
             post_quantum: a.pq,
+            post_quantum_index: a.pq_index as i32,
             sapling: a.saddr,
             // Ironwood shares Orchard's keys and therefore its address.
             ironwood: a.oaddr.clone(),

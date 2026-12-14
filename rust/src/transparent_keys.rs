@@ -13,8 +13,9 @@
 //! Scope 0 is the external (receiving) chain, scope 1 the internal (change)
 //! chain, as in BIP 44.
 
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Result};
-use itertools::Itertools as _;
 use sqlx::SqliteConnection;
 use secrecy::SecretVec;
 use zcash_keys::address::{TransparentReceiver, UnifiedAddress};
@@ -202,7 +203,7 @@ impl TransparentKeySource {
         matches!(self, TransparentKeySource::Software { .. })
     }
 
-    /// Whether the account has a post-quantum address beside each receiving one.
+    /// Whether the account has post-quantum addresses.
     pub fn has_post_quantum(&self) -> bool {
         matches!(self, TransparentKeySource::Software { pq: Some(_), .. })
     }
@@ -265,53 +266,84 @@ pub fn transparent_outputs<A: Authorization>(
     legacy.chain(pq)
 }
 
-/// Store the post-quantum address that goes with the receiving address at
-/// `dindex`, for an account that has them. Returns whether a row was added.
-pub async fn ensure_pq_address(
+/// Store the account's post-quantum addresses from key index 0, where
+/// ZIP 333 starts them, to its `pqindex`: all of them, as another wallet of
+/// the seed may have handed out any of them (#1751). Does nothing for an
+/// account without these addresses. Returns how many rows were added.
+pub async fn ensure_pq_addresses(
     network: &Network,
     conn: &mut SqliteConnection,
     account: u32,
-    dindex: u32,
-) -> Result<bool> {
-    let Some(source) = TransparentKeySource::try_load(network, conn, account).await? else {
-        return Ok(false);
-    };
-    if !source.has_post_quantum() {
-        return Ok(false);
+) -> Result<usize> {
+    match TransparentKeySource::try_load(network, conn, account).await? {
+        Some(source) => ensure_pq_addresses_of(network, conn, &source, account).await,
+        None => Ok(0),
     }
-    ensure_transparent_address(conn, network, &source, account, PQ_SCOPE, dindex).await
 }
 
-/// Store the post-quantum address of every receiving address that lacks one,
-/// in all accounts. Idempotent; run when a wallet opens, for accounts older
-/// than these addresses, and after a backup is restored.
+/// [`ensure_pq_addresses`] with the account's keys already loaded.
+pub async fn ensure_pq_addresses_of(
+    network: &Network,
+    conn: &mut SqliteConnection,
+    source: &TransparentKeySource,
+    account: u32,
+) -> Result<usize> {
+    if !source.has_post_quantum() {
+        return Ok(0);
+    }
+    let pqindex = crate::db::get_account_pqindex(conn, account).await?;
+    let stored: HashSet<u32> = sqlx::query_scalar(
+        "SELECT dindex FROM transparent_address_accounts WHERE account = ?1 AND scope = ?2",
+    )
+    .bind(account)
+    .bind(PQ_SCOPE)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    let mut added = 0;
+    for index in (0..=pqindex).filter(|index| !stored.contains(index)) {
+        if ensure_transparent_address(conn, network, source, account, PQ_SCOPE, index).await? {
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// Move the account's post-quantum address to the next key index and store
+/// it. Does nothing for an account without these addresses, whose first one
+/// is then still at index 0. Call it in the transaction that moves `dindex`.
+pub async fn advance_pq_address(
+    network: &Network,
+    conn: &mut SqliteConnection,
+    account: u32,
+) -> Result<()> {
+    let source = match TransparentKeySource::try_load(network, conn, account).await? {
+        Some(source) if source.has_post_quantum() => source,
+        _ => return Ok(()),
+    };
+    sqlx::query("UPDATE accounts SET pqindex = pqindex + 1 WHERE id_account = ?")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    ensure_pq_addresses_of(network, conn, &source, account).await?;
+    Ok(())
+}
+
+/// Store the post-quantum addresses every account lacks up to its
+/// `pqindex`. Idempotent; run when a wallet opens, for accounts older than
+/// these addresses, and after a backup is restored.
 pub async fn backfill_pq_addresses(network: &Network, conn: &mut SqliteConnection) -> Result<usize> {
     if post_quantum_start(network).is_none() {
         return Ok(0);
     }
-    let missing: Vec<(u32, u32)> = sqlx::query_as(
-        "SELECT t.account, t.dindex FROM transparent_address_accounts t
-        JOIN accounts a ON a.id_account = t.account
-        WHERE t.scope = 0 AND a.seed IS NOT NULL AND NOT EXISTS(
-            SELECT 1 FROM transparent_address_accounts p
-            WHERE p.account = t.account AND p.scope = ?1 AND p.dindex = t.dindex)",
-    )
-    .bind(PQ_SCOPE)
-    .fetch_all(&mut *conn)
-    .await?;
+    let accounts: Vec<u32> =
+        sqlx::query_scalar("SELECT id_account FROM accounts WHERE seed IS NOT NULL")
+            .fetch_all(&mut *conn)
+            .await?;
     let mut added = 0;
-    for (account, dindexes) in missing.into_iter().into_group_map() {
-        let Some(source) = TransparentKeySource::try_load(network, &mut *conn, account).await? else {
-            continue;
-        };
-        if !source.has_post_quantum() {
-            continue;
-        }
-        for dindex in dindexes {
-            if ensure_transparent_address(conn, network, &source, account, PQ_SCOPE, dindex).await? {
-                added += 1;
-            }
-        }
+    for account in accounts {
+        added += ensure_pq_addresses(network, conn, account).await?;
     }
     Ok(added)
 }
@@ -428,26 +460,33 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Like its change address, an account's post-quantum address sits at the
-    /// index of each receiving address: from its creation, on each new
-    /// address, and after the fact for an account that had none.
+    /// ZIP 333 starts an account's post-quantum addresses at key index 0 and
+    /// numbers them one by one, whatever the index of its other addresses,
+    /// which starts at the first Sapling one and skips (#1751). All of them
+    /// up to the current one are stored: at its creation, on each new
+    /// address, and after the fact for an account that lacks some.
     #[tokio::test]
-    async fn each_receiving_address_has_a_post_quantum_one() -> Result<()> {
+    async fn post_quantum_addresses_are_numbered_from_zero() -> Result<()> {
         let network = regtest();
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         create_schema(&mut db).await?;
         let account =
             crate::account::new_account(&network, &mut db, &new_account(PHRASE)).await?;
-        crate::account::generate_next_dindex(&network, &mut db, account).await?;
         let indexes = |rows: &[(u32, String)]| rows.iter().map(|r| r.0).collect::<Vec<_>>();
-        let receiving = indexes(&stored(&mut db, 0).await?);
+        // The other addresses of this seed do not start at 0.
+        assert_ne!(crate::db::get_account_dindex(&mut db, account).await?, 0);
+        assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, 0);
+        assert_eq!(indexes(&stored(&mut db, PQ_SCOPE).await?), [0]);
+
+        for pqindex in [1, 2] {
+            crate::account::generate_next_dindex(&network, &mut db, account).await?;
+            assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, pqindex);
+        }
         let post_quantum = stored(&mut db, PQ_SCOPE).await?;
-        // Index 0, the default one and the next.
-        assert_eq!(receiving.len(), 3);
-        assert_eq!(indexes(&post_quantum), receiving);
+        assert_eq!(indexes(&post_quantum), [0, 1, 2]);
         let source = seed_source();
-        for (dindex, address) in &post_quantum {
-            assert_eq!(source.derive(&network, PQ_SCOPE, *dindex).await?.address, *address);
+        for (index, address) in &post_quantum {
+            assert_eq!(source.derive(&network, PQ_SCOPE, *index).await?.address, *address);
         }
 
         sqlx::query("DELETE FROM transparent_address_accounts WHERE scope = ?")
@@ -483,6 +522,8 @@ pub(crate) mod tests {
             assert_eq!(backfill_pq_addresses(&network, &mut db).await?, 0);
             assert!(stored(&mut db, 0).await?.len() >= 2);
             assert!(stored(&mut db, PQ_SCOPE).await?.is_empty());
+            // Its first one, when it gets them, is still the one at 0.
+            assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, 0);
         }
         Ok(())
     }

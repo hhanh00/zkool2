@@ -87,6 +87,7 @@ Addresses _addresses(int pools) => Addresses(
       saddr: 'zs-$pools',
       oaddr: 'uo-$pools',
       ua: 'u-$pools',
+      pqIndex: 0,
       diversifierIndex: 0,
     );
 
@@ -255,6 +256,7 @@ void main() {
       saddr: 'zs-6',
       oaddr: 'uo-6',
       ua: 'u-6',
+      pqIndex: 0,
       diversifierIndex: 0,
     ));
     await settle(tester);
@@ -279,6 +281,7 @@ void main() {
         saddr: 'zs-6',
         oaddr: 'uo-6',
         ua: 'u-6',
+        pqIndex: 0,
         diversifierIndex: 0,
       ));
       await settle(tester);

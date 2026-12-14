@@ -29,7 +29,7 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
     let mut io_account = sqlx::query(
         "SELECT id_account, a.name, seed, passphrase, seed_fingerprint, aindex, dindex, def_dindex, icon, birth, position, use_internal, hidden, saved, enabled, internal,
         hw,
-        f.name
+        f.name, pqindex
         FROM accounts a
         LEFT JOIN folders f ON a.folder = f.id_folder
         WHERE id_account = ?")
@@ -53,6 +53,7 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
             let internal: bool = row.get(15);
             let hw: u8 = row.get(16);
             let folder_name: Option<String> = row.get(17);
+            let pqindex: u32 = row.get(18);
 
             IOAccount {
                 version: DB_VERSION,
@@ -64,6 +65,7 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
                 aindex,
                 dindex,
                 def_dindex,
+                pqindex,
                 icon: icon.map(HexBytes),
                 birth,
                 position,
@@ -649,8 +651,8 @@ pub async fn import_account(
 
     // Insert the account into the database
     let r = sqlx::query("INSERT INTO accounts
-        (name, seed, passphrase, seed_fingerprint, aindex, dindex, def_dindex, icon, birth, folder, position, use_internal, hidden, saved, enabled, internal, hw)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)")
+        (name, seed, passphrase, seed_fingerprint, aindex, dindex, def_dindex, icon, birth, folder, position, use_internal, hidden, saved, enabled, internal, hw, pqindex)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&io_account.name)
         .bind(&io_account.seed)
         .bind(&io_account.passphrase)
@@ -669,6 +671,7 @@ pub async fn import_account(
         // A backup of a Zondax Ledger account (hw = 1) imports view-only,
         // as `create_schema` converts the stored ones.
         .bind(crate::ledger::HwKind::from_hw(io_account.hw) as u8)
+        .bind(io_account.pqindex)
         .execute(&mut *tx)
         .await?;
     let new_id_account = r.last_insert_rowid() as u32;
@@ -1149,6 +1152,10 @@ pub struct IOAccount {
     pub aindex: u32,
     pub dindex: u32,
     pub def_dindex: u32,
+    /// The key index of the current post-quantum address. Absent in files
+    /// written before it; those import at 0, where ZIP 333 starts.
+    #[serde(default)]
+    pub pqindex: u32,
     pub icon: Option<HexBytes>,
     pub birth: u32,
     pub folder: String,
@@ -1976,6 +1983,28 @@ mod malformed_backup_tests {
         assert_eq!(account_count(&mut db).await?, 1, "nothing of the refused backups was written");
         import(&mut db, &good).await?;
         assert_eq!(account_count(&mut db).await?, 2);
+        Ok(())
+    }
+
+    /// The post-quantum index travels with a backup. A file written before
+    /// it existed imports at 0, where ZIP 333 starts (#1751).
+    #[tokio::test]
+    async fn a_backup_carries_the_post_quantum_index() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let mut backup = exported(&mut db).await?;
+        backup.pqindex = 4;
+        import(&mut db, &backup).await?;
+
+        let mut older = serde_json::to_value(&backup)?;
+        assert!(older.as_object_mut().unwrap().remove("pqindex").is_some());
+        import(&mut db, &serde_json::from_value(older)?).await?;
+
+        let stored: Vec<u32> =
+            sqlx::query_scalar("SELECT pqindex FROM accounts ORDER BY id_account")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(stored, [0, 4, 0]);
         Ok(())
     }
 }

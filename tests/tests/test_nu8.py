@@ -283,6 +283,9 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             quantum_pq = await get_address(client, quantum, pool="postQuantum")
             quantum_ironwood = await get_address(client, quantum)
             assert quantum_pq.startswith("turegtest1"), quantum_pq
+            # ZIP 333 starts them at key index 0, whatever the index of the
+            # account's other addresses (#1751).
+            assert await get_address(client, quantum, pool="postQuantumIndex") == 0
 
             async def balances(account: int) -> tuple[Decimal, Decimal, Decimal]:
                 return tuple(
