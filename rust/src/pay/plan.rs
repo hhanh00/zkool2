@@ -175,14 +175,26 @@ fn decompose_address(
                 remaining: 0,
             });
         }
-        if let Some(pq) = ua.pq_p2sh() {
+        // Transparent last: a P2PKH or P2SH receiver, or a post-quantum one
+        // (ZIP 273). A UA holds at most one of them, and one without a
+        // shielded receiver is a Revision 2 `tu` address.
+        if let Some(transparent) = ua.transparent() {
+            let receiver = match transparent {
+                TransparentReceiver::Legacy(TransparentAddress::PublicKeyHash(hash)) => {
+                    Receiver::P2pkh(*hash)
+                }
+                TransparentReceiver::Legacy(TransparentAddress::ScriptHash(hash)) => {
+                    Receiver::P2sh(*hash)
+                }
+                TransparentReceiver::PqP2sh(pq) => Receiver::PqP2sh(*pq),
+            };
             return Ok(ReceiverOption {
-                receiver: Receiver::PqP2sh(*pq),
+                receiver,
                 pool: 0,
                 remaining: 0,
             });
         }
-        anyhow::bail!("Address has no shielded receivers");
+        anyhow::bail!("Address has no supported receivers");
     }
 
     // Fallback: single-pool address (transparent, sapling, orchard).
@@ -2265,6 +2277,17 @@ pub(crate) mod tests {
             .encode(&net())
         }
 
+        /// Unified address with the transparent receiver `t`, and a Sapling
+        /// one when `sapling` is given. Without it, it encodes as `tu`.
+        fn ua_transparent(
+            t: TransparentAddress,
+            sapling: Option<sapling_crypto::PaymentAddress>,
+        ) -> String {
+            UnifiedAddress::from_receivers(None, sapling, Some(t), None, None)
+                .unwrap()
+                .encode(&net())
+        }
+
         fn note(id: u32, pool: u8, amount: u64, height: u32) -> InputNote {
             InputNote {
                 id,
@@ -2418,6 +2441,63 @@ pub(crate) mod tests {
                 plan_outputs(plan_inputs(&n, notes, vec![recipient(&address, 100_000)])).unwrap();
             assert!(!out.use_v7 && !out.pays_post_quantum);
             assert_eq!(out.fee, 2 * LEGACY_COST_PER_ACTION);
+        }
+
+        /// A transparent-only unified address is paid like the `t1…` address
+        /// it holds (#1733).
+        #[test]
+        fn a_transparent_only_unified_address_is_paid_like_its_p2pkh_address() {
+            let n = net();
+            let t = TransparentAddress::decode(&n, T_ADDR).unwrap();
+            let TransparentAddress::PublicKeyHash(hash) = t else {
+                panic!("T_ADDR is P2PKH");
+            };
+            let address = ua_transparent(t, None);
+            assert!(address.starts_with("tu1"), "{address}");
+
+            let option = decompose_address(&address, &n, true).unwrap();
+            assert_eq!(option.pool, 0);
+            assert!(matches!(option.receiver, Receiver::P2pkh(h) if h == hash));
+
+            let notes = || pools(vec![note(1, 2, 1_000_000, 100)]);
+            let plan = |a: &str| {
+                plan_outputs(plan_inputs(&n, notes(), vec![recipient(a, 100_000)])).unwrap()
+            };
+            let out = plan(&address);
+            assert_eq!(out.recipient_states[0].pool_mask.to_best_pool(), Some(0));
+            assert!(!out.use_v7 && !out.pays_post_quantum);
+            assert_eq!(out.fee, plan(T_ADDR).fee);
+            assert_plan_balances(&out);
+        }
+
+        #[test]
+        fn a_transparent_only_unified_address_with_p2sh_is_paid_to_the_script() {
+            let n = net();
+            let address = ua_transparent(TransparentAddress::ScriptHash([3; 20]), None);
+            assert!(address.starts_with("tu1"), "{address}");
+
+            let option = decompose_address(&address, &n, true).unwrap();
+            assert_eq!(option.pool, 0);
+            assert!(matches!(option.receiver, Receiver::P2sh(h) if h == [3; 20]));
+        }
+
+        /// The mainnet address of #1733: a single P2PKH receiver.
+        #[test]
+        fn the_reported_transparent_only_address_decomposes() {
+            let address = "tu1z5h8yjxzkn89ztuej4nqjr57wtegvez2trx4hfml5qm7jp3uvyhtakyltdeu7qr0h5p";
+            let option = decompose_address(address, &net(), false).unwrap();
+            assert_eq!(option.pool, 0);
+            assert!(matches!(option.receiver, Receiver::P2pkh(_)));
+        }
+
+        #[test]
+        fn a_unified_address_with_sapling_and_p2pkh_is_paid_through_sapling() {
+            let n = net();
+            let t = TransparentAddress::decode(&n, T_ADDR).unwrap();
+            let address = ua_transparent(t, Some(sapling_addr()));
+            let option = decompose_address(&address, &n, true).unwrap();
+            assert_eq!(option.pool, 1);
+            assert!(matches!(option.receiver, Receiver::Sapling(_)));
         }
 
         /// A coin of the wallet's post-quantum address `taddress`.
