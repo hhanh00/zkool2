@@ -59,10 +59,10 @@ class _Api implements RustLibApi {
   var keyPools = 7;
   @override
   int crateApiKeyGetKeyPools({required String key, required Coin c}) => key.isEmpty ? 0 : keyPools;
-  /// Whether Ironwood is active; null makes the call fail (offline).
+  /// Whether Ironwood is active; null makes the check fail.
   bool? ironwood = false;
   @override
-  Future<bool> crateApiNetworkIsIronwoodActive({required Coin c}) async {
+  Future<bool> crateApiNetworkIsIronwoodActive({int? height, required Coin c}) async {
     final active = ironwood;
     if (active == null) throw AnyhowException('connection refused');
     return active;

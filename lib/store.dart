@@ -1546,13 +1546,44 @@ Future<List<plugin_api.MemoSection>> pluginMemoSections(
 
 // ── Migration providers ────────────────────────────────────────────────────
 
-final ironwoodActiveProvider = FutureProvider<bool>((ref) async {
-  return await isIronwoodActive(c: coinContext.coin);
+/// The height the upgrade checks answer for, the block after it being the one
+/// a transaction is built for; null to assume the latest upgrade the network
+/// schedules (#1740).
+///
+/// The highest height the wallet has synced to, which moves as a sync runs, so
+/// a session open across an activation follows it without a server call.
+/// Offline it is null even with accounts: a cold wallet never syncs, and its
+/// accounts stay at their birth heights. A wallet with no account yet asks
+/// the server for the tip once, and assumes the latest upgrade when the
+/// server does not answer.
+final upgradeCheckHeightProvider = FutureProvider<int?>((ref) async {
+  final settings = await ref.watch(appSettingsProvider.future);
+  if (settings.offline) return null;
+  final accounts = await ref.watch(getAccountsProvider.future);
+  if (accounts.isEmpty) {
+    try {
+      return await ref.read(currentHeightProvider.notifier).fetch();
+    } catch (e) {
+      logger.w("Current height unavailable: $e");
+      return null;
+    }
+  }
+  final syncing = ref.watch(synchronizerProvider.select((s) => s.height));
+  return accounts.fold<int>(syncing, (h, a) => max(h, a.height));
 });
 
-/// Whether NU8 has closed Sapling to funds from other pools.
+/// Whether a transaction built now may use Ironwood, at the height of
+/// [upgradeCheckHeightProvider].
+final ironwoodActiveProvider = FutureProvider<bool>((ref) async {
+  final height = await ref.watch(upgradeCheckHeightProvider.future);
+  return await isIronwoodActive(height: height, c: coinContext.coin);
+});
+
+/// Whether NU8 has closed Sapling to funds from other pools, for a
+/// transaction built now, at the height of [upgradeCheckHeightProvider].
 final saplingClosedProvider = FutureProvider<bool>((ref) async {
-  return await isSaplingClosed(c: coinContext.coin);
+  final height = await ref.watch(upgradeCheckHeightProvider.future);
+  return await isSaplingClosed(height: height, c: coinContext.coin);
 });
 
 /// The shielded pools whose spending key the account holds, as a pool mask.

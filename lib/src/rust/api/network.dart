@@ -15,12 +15,17 @@ part 'network.freezed.dart';
 Future<void> initDatadir({required String directory}) =>
     RustLib.instance.api.crateApiNetworkInitDatadir(directory: directory);
 
-Future<bool> isIronwoodActive({required Coin c}) =>
-    RustLib.instance.api.crateApiNetworkIsIronwoodActive(c: c);
+/// Whether a transaction built at `height` may use Ironwood (NU6.3): it is
+/// built for the block after. Without a height, whether the network
+/// schedules Ironwood at all.
+Future<bool> isIronwoodActive({int? height, required Coin c}) =>
+    RustLib.instance.api.crateApiNetworkIsIronwoodActive(height: height, c: c);
 
-/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8).
-Future<bool> isSaplingClosed({required Coin c}) =>
-    RustLib.instance.api.crateApiNetworkIsSaplingClosed(c: c);
+/// Whether Sapling no longer takes funds from other pools (ZIP 219, from NU8)
+/// for a transaction built at `height`. Without a height, whether the
+/// network schedules NU8 at all.
+Future<bool> isSaplingClosed({int? height, required Coin c}) =>
+    RustLib.instance.api.crateApiNetworkIsSaplingClosed(height: height, c: c);
 
 Future<int> getCurrentHeight({required Coin c}) =>
     RustLib.instance.api.crateApiNetworkGetCurrentHeight(c: c);
