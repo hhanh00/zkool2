@@ -45,9 +45,38 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
 
   int getPools() => ledger
       ? Pool.transparent.bit | Pool.ironwood.bit // T+I
-      : zondaxSeed && isSeed
+      // Asked of the key itself: isSeed is only refreshed by a build.
+      : zondaxSeed && isValidPhrase(phrase: key)
           ? Pool.transparent.bit | Pool.sapling.bit // T+S
-          : getKeyPools(key: key, c: c);
+          // A new account without a key yet gets a fresh seed, which has
+          // every pool: offer them all, as the backend's default does.
+          : key.isEmpty && !restore
+              ? Pool.transparent.bit | Pool.sapling.bit | Pool.orchard.bit
+              : getKeyPools(key: key, c: c);
+
+  /// Start the pool choice over from what the key offers now. The form keeps
+  /// the value of a field that is off screen, so a choice made for another
+  /// key would otherwise be submitted with this one. Off screen the value is
+  /// dropped: the field takes the key's pools when it next shows, and until
+  /// then the backend applies its default.
+  void _resetPools() {
+    final pools = getPools();
+    final form = formKey.currentState;
+    final field = form?.fields["pools"];
+    if (field != null && pools != 0) {
+      field.didChange(pools);
+    } else {
+      form?.setInternalFieldValue<int>("pools", null);
+    }
+  }
+
+  /// Run [change] in a setState, then reset the pool choice if the pools the
+  /// key offers changed with it.
+  void _setKeyState(VoidCallback change) {
+    final before = getPools();
+    setState(change);
+    if (getPools() != before) _resetPools();
+  }
   var isFvk = false;
   // A zkfrost member backup string: restored with the group's viewing key
   // into the legacy account, the ZIP 2005 one, or both (a bit mask, see
@@ -69,6 +98,11 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
     isFvk = isValidFvk(fvk: key, c: c);
     isFrostBackup = isFrostBackupKey(key);
     final keyPools = getPools(); // 3 is T+S, 9 is T+Ironwood
+    // Unknown (loading or offline) counts as not active.
+    final ironwoodActive = ref.watch(ironwoodActiveProvider).value ?? false;
+    // Orchard and Ironwood share one key: one segment, named after the pool
+    // that receives. Pools the key lacks have no segment.
+    final segments = sharedKeySegments(keyPools, ironwoodActive: ironwoodActive);
 
     return Scaffold(
       appBar: AppBar(
@@ -168,7 +202,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                               ],
                             ),
                             initialValue: restore,
-                            onChanged: (v) => setState(() => restore = v ?? false),
+                            onChanged: (v) => _setKeyState(() => restore = v ?? false),
                           ),
                         ),
                         if (restore) ...[
@@ -194,7 +228,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                     ),
                                     validator: (s) => validKey(s, restore: restore && !ledger, c: c),
                                     initialValue: key,
-                                    onChanged: (v) => setState(() => key = v!),
+                                    onChanged: (v) => _setKeyState(() => key = v!),
                                   ),
                                 ),
                               ),
@@ -336,26 +370,33 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                   ],
                                 ),
                               ),
-                            Gap(12),
-                            if (keyPools != 0)
-                              Tooltip(
-                                message: "Pools this account can receive funds",
-                                child: InputDecorator(
-                                  decoration: InputDecoration(labelText: "Pools"),
-                                  child: Align(
-                                    alignment: Alignment.centerRight,
-                                    child: FormBuilderField<int>(
-                                      name: "pools",
-                                      initialValue: keyPools,
-                                      builder: (field) => PoolSelect(
-                                        enabled: keyPools,
-                                        value: field.value!,
-                                        onChanged: (v) => field.didChange(v),
-                                      ),
+                          ],
+                          // Outside the restore block: a new account chooses
+                          // its pools too.
+                          Gap(12),
+                          if (keyPools != 0)
+                            Tooltip(
+                              message: "Pools this account can receive funds",
+                              child: InputDecorator(
+                                decoration: InputDecoration(labelText: "Pools"),
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FormBuilderField<int>(
+                                    name: "pools",
+                                    initialValue: keyPools,
+                                    // The field holds the bits account creation
+                                    // reads; only the segments are renamed.
+                                    builder: (field) => PoolSelect(
+                                      enabled: segments,
+                                      visible: segments,
+                                      value: sharedKeySegments(field.value ?? keyPools, ironwoodActive: ironwoodActive),
+                                      onChanged: (v) => field.didChange(sharedKeyBits(v, keyPools)),
                                     ),
                                   ),
                                 ),
                               ),
+                            ),
+                          if (restore) ...[
                             if (isSeed && !ledger) ...[
                               Gap(12),
                               Tooltip(
@@ -365,10 +406,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                   name: "zondaxSeed",
                                   title: const Text("Zondax Ledger Seed (Sapling)"),
                                   initialValue: zondaxSeed,
-                                  onChanged: (v) {
-                                    setState(() => zondaxSeed = v ?? false);
-                                    formKey.currentState?.fields["pools"]?.didChange(getPools());
-                                  },
+                                  onChanged: (v) => _setKeyState(() => zondaxSeed = v ?? false),
                                 ),
                               ),
                             ],
@@ -384,15 +422,7 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                                   ],
                                 ),
                                 initialValue: ledger,
-                                onChanged: (v) {
-                                  setState(() {
-                                    ledger = v ?? false;
-                                  });
-                                  final pools = getPools();
-                                  if (pools != 0) {
-                                    formKey.currentState?.fields["pools"]?.didChange(pools);
-                                  }
-                                },
+                                onChanged: (v) => _setKeyState(() => ledger = v ?? false),
                               ),
                             ],
                             if (ledger) ...[

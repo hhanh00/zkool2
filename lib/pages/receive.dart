@@ -256,23 +256,6 @@ int defaultUAPools(int accountPools, {required bool ironwoodActive}) {
   return (accountPools & Pool.sapling.bit) | (accountPools & shared != 0 ? Pool.orchard.bit : 0);
 }
 
-/// [pools] with the shared Orchard/Ironwood receiver on the Ironwood bit,
-/// for the selector once Ironwood is active (Orchard can no longer receive).
-/// With [either], an Ironwood bit already set also counts, as it does for
-/// the pools an account supports.
-int ironwoodSegments(int pools, {bool either = false}) {
-  final shared = either ? Pool.orchard.bit | Pool.ironwood.bit : Pool.orchard.bit;
-  final rest = pools & (Pool.transparent.bit | Pool.sapling.bit);
-  return rest | (pools & shared != 0 ? Pool.ironwood.bit : 0);
-}
-
-/// The inverse of [ironwoodSegments]: the selector's Ironwood segment back on
-/// the Orchard bit that getAddresses reads.
-int orchardReceiverBits(int segments) {
-  final rest = segments & (Pool.transparent.bit | Pool.sapling.bit);
-  return rest | (segments & Pool.ironwood.bit != 0 ? Pool.orchard.bit : 0);
-}
-
 class AddressesPage extends ConsumerStatefulWidget {
   final List<TAddressTxCount> txCounts;
   final int availablePools;
