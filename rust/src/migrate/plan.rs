@@ -4,7 +4,7 @@
 //! arguments, so what the migration decides to do can be unit-tested without
 //! a wallet, a chain, or a clock.
 
-use crate::pay::fee::FeeManager;
+use crate::pay::fee::{FeeManager, InputPricing};
 
 use super::state::{MigrationState, NoteRef};
 use super::task::{MigrationTask, Pacing};
@@ -88,9 +88,10 @@ fn split_fee(
     cost_per_action: u64,
     ironwood_active: bool,
 ) -> u64 {
+    // A migration moves shielded notes only: no transparent input to price.
     let mut fm = FeeManager {
         migration: ironwood_active,
-        ..FeeManager::new(cost_per_action)
+        ..FeeManager::new(cost_per_action, InputPricing::BEFORE_NU8)
     };
     for _ in 0..num_inputs {
         fm.add_input(pool);
@@ -657,7 +658,7 @@ mod tests {
 
                 let mut fm = FeeManager {
                     migration: true,
-                    ..FeeManager::new(COST)
+                    ..FeeManager::new(COST, InputPricing::BEFORE_NU8)
                 };
                 for _ in 0..num_inputs {
                     fm.add_input(2);
@@ -909,7 +910,7 @@ mod tests {
         let fee_of = |digits: &[(u64, u8)], sum_mode: bool| {
             let mut fm = FeeManager {
                 migration: sum_mode,
-                ..FeeManager::new(COST)
+                ..FeeManager::new(COST, InputPricing::BEFORE_NU8)
             };
             fm.add_input(2);
             for _ in 0..digits.iter().map(|&(_, c)| c as u64).sum::<u64>() {
@@ -932,7 +933,7 @@ mod tests {
         let digits = plan_split(12_345_678, 3, 1, COST, true);
         assert!(!digits.is_empty());
         let num_outputs: u64 = digits.iter().map(|&(_, c)| c as u64).sum();
-        let mut fm = FeeManager::new(COST);
+        let mut fm = FeeManager::new(COST, InputPricing::BEFORE_NU8);
         for _ in 0..3 {
             fm.add_input(1);
         }

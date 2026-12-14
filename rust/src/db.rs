@@ -35,7 +35,7 @@ use crate::api::account::TxNote;
 use crate::api::account::{Account, Memo, Tx};
 use crate::api::coin::Network;
 use crate::api::sync::PoolBalance;
-use crate::pay::fee::{MAX_PQ_INPUTS, PQ_INPUT_ACTIONS};
+use crate::pay::fee::MAX_PQ_INPUTS;
 
 /// Schema version. Bump only when the export format changes (IOAccount or any
 /// embedded struct gains/removes/changes a field). Do NOT bump for runtime-only
@@ -2681,14 +2681,15 @@ fn get_sqlite_column_value(row: &SqliteRow, index: usize) -> Result<String> {
 /// than one action's fee) is left out, as the planner leaves it out.
 /// Unspent, unlocked ZEC in `pools`, notes below `dust` left out: a note
 /// worth less than one logical action's fee cannot pay for its own spend.
-/// A post-quantum coin costs [`PQ_INPUT_ACTIONS`] actions, so its threshold
-/// is that many times `dust`, and only the [`MAX_PQ_INPUTS`] largest count:
-/// one transaction spends no more.
+/// A post-quantum coin's spend costs many actions, so its threshold is
+/// `pq_dust` (see [`crate::pay::fee::pq_dust`]), and only the
+/// [`MAX_PQ_INPUTS`] largest count: one transaction spends no more.
 pub async fn max_spendable(
     connection: &mut SqliteConnection,
     account: u32,
     pools: u8,
     dust: u64,
+    pq_dust: u64,
 ) -> Result<u64> {
     let notes: Vec<(i64, bool)> = sqlx::query_as(
         "SELECT n.value, COALESCE(t.scope, 0) = ?4 FROM notes n
@@ -2705,7 +2706,6 @@ pub async fn max_spendable(
     .fetch_all(connection)
     .await?;
     let (pq, other): (Vec<_>, Vec<_>) = notes.into_iter().partition(|(_, pq)| *pq);
-    let pq_dust = PQ_INPUT_ACTIONS * dust;
     let pq = pq
         .into_iter()
         .filter(|(value, _)| *value as u64 >= pq_dust)
@@ -2737,8 +2737,8 @@ mod max_spendable_tests {
         .unwrap();
     }
 
-    /// Max counts a post-quantum coin only when it is worth its 53-action
-    /// spend, and only as many as one transaction spends, the largest.
+    /// Max counts a post-quantum coin only when it is worth its spend, and
+    /// only as many as one transaction spends, the largest.
     #[tokio::test]
     async fn max_counts_the_post_quantum_coins_a_payment_can_spend() {
         let network = regtest();
@@ -2758,10 +2758,10 @@ mod max_spendable_tests {
         let (legacy,) = address(0).fetch_one(&mut db).await.unwrap();
         let (pq,) = address(PQ_SCOPE).fetch_one(&mut db).await.unwrap();
         add_coin(&mut db, account, legacy, 10_000).await;
-        let pq_dust = PQ_INPUT_ACTIONS * DUST;
+        let pq_dust = 50 * DUST;
         add_coin(&mut db, account, pq, pq_dust - 1).await;
         assert_eq!(
-            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST)
+            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST, pq_dust)
                 .await
                 .unwrap(),
             10_000
@@ -2772,7 +2772,7 @@ mod max_spendable_tests {
         }
         let largest: u64 = (1..=MAX_PQ_INPUTS as u64).map(|i| pq_dust + i).sum();
         assert_eq!(
-            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST)
+            max_spendable(&mut db, account, crate::pay::pool::ALL_POOLS, DUST, pq_dust)
                 .await
                 .unwrap(),
             10_000 + largest
