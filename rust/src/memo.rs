@@ -339,7 +339,7 @@ pub async fn decrypt_tx(
             fee_manager.add_transparent_input(script_sig_pushes_uncompressed_key(vin.script_sig()));
         }
         for input in bundle.pq_inputs() {
-            if let InputSize::Known(size) = InputSize::from(input) {
+            if let InputSize::Pq(size) = InputSize::from(input) {
                 fee_manager.add_pq_input(size as u64);
             }
         }

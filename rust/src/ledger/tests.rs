@@ -448,7 +448,7 @@ pub async fn ledger_official_sign() -> LedgerResult<()> {
         .build_for_pczt(UnwrapErr(SysRng), &FeeRule::standard())
         .map_err(|e| LedgerError::Anyhow(anyhow::anyhow!("build_for_pczt: {e:?}")))?;
     let pczt = Creator::build_from_parts(r.pczt_parts)
-        .ok_or_else(|| LedgerError::Protocol("creator returned no pczt".into()))?;
+        .map_err(|e| LedgerError::Protocol(format!("creator returned no pczt: {e:?}")))?;
 
     let pczt = IoFinalizer::new(pczt)
         .finalize_io(UnwrapErr(SysRng))

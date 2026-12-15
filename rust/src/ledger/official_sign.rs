@@ -343,7 +343,10 @@ fn frame_trailer<D: Domain>(bundle: &orchard::pczt::Bundle<D>) -> Result<Vec<u8>
     data.write_u8(bundle.flag_byte())?;
     data.write_u64::<LE>(magnitude)?;
     data.write_u8(matches!(sign, orchard::value::Sign::Negative) as u8)?;
-    data.write_all(&(*bundle.anchor()).to_bytes())?;
+    // The device signs a finished bundle: an anchor deferred to proving
+    // time (ZIP 374) has to be installed before it gets here.
+    let anchor = bundle.anchor().ok_or_else(|| anyhow!("orchard bundle has no anchor"))?;
+    data.write_all(&anchor.to_bytes())?;
     Ok(data)
 }
 
@@ -569,7 +572,7 @@ where
     }
 
     // ── Shielded bundles ──────────────────────────────────────────────────
-    let updater = Updater::new(pczt);
+    let updater = Updater::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
     let mut orchard_framed: Result<(Vec<Vec<u8>>, usize)> = Ok((vec![], 0));
     let updater = updater
         .update_orchard_with(|u| {
@@ -682,6 +685,7 @@ where
 
     let orchard_pk = get_orchard_pk(*pczt.global().consensus_branch_id())?;
     let pczt = Prover::new(pczt)
+        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .create_orchard_proof(rand_core::UnwrapErr(rand::rngs::SysRng), orchard_pk)
         .map_err(|error| anyhow!("orchard proof: {error:?}"))?
         .create_ironwood_proof(rand_core::UnwrapErr(rand::rngs::SysRng), &IRONWOOD_PK)

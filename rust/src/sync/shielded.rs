@@ -640,24 +640,15 @@ mod stream_tests {
     const MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
     fn regtest() -> Network {
-        use zcash_protocol::consensus::{BlockHeight, OrchardMode};
+        use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade};
         use zcash_protocol::local_consensus::LocalNetwork;
-        Network::Regtest(LocalNetwork {
-            overwinter: Some(BlockHeight::from_u32(1)),
-            sapling: Some(BlockHeight::from_u32(1)),
-            blossom: Some(BlockHeight::from_u32(1)),
-            heartwood: Some(BlockHeight::from_u32(1)),
-            canopy: Some(BlockHeight::from_u32(1)),
-            nu5: Some(BlockHeight::from_u32(1)),
-            nu6: Some(BlockHeight::from_u32(1)),
-            nu6_1: Some(BlockHeight::from_u32(1)),
-            nu6_2: Some(BlockHeight::from_u32(1)),
-            nu6_3: Some(BlockHeight::from_u32(250)),
-            nu7: None,
-            nu8: None,
-            zsa: None,
-            orchard_mode: OrchardMode::Normal,
-        })
+        Network::Regtest(
+            LocalNetwork::new(&[
+                (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(1)),
+                (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(250)),
+            ])
+            .expect("the heights are in activation order"),
+        )
     }
 
     /// What one `block_range` call serves.

@@ -146,6 +146,7 @@ async fn sign_transaction(
     };
     let pczt = match sapling_keys {
         Some((pgk, internal_pgk)) => Updater::new(pczt)
+            .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
             .update_sapling_with(|mut u| {
                 for (bundle_index, scope) in sapling_indices.iter().zip(&sapling_scopes) {
                     u.update_spend_with(*bundle_index, |mut u| {
@@ -285,6 +286,7 @@ async fn sign_transaction(
     let sapling_prover = get_sapling_prover().await?;
 
     let pczt = Prover::new(pczt)
+        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .create_sapling_proofs(UnwrapErr(SysRng), sapling_prover, sapling_prover)
         .map_err(|error| anyhow!("failed to create Sapling proofs: {error:?}"))?
         .create_orchard_proof(UnwrapErr(SysRng), orchard_pk)
@@ -315,6 +317,12 @@ async fn sign_transaction(
     })
 }
 
+/// The public key that `body` lets spend, if it is the body of a single Bonsai key.
+fn single_key(body: &[u8]) -> Option<Vec<u8>> {
+    let key = zcash_transparent::bundle::pq::bonsai::PublicKey::from_bytes(body.get(1..1 + zcash_transparent::bundle::pq::bonsai::PUBLIC_KEY_BYTES)?).ok()?;
+    (key.single_key_body().as_slice() == body).then(|| key.as_bytes().to_vec())
+}
+
 /// Sign the post-quantum inputs of `pczt` with `account`'s seed. Each input
 /// names its public key: the signer is given the key of each of the
 /// account's addresses that has one of them, and derives it only to sign.
@@ -333,7 +341,7 @@ async fn sign_post_quantum(
     info!("signing {} post-quantum inputs", inputs.len());
     let public_keys = inputs
         .iter()
-        .map(|input| input.public_key().to_vec())
+        .filter_map(|input| single_key(input.body().as_deref()?))
         .collect::<HashSet<_>>();
     let mut keys = PqKeys::load(connection, account)
         .await?
@@ -484,6 +492,7 @@ mod tests {
         /// The same package with one transparent proprietary field rewritten.
         fn with_field(package: &PcztPackage, field: &str, value: Vec<u8>) -> PcztPackage {
             let pczt = Updater::new(parsed(package))
+                .unwrap()
                 .update_transparent_with(|mut u| {
                     u.update_input_with(0, |mut u| {
                         u.set_proprietary(field.to_string(), value);

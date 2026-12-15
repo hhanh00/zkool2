@@ -1363,7 +1363,7 @@ pub(crate) fn assemble_pczt(
         }
     }
 
-    let updater = Updater::new(pczt);
+    let updater = Updater::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
     let updater = updater
         .update_transparent_with(|mut u| {
             for (i, utxo) in material.transparent.iter().enumerate() {
@@ -1380,7 +1380,7 @@ pub(crate) fn assemble_pczt(
                 })?;
             }
             for (i, address) in pq_addresses.into_iter().enumerate() {
-                u.update_pq_output_with(i, |output| {
+                u.update_pq_output_with(i, |mut output| {
                     output.set_user_address(address);
                     Ok(())
                 })?;
@@ -2288,7 +2288,8 @@ pub(crate) mod tests {
             .unwrap();
             assert!(plan.use_v7);
             assert_eq!(plan.input_pools[0].iter().filter(|n| n.is_used()).count(), 8);
-            assert_eq!(plan.fee, 57 * REDUCED_COST_PER_ACTION);
+            // 5 × 7 × 152 + 7,903 = 13,223 weighted bytes: 17 actions of 800.
+            assert_eq!(plan.fee, 17 * REDUCED_COST_PER_ACTION);
             assemble_pczt(&net, 360, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
                 .unwrap();
         }
@@ -2484,8 +2485,7 @@ pub(crate) mod tests {
         }
 
         /// Without a height, the checks assume every upgrade the network
-        /// schedules: both on regtest; on mainnet, Ironwood but not NU8,
-        /// which has no activation height yet.
+        /// schedules: Ironwood and NU8, on regtest and on mainnet.
         #[test]
         fn without_a_height_the_upgrade_checks_assume_the_latest_scheduled_upgrade() {
             let latest = upgrade_check_height(None);
@@ -2494,7 +2494,7 @@ pub(crate) mod tests {
             assert!(is_sapling_closed(&n, latest));
             let main = crate::api::coin::Coin::new(Some(0)).network();
             assert!(is_ironwood_active(&main, latest));
-            assert!(!is_sapling_closed(&main, latest));
+            assert!(is_sapling_closed(&main, latest));
             assert_eq!(upgrade_check_height(Some(249)), 250);
         }
 
