@@ -21,13 +21,17 @@ jobs:
       # The cargo workspace is the repository root and so is target/; the
       # crate's own directory has no target of its own, so pointing the cache
       # there kept the registry only and every run compiled the dependencies.
-      # Keyed on the lockfiles and rust-toolchain.toml, not on the installed
-      # rustc versions (the runner's unused stable moved the key at each Rust
-      # release), and saved from main only, which pull requests read.
+      # Keyed on Cargo.lock, not on the action's own environment hash, which
+      # takes in the installed rustc versions (the runner's unused stable
+      # moved the key at each Rust release). Without the lockfile the key
+      # never changed: every run hit the first cache saved, the action saves
+      # on a miss only, and the dependencies changed since were compiled
+      # again each time. Saved from main only, which pull requests read.
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          key: ${{ hashFiles('Cargo.lock') }}
           add-rust-environment-hash-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
