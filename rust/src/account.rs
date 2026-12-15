@@ -1484,24 +1484,16 @@ mod new_account_tests {
 
     /// The regtest parameters `Coin::network` uses for coin 2.
     fn regtest() -> Network {
-        use zcash_protocol::consensus::{BlockHeight, OrchardMode};
+        use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade};
         use zcash_protocol::local_consensus::LocalNetwork;
-        Network::Regtest(LocalNetwork {
-            overwinter: Some(BlockHeight::from_u32(1)),
-            sapling: Some(BlockHeight::from_u32(1)),
-            blossom: Some(BlockHeight::from_u32(1)),
-            heartwood: Some(BlockHeight::from_u32(1)),
-            canopy: Some(BlockHeight::from_u32(1)),
-            nu5: Some(BlockHeight::from_u32(1)),
-            nu6: Some(BlockHeight::from_u32(1)),
-            nu6_1: Some(BlockHeight::from_u32(1)),
-            nu6_2: Some(BlockHeight::from_u32(1)),
-            nu6_3: Some(BlockHeight::from_u32(250)),
-            nu7: Some(BlockHeight::from_u32(300)),
-            nu8: None,
-            zsa: None,
-            orchard_mode: OrchardMode::Normal,
-        })
+        Network::Regtest(
+            LocalNetwork::new(&[
+                (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(1)),
+                (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(250)),
+                (NetworkUpgrade::Nu7, BlockHeight::from_u32(300)),
+            ])
+            .expect("the heights are in activation order"),
+        )
     }
 
     /// Prints the key vectors committed in `tests/tests/test_key_import.py`:

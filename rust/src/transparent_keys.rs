@@ -84,7 +84,7 @@ impl PqKeys {
     }
 
     fn origin(&self, network: &Network, dindex: u32) -> Result<PqKeyOrigin> {
-        Ok(PqKeyOrigin::new(
+        Ok(PqKeyOrigin::zip333(
             network.network_type(),
             self.account,
             Scope::External,

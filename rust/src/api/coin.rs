@@ -16,7 +16,7 @@ use tonic::transport::{Channel, ClientTlsConfig, Endpoint, Uri};
 use crate::net::idle::IdleTimeout;
 use tor_rtcompat::PreferredRuntime;
 use tower::service_fn;
-use zcash_protocol::consensus::{BlockHeight, OrchardMode};
+use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade};
 use zcash_protocol::local_consensus::LocalNetwork;
 
 use crate::db::{backfill_diversifier_index, create_schema, migrate_sapling_addresses};
@@ -144,41 +144,25 @@ pub(crate) fn network_for_coin(coin: u8) -> Network {
         match coin {
             0 => Network::Main,
             1 => Network::Test,
-            2 => Network::Regtest(LocalNetwork {
-                overwinter: Some(BlockHeight::from_u32(1)),
-                sapling: Some(BlockHeight::from_u32(1)),
-                blossom: Some(BlockHeight::from_u32(1)),
-                heartwood: Some(BlockHeight::from_u32(1)),
-                canopy: Some(BlockHeight::from_u32(1)),
-                nu5: Some(BlockHeight::from_u32(1)),
-                nu6: Some(BlockHeight::from_u32(1)),
-                nu6_1: Some(BlockHeight::from_u32(1)),
-                nu6_2: Some(BlockHeight::from_u32(1)),
-                nu6_3: Some(BlockHeight::from_u32(250)),
-                nu7: Some(BlockHeight::from_u32(300)),
-                nu8: Some(BlockHeight::from_u32(350)),
-                zsa: None,
-                orchard_mode: OrchardMode::Normal,
-            }),
+            2 => Network::Regtest(
+                LocalNetwork::new(&[
+                    (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(1)),
+                    (NetworkUpgrade::Nu6_3, BlockHeight::from_u32(250)),
+                    (NetworkUpgrade::Nu7, BlockHeight::from_u32(300)),
+                    (NetworkUpgrade::Nu8, BlockHeight::from_u32(350)),
+                ])
+                .expect("the heights are in activation order"),
+            ),
             3 => {
                 // Deployed ZSA regtest uses its own branch ID, not official NU7.
                 // Orchard protocol V2 with cross-address transfers enabled.
-                Network::ZsaRegtest(LocalNetwork {
-                    overwinter: Some(BlockHeight::from_u32(1)),
-                    sapling: Some(BlockHeight::from_u32(1)),
-                    blossom: Some(BlockHeight::from_u32(1)),
-                    heartwood: Some(BlockHeight::from_u32(1)),
-                    canopy: Some(BlockHeight::from_u32(1)),
-                    nu5: Some(BlockHeight::from_u32(1)),
-                    nu6: Some(BlockHeight::from_u32(1)),
-                    nu6_1: Some(BlockHeight::from_u32(1)),
-                    nu6_2: Some(BlockHeight::from_u32(1)),
-                    nu6_3: None,
-                    nu7: None,
-                    nu8: None,
-                    zsa: Some(BlockHeight::from_u32(1)),
-                    orchard_mode: OrchardMode::Zsa,
-                })
+                Network::ZsaRegtest(
+                    LocalNetwork::new(&[
+                        (NetworkUpgrade::Nu6_2, BlockHeight::from_u32(1)),
+                        (NetworkUpgrade::Zsa, BlockHeight::from_u32(1)),
+                    ])
+                    .expect("the heights are in activation order"),
+                )
             }
             _ => Network::Main,
         }

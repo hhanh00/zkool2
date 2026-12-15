@@ -569,7 +569,7 @@ where
     }
 
     // ── Shielded bundles ──────────────────────────────────────────────────
-    let updater = Updater::new(pczt);
+    let updater = Updater::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
     let mut orchard_framed: Result<(Vec<Vec<u8>>, usize)> = Ok((vec![], 0));
     let updater = updater
         .update_orchard_with(|u| {
@@ -682,6 +682,7 @@ where
 
     let orchard_pk = get_orchard_pk(*pczt.global().consensus_branch_id())?;
     let pczt = Prover::new(pczt)
+        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .create_orchard_proof(rand_core::UnwrapErr(rand::rngs::SysRng), orchard_pk)
         .map_err(|error| anyhow!("orchard proof: {error:?}"))?
         .create_ironwood_proof(rand_core::UnwrapErr(rand::rngs::SysRng), &IRONWOOD_PK)
