@@ -2017,6 +2017,18 @@ pub async fn get_account_full_address(
     Ok(address)
 }
 
+/// Whether `generate_next_dindex` can give `dindex` to an account with the
+/// Sapling key `svk`: it skips the indexes with no valid Sapling address,
+/// and skips none for an account without that key.
+pub fn is_receiving_index(svk: Option<&DiversifiableFullViewingKey>, dindex: u32) -> bool {
+    match svk {
+        Some(svk) => svk
+            .find_address(dindex.into())
+            .is_some_and(|(di, _)| u32::try_from(di) == Ok(dindex)),
+        None => true,
+    }
+}
+
 pub async fn generate_next_dindex(
     network: &Network,
     connection: &mut SqliteConnection,

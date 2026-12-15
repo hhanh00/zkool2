@@ -6,9 +6,9 @@ use sqlx::SqliteConnection;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::account::get_birth_height;
+use crate::account::{get_birth_height, get_sapling_vk, is_receiving_index};
 use crate::api::coin::Network;
-use crate::db::store_account_transparent_addr;
+use crate::db::{get_account_dindex, store_account_transparent_addr};
 use crate::transparent_keys::{
     ensure_pq_addresses_of, ensure_transparent_address, post_quantum_start, TransparentKeySource, PQ_SCOPE,
 };
@@ -62,7 +62,8 @@ pub async fn transparent_sweep(
 /// account uses internal change); the scan of a chain ends after `gap_limit`
 /// consecutive unused addresses, a used one resetting the count. The
 /// account's receiving index then moves up to the highest used external
-/// index, never down. The post-quantum chain has its own key indexes
+/// index, never down, and the addresses the wallet can have handed out up to
+/// it are stored too, used or not (#1752). The post-quantum chain has its own key indexes
 /// (ZIP 333): its index moves up to the highest used one, and every address
 /// up to it is stored. Returns how many addresses were added.
 #[allow(clippy::too_many_arguments)]
@@ -193,9 +194,10 @@ pub(crate) async fn scan_transparent_addresses(
         }
     }
     // Advance the account dindex to the greatest stored external (scope 0)
-    // used index, never backwards. The scan only stores used addresses and
-    // address generation keeps accounts.dindex at the newest row, so the
-    // table's max external dindex is the receiving frontier.
+    // index, never backwards. The scan above stores a used address with its
+    // counterpart, and address generation keeps accounts.dindex at the
+    // newest row, so the table's max external dindex is the receiving
+    // frontier.
     sqlx::query(
         "UPDATE accounts
         SET dindex = max(
@@ -220,7 +222,37 @@ pub(crate) async fn scan_transparent_addresses(
             .await?;
         n_added += ensure_pq_addresses_of(network, connection, source, account).await?;
     }
+    n_added += store_handed_out_addresses(network, connection, source, account, use_internal).await?;
     Ok(n_added)
+}
+
+/// Store the receiving addresses the wallet can have handed out up to the
+/// account's receiving index, used or not, each with its change address when
+/// the account uses internal change. Another install of the seed may have
+/// shown one that is paid later, and the regular sync only watches stored
+/// addresses (#1752). The indexes "next address" skips are left to the
+/// search, which stores them when used. Returns how many rows were added.
+async fn store_handed_out_addresses(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    source: &TransparentKeySource,
+    account: u32,
+    use_internal: bool,
+) -> Result<usize> {
+    let dindex = get_account_dindex(connection, account).await?;
+    let svk = get_sapling_vk(connection, account).await?;
+    let mut added = 0;
+    for index in (0..=dindex).filter(|index| is_receiving_index(svk.as_ref(), *index)) {
+        for (scope, wanted) in [(0, true), (1, use_internal)] {
+            if wanted
+                && ensure_transparent_address(connection, network, source, account, scope, index)
+                    .await?
+            {
+                added += 1;
+            }
+        }
+    }
+    Ok(added)
 }
 
 #[cfg(test)]
@@ -302,6 +334,9 @@ mod tests {
         }
     }
 
+    /// An account at receiving index 2, without a Sapling key: every index
+    /// is one it can have handed out, so a search stores 0 to 2 whatever it
+    /// finds (#1752).
     async fn test_db(use_internal: bool) -> Result<SqliteConnection> {
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         create_schema(&mut db).await?;
@@ -552,8 +587,9 @@ mod tests {
             token,
         )
         .await?;
-        assert_eq!(added, 1);
-        assert_eq!(stored(&mut db).await?, vec![(0, 5)]);
+        // The used one, and the unused ones below it (#1752).
+        assert_eq!(added, 6);
+        assert_eq!(stored(&mut db).await?, (0..=5).map(|i| (0, i)).collect::<Vec<_>>());
         let (dindex,): (u32,) = sqlx::query_as("SELECT dindex FROM accounts WHERE id_account = 1")
             .fetch_one(&mut db)
             .await?;
@@ -644,7 +680,8 @@ mod tests {
         let added = tokio::time::timeout(std::time::Duration::from_secs(5), scan)
             .await
             .expect("the cancelled sweep returns")?;
-        assert_eq!(added, 0);
+        // Nothing found: only the addresses up to the receiving index.
+        assert_eq!(added, 3);
         Ok(())
     }
 
@@ -738,7 +775,7 @@ mod tests {
     /// Used post-quantum addresses are found, and stored with every one
     /// below the highest: their key indexes are their own (ZIP 333), so the
     /// account's post-quantum index moves to it and no address of the other
-    /// chains is stored for them (#1751). The server is not asked about any
+    /// chains is stored for them (#1751): those stop at the receiving index. The server is not asked about any
     /// before NU8, when it may not know what they are: neither by the search
     /// nor by the scan.
     #[tokio::test]
@@ -747,8 +784,11 @@ mod tests {
         let source = crate::transparent_keys::tests::seed_source();
         let first = source.derive(&network, PQ_SCOPE, 0).await?.address;
         let paid = source.derive(&network, PQ_SCOPE, 3).await?.address;
+        let legacy = vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)];
         let filled = (0..=3).map(|index| (PQ_SCOPE, index)).collect::<Vec<_>>();
-        for (end_height, added, rows, pqindex) in [(349, 0, vec![], 0), (350, 4, filled, 3)] {
+        for (end_height, added, rows, pqindex) in
+            [(349, 6, legacy.clone(), 0), (350, 10, [legacy.clone(), filled].concat(), 3)]
+        {
             let mut db = test_db(true).await?;
             let mut client: Client =
                 Box::new(UsedAddresses(HashSet::from([first.clone(), paid.clone()])));
@@ -829,7 +869,8 @@ mod tests {
             )
             .await;
             if code == tonic::Code::InvalidArgument {
-                assert_eq!(r?, 1);
+                // The used address, and three unused ones with their change.
+                assert_eq!(r?, 7);
                 assert_eq!(PqRefusing::post_quantum_asked(&asked, &network), 1);
                 let rows = stored(&mut db).await?;
                 for row in [(0, 3), (1, 3)] {
@@ -879,10 +920,11 @@ mod tests {
     async fn stops_after_the_gap_limit_on_each_chain() -> Result<()> {
         let mut db = test_db(false).await?;
         let (added, tried) = run(&mut db, &[], 2, false).await?;
-        assert_eq!(added, 0);
+        // Nothing found: only the addresses up to the receiving index.
+        assert_eq!(added, 3);
         // indexes 0, 1, 2 on each of the two chains: gap 3 > limit 2
         assert_eq!(tried.len(), 6);
-        assert!(stored(&mut db).await?.is_empty());
+        assert_eq!(stored(&mut db).await?, vec![(0, 0), (0, 1), (0, 2)]);
         Ok(())
     }
 
@@ -891,23 +933,25 @@ mod tests {
         let mut db = test_db(false).await?;
         // external 0 and 3 used: 1 and 2 are a gap of 2, within the limit
         let (added, tried) = run(&mut db, &[(0, 0), (0, 3)], 2, false).await?;
-        assert_eq!(added, 2);
+        // The two used ones, and the unused ones between them (#1752).
+        assert_eq!(added, 4);
         // external: 0..=6 (3 unused after index 3), change: 0..=2
         assert_eq!(tried.len(), 7 + 3);
-        assert_eq!(stored(&mut db).await?, vec![(0, 0), (0, 3)]);
+        assert_eq!(stored(&mut db).await?, vec![(0, 0), (0, 1), (0, 2), (0, 3)]);
         Ok(())
     }
 
     #[tokio::test]
     async fn pairs_change_with_external_only_for_internal_change_accounts() -> Result<()> {
         let mut db = test_db(true).await?;
-        let (added, _) = run(&mut db, &[(0, 1)], 1, true).await?;
-        assert_eq!(added, 1);
-        assert_eq!(stored(&mut db).await?, vec![(0, 1), (1, 1)]);
+        run(&mut db, &[(0, 1)], 1, true).await?;
+        let receiving = vec![(0, 0), (0, 1), (0, 2)];
+        let change = vec![(1, 0), (1, 1), (1, 2)];
+        assert_eq!(stored(&mut db).await?, [receiving.clone(), change].concat());
 
         let mut db = test_db(false).await?;
         run(&mut db, &[(0, 1)], 1, false).await?;
-        assert_eq!(stored(&mut db).await?, vec![(0, 1)]);
+        assert_eq!(stored(&mut db).await?, receiving);
         Ok(())
     }
 
@@ -915,7 +959,10 @@ mod tests {
     async fn a_used_change_address_always_gets_its_external_twin() -> Result<()> {
         let mut db = test_db(false).await?;
         run(&mut db, &[(1, 4)], 5, false).await?;
-        assert_eq!(stored(&mut db).await?, vec![(0, 4), (1, 4)]);
+        // Its twin moves the receiving index to 4; the ones below follow.
+        let mut rows = (0..=4).map(|i| (0, i)).collect::<Vec<_>>();
+        rows.push((1, 4));
+        assert_eq!(stored(&mut db).await?, rows);
         Ok(())
     }
 
@@ -933,6 +980,62 @@ mod tests {
             .fetch_one(&mut db)
             .await?;
         assert_eq!(dindex, 5);
+        Ok(())
+    }
+
+    /// The account of `test_db` with a Sapling key, and whether "next
+    /// address" can give it each index up to `to`.
+    async fn sapling_db(use_internal: bool, to: u32) -> Result<(SqliteConnection, Vec<bool>)> {
+        let mut db = test_db(use_internal).await?;
+        let seed = bip39::Mnemonic::parse(crate::transparent_keys::tests::PHRASE)
+            .unwrap()
+            .to_seed("");
+        let usk = zcash_keys::keys::UnifiedSpendingKey::from_seed(
+            &Network::Main,
+            &seed,
+            zip32::AccountId::ZERO,
+        )
+        .unwrap();
+        let svk = usk.sapling().unwrap().to_diversifiable_full_viewing_key();
+        crate::db::init_account_sapling(&Network::Main, &mut db, 1, 1).await?;
+        crate::db::store_account_sapling_vk(&mut db, 1, &svk, "").await?;
+        let given = (0..=to)
+            .map(|index| {
+                let (found, _) = svk.find_address(index.into()).unwrap();
+                u32::try_from(found) == Ok(index)
+            })
+            .collect();
+        Ok((db, given))
+    }
+
+    /// #1752: after a search, the receiving addresses the wallet can have
+    /// handed out up to its receiving index are stored, used or not, and
+    /// the indexes "next address" skips only when used. Change addresses
+    /// follow the receiving ones for an account with internal change.
+    #[tokio::test]
+    async fn the_search_stores_the_addresses_the_wallet_can_have_handed_out() -> Result<()> {
+        const USED: u32 = 12;
+        for use_internal in [false, true] {
+            let (mut db, given) = sapling_db(use_internal, USED).await?;
+            // The seed has indexes of both kinds below the used one.
+            assert!(given[..USED as usize].contains(&true));
+            assert!(given[..USED as usize].contains(&false));
+            run(&mut db, &[(0, USED)], 20, use_internal).await?;
+
+            let receiving = (0..=USED)
+                .filter(|index| given[*index as usize] || *index == USED)
+                .collect::<Vec<_>>();
+            let rows = stored(&mut db).await?;
+            let of = |scope| {
+                rows.iter().filter(|r| r.0 == scope).map(|r| r.1).collect::<Vec<_>>()
+            };
+            assert_eq!(of(0), receiving);
+            assert_eq!(of(1), if use_internal { receiving } else { vec![] });
+
+            // A second search finds them all there.
+            let (added, _) = run(&mut db, &[(0, USED)], 20, use_internal).await?;
+            assert_eq!(added, 0);
+        }
         Ok(())
     }
 }
