@@ -31,28 +31,28 @@ jwt-simple = { git = "https://github.com/rachyandco/rust-jwt-simple", rev = "e81
 
 # Published integration branches pinned to immutable revisions.
 # -- ZSA support branches --
-orchard = { git = "https://github.com/zcash-shielded-assets/orchard.git", rev = "9ffda1b912ab6070debd49304ccf660f3f373628" }
-sapling-crypto = { git = "https://github.com/zcash-shielded-assets/sapling-crypto.git", rev = "595a9aea7804951ada3a433e829e58661def9347" }
+orchard = { git = "https://github.com/zcash-shielded-assets/orchard.git", rev = "be62b6ecae2a239bdb18be88e76143ff79e9d79e" }
+sapling-crypto = { git = "https://github.com/zcash-shielded-assets/sapling-crypto.git", rev = "887244d1328b36704629fff1d7f7e4a0d75cad91" }
 zcash_note_encryption = { git = "https://github.com/zcash-shielded-assets/zcash_note_encryption.git", rev = "54d2360c3b16561d7c00167dc0af7358251469c9" }
 
 # -- lrz ZSA branch --
-pczt = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_client_backend = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+pczt = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_client_backend = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
 # zcash_voting 5.1.0 reaches zcash_client_sqlite through zakura-wallet-lib
 # (WalletDb/AccountUuid, ~29 uses), which drags zcash_pool_migration. The
 # crates.io copies are mainline-shaped and do not build against the ZSA
 # Orchard/pczt line; the ZSA branch already carries adapted versions of both,
 # they were simply missing from this list. pool_migration follows as an
 # in-repo path dep of client_sqlite.
-zcash_client_sqlite = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_address = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_encoding = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_keys = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_primitives = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_proofs = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_protocol = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zcash_transparent = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
-zip321 = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "6864b9dd83977216cd0497e1dda35dafd04a75c6" }
+zcash_client_sqlite = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_address = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_encoding = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_keys = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_primitives = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_proofs = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_protocol = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zcash_transparent = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
+zip321 = { git = "https://github.com/zcash-shielded-assets/librustzcash.git", rev = "179557d4d93f3c263db2308b8ef5d248e37a30f7" }
 
 # -- remaining transitive deps --
 zcash_spec = { git = "https://github.com/zcash-shielded-assets/zcash_spec", rev = "d5e84264d2ad0646b587a837f4e2424ca64d3a05" }

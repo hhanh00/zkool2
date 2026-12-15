@@ -628,6 +628,8 @@ mod tests {
                 .await
                 .unwrap()
                 .into_iter()
+                // A post-quantum address has no key to show, so no leaf.
+                .filter(|r| u32::from(r.scope) != PQ_SCOPE)
                 .map(|r| (r.scope, r.dindex, r.address))
                 .collect();
         assert_eq!(leaves, page);

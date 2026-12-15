@@ -307,10 +307,10 @@ async def test_crossing_into_nu8(gql_client_factory, rpc_url, seed, zkool_binary
             transparent, pq, total = await balances(quantum)
             assert transparent == 0, transparent
             assert pq == total, (pq, total)
-            # 50 logical actions for the post-quantum input under ZIP 317
-            # Revision 3 and 2 for Ironwood, at least 1,000 zatoshis each on
-            # regtest.
-            assert Decimal("0.14") < total <= Decimal("0.15") - Decimal("0.00052"), total
+            # 10 logical actions for the post-quantum input under ZIP 317
+            # Revision 3 (its 7,903 bytes at 800 a piece) and 2 for Ironwood,
+            # 1,000 zatoshis each on regtest.
+            assert total == Decimal("0.15") - Decimal("0.00012"), total
 
             print("\n=== ... and not while the other funds pay ===")
             await confirm(await send(funding, quantum_ironwood, "0.05"), V6_HEADER, NU8_BRANCH_ID)

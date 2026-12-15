@@ -486,6 +486,7 @@ pub async fn aggregate_and_send(
     // A PCZT the session cannot finalize ends the pass with an error the
     // UI shows, not a panic that stops the driver (#1548).
     let pczt = Prover::new(pczt)
+        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .create_sapling_proofs(rand_core::UnwrapErr(rand::rngs::SysRng), sapling_prover, sapling_prover)
         .map_err(|e| anyhow::anyhow!("Sapling proofs: {e:?}"))?
         .create_orchard_proof(rand_core::UnwrapErr(rand::rngs::SysRng), orchard_pk)
@@ -558,7 +559,8 @@ pub(super) fn input_randomizers(pczt_pkg: &crate::api::pay::PcztPackage) -> Resu
         .map(|&i| (false, i))
         .chain(pczt_pkg.ironwood_indices.iter().map(|&i| (true, i)));
     for (idx, (ironwood, action_index)) in inputs.enumerate() {
-        let signer = LowLevelSigner::new(pczt.clone());
+        let signer = LowLevelSigner::new(pczt.clone())
+            .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
         let mut alpha: Option<Fq> = None;
         if ironwood {
             signer

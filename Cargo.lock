@@ -3129,7 +3129,7 @@ dependencies = [
 [[package]]
 name = "equihash"
 version = "0.3.1"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -3200,7 +3200,7 @@ dependencies = [
 [[package]]
 name = "f4jumble"
 version = "0.1.2"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "blake2b_simd",
 ]
@@ -8124,8 +8124,8 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orchard"
-version = "0.17.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/orchard.git?rev=9ffda1b912ab6070debd49304ccf660f3f373628#9ffda1b912ab6070debd49304ccf660f3f373628"
+version = "0.17.0"
+source = "git+https://github.com/zcash-shielded-assets/orchard.git?rev=be62b6ecae2a239bdb18be88e76143ff79e9d79e#be62b6ecae2a239bdb18be88e76143ff79e9d79e"
 dependencies = [
  "aes 0.9.3",
  "bitvec",
@@ -8341,7 +8341,7 @@ dependencies = [
 [[package]]
 name = "pczt"
 version = "0.10.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "blake2b_simd",
  "bls12_381 0.9.0",
@@ -10206,8 +10206,8 @@ dependencies = [
 
 [[package]]
 name = "sapling-crypto"
-version = "0.10.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/sapling-crypto.git?rev=595a9aea7804951ada3a433e829e58661def9347#595a9aea7804951ada3a433e829e58661def9347"
+version = "0.10.0"
+source = "git+https://github.com/zcash-shielded-assets/sapling-crypto.git?rev=887244d1328b36704629fff1d7f7e4a0d75cad91#887244d1328b36704629fff1d7f7e4a0d75cad91"
 dependencies = [
  "aes 0.9.3",
  "bellman",
@@ -13673,7 +13673,7 @@ checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
 [[package]]
 name = "vote-commitment-tree"
 version = "0.9.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=329acde7ea8093af364fc9dc69b38aba07d7110d#329acde7ea8093af364fc9dc69b38aba07d7110d"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
 dependencies = [
  "imt-tree",
  "incrementalmerkletree 0.8.2",
@@ -13684,7 +13684,7 @@ dependencies = [
 [[package]]
 name = "vote-commitment-tree-client"
 version = "0.11.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=329acde7ea8093af364fc9dc69b38aba07d7110d#329acde7ea8093af364fc9dc69b38aba07d7110d"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -14662,7 +14662,7 @@ dependencies = [
 [[package]]
 name = "zcash-trees"
 version = "0.1.0"
-source = "git+https://github.com/hhanh00/zcash-trees.git?rev=f349a29205df05df18982ad7350222a464314862#f349a29205df05df18982ad7350222a464314862"
+source = "git+https://github.com/hhanh00/zcash-trees.git?rev=2d12c44b49eccf74837aaf6517d762e2c8058f22#2d12c44b49eccf74837aaf6517d762e2c8058f22"
 dependencies = [
  "anyhow",
  "bincode 2.0.1",
@@ -14685,8 +14685,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_address"
-version = "0.15.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.15.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "bech32",
  "bs58",
@@ -14699,7 +14699,7 @@ dependencies = [
 [[package]]
 name = "zcash_client_backend"
 version = "0.25.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "base64 0.22.1",
  "bech32",
@@ -14746,7 +14746,7 @@ dependencies = [
 [[package]]
 name = "zcash_client_sqlite"
 version = "0.23.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "bitflags 2.13.1",
  "bs58",
@@ -14790,8 +14790,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_encoding"
-version = "0.6.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.6.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "corez",
  "hex",
@@ -14800,8 +14800,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_keys"
-version = "0.18.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.18.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "bech32",
  "bip32 0.6.0",
@@ -14844,7 +14844,7 @@ dependencies = [
 [[package]]
 name = "zcash_pool_migration"
 version = "0.2.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -14864,8 +14864,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_primitives"
-version = "0.32.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.32.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "blake2b_simd",
  "corez",
@@ -14892,8 +14892,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_proofs"
-version = "0.32.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.32.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "bellman",
  "blake2b_simd",
@@ -14915,8 +14915,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_protocol"
-version = "0.12.0-pre.1"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.12.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "corez",
  "document-features",
@@ -14927,9 +14927,9 @@ dependencies = [
 
 [[package]]
 name = "zcash_script"
-version = "0.7.0-pre.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbb9c1b21c594ca1515cb3e52a8f41eea7f6da7e0b7709f2ed0a3bc0046d079e"
+checksum = "489a6bb9dc196a8d95a99640ee0917a78642af10c50fdaf24d3e5c51c31d3bf1"
 dependencies = [
  "bip32 0.6.0",
  "bitflags 2.13.1",
@@ -14953,8 +14953,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_transparent"
-version = "0.13.0-pre.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+version = "0.13.0"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "bip32 0.6.0",
  "corez",
@@ -14972,7 +14972,7 @@ dependencies = [
 [[package]]
 name = "zcash_voting"
 version = "5.4.1"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=329acde7ea8093af364fc9dc69b38aba07d7110d#329acde7ea8093af364fc9dc69b38aba07d7110d"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -15149,7 +15149,7 @@ dependencies = [
 [[package]]
 name = "zip321"
 version = "0.10.0"
-source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=6864b9dd83977216cd0497e1dda35dafd04a75c6#6864b9dd83977216cd0497e1dda35dafd04a75c6"
+source = "git+https://github.com/zcash-shielded-assets/librustzcash.git?rev=179557d4d93f3c263db2308b8ef5d248e37a30f7#179557d4d93f3c263db2308b8ef5d248e37a30f7"
 dependencies = [
  "base64 0.22.1",
  "nom 7.1.3",
@@ -15178,9 +15178,9 @@ dependencies = [
 
 [[package]]
 name = "zpq-blake2-160"
-version = "0.4.0-rc.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144e6f956bcce15400f7347934868c3a1e9818408a19c442856a10b0e8ed6b18"
+checksum = "07ca987b8fa532bd7443a30e8fd5043617cf4ccbb2111ecf0e9137f13d100308"
 dependencies = [
  "blake2 0.10.6",
  "zeroize",

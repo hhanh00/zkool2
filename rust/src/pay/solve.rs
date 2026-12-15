@@ -91,6 +91,9 @@ struct State {
     legacy_inputs: u32,
     /// A post-quantum coin is selected, which makes the transaction v7.
     spends_post_quantum: bool,
+    /// Total size of the post-quantum inputs selected, in bytes. `t_in_size`
+    /// leaves them out: ZIP 317 Revision 3 weighs them differently.
+    pq_in_size: u64,
     /// Number of Orchard inputs selected per asset. ZSA Orchard actions must
     /// pair spends and outputs within the same asset.
     orchard_asset_inputs: Vec<u32>,
@@ -326,7 +329,7 @@ fn fee_for_change_pool(state: &State, ctx: &Context, change_pool: u8) -> u64 {
         ctx.pricing.input_actions(
             state.t_in_size,
             state.legacy_inputs as u64,
-            state.spends_post_quantum,
+            state.pq_in_size,
         ),
         ctx.t_out_size,
         &state.n_inputs,
@@ -457,6 +460,7 @@ fn initial_state(ctx: &Context) -> State {
         t_in_size: 0,
         legacy_inputs: 0,
         spends_post_quantum: false,
+        pq_in_size: 0,
         tout: ctx.output_amounts[0],
         selected: Vec::new(),
     }
@@ -469,11 +473,12 @@ fn apply(state: &State, note_idx: usize, note: &Note) -> State {
     child.asset_sums[note.asset_index as usize] += note.amount;
     child.n_inputs[note.pool as usize] = child.n_inputs[note.pool as usize].saturating_add(1);
     if note.pool == 0 {
-        child.t_in_size +=
-            super::fee::transparent_input_size(note.post_quantum, note.uncompressed);
+        let size = super::fee::transparent_input_size(note.post_quantum, note.uncompressed);
         if note.post_quantum {
+            child.pq_in_size += size;
             child.spends_post_quantum = true;
         } else {
+            child.t_in_size += size;
             child.legacy_inputs = child.legacy_inputs.saturating_add(1);
         }
     }
@@ -1320,6 +1325,7 @@ mod tests {
             t_in_size: 0,
             legacy_inputs: 0,
             spends_post_quantum: false,
+            pq_in_size: 0,
             tout: 0,
             selected: vec![],
         };
@@ -1399,6 +1405,7 @@ mod tests {
             t_in_size: 2 * super::super::fee::P2PKH_INPUT_SIZE,
             legacy_inputs: 2,
             spends_post_quantum: false,
+            pq_in_size: 0,
             orchard_asset_inputs: vec![0],
             tin: 80_000,
             tout: 40_000,
@@ -1442,6 +1449,7 @@ mod tests {
             t_in_size: 2 * super::super::fee::P2PKH_INPUT_SIZE,
             legacy_inputs: 2,
             spends_post_quantum: false,
+            pq_in_size: 0,
             orchard_asset_inputs: vec![0],
             tin: 80_000,
             tout: 40_000,

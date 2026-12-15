@@ -79,6 +79,7 @@ pub async fn check_group_pczt(
     };
     let mut sapling = false;
     Verifier::new(parsed)
+        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
         .with_sapling(|bundle| {
             sapling = !bundle.spends().is_empty() || !bundle.outputs().is_empty();
             Ok::<_, pczt::roles::verifier::SaplingError<()>>(())

@@ -241,7 +241,7 @@ impl TxPlan {
             .is_ok_and(|branch_id| branch_id == BranchId::Zsa);
         let height = *pczt.global().expiry_height();
         let mut fee = 0i64;
-        let verifier = Verifier::new(pczt);
+        let verifier = Verifier::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
 
         let verifier = verifier
             .with_transparent(|bundle| {
@@ -266,7 +266,7 @@ impl TxPlan {
                     fee -= o.value().into_u64() as i64;
                 }
                 for i in bundle.pq_inputs().iter() {
-                    let value = i.coin().value().into_u64();
+                    let value = i.value().into_u64();
                     inputs.push(TxPlanIn {
                         pool: 0,
                         amount: Some(value),
@@ -275,12 +275,21 @@ impl TxPlan {
                     fee += value as i64;
                 }
                 for o in bundle.pq_outputs().iter() {
-                    let value = o.txout().value().into_u64();
-                    let paid = pq_output_address(o.txout());
+                    let value = o.value().into_u64();
+                    let paid = UnifiedAddress::from_pq_p2sh_receiver(
+                        None,
+                        PqP2shReceiver::from_parts(
+                            PqScheme::from_u8(o.scheme().to_byte()),
+                            *o.commitment().as_bytes(),
+                        ),
+                        None,
+                        None,
+                    );
                     // The address the sender was given, as long as it is the
                     // one this output really pays.
                     let address = o
                         .user_address()
+                        .as_ref()
                         .filter(|address| {
                             UnifiedAddress::decode(network, address)
                                 .is_ok_and(|given| given.pq_p2sh() == paid.pq_p2sh())
