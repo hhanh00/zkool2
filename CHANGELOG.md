@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [6.40.0-rc.4](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.3...zkool-v6.40.0-rc.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **android:** build with Flutter 3.50's minimum Gradle, AGP and Kotlin ([624e9f5](https://github.com/hhanh00/zkool2/commit/624e9f50cee27645f528bcbe80a60ec91301cef7))
+
 ## [6.40.0-rc.3](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.2...zkool-v6.40.0-rc.3) (2026-12-15)
 
 
