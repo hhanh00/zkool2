@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [6.40.0-rc.3](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.2...zkool-v6.40.0-rc.3) (2026-12-15)
+
+
+### Features
+
+* **sync:** store the addresses the wallet can have handed out in a sweep ([#1756](https://github.com/hhanh00/zkool2/issues/1756)) ([392f9c9](https://github.com/hhanh00/zkool2/commit/392f9c991bdce6aefb4a3699f99774876239cbe0)), refs [#1752](https://github.com/hhanh00/zkool2/issues/1752)
+
+
+### Bug Fixes
+
+* **nu8:** activate NU8 on mainnet at height 3,685,000 ([#1758](https://github.com/hhanh00/zkool2/issues/1758)) ([5c54b49](https://github.com/hhanh00/zkool2/commit/5c54b498d4c1a920919ea854e75e134505925270))
+* **receive:** start post-quantum addresses at ZIP 333 key index 0 ([7b0a313](https://github.com/hhanh00/zkool2/commit/7b0a3134c0f2fd6b66fdbfefcd69780763925793)), refs [#1751](https://github.com/hhanh00/zkool2/issues/1751)
+
 ## [6.40.0-rc.2](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.1...zkool-v6.40.0-rc.2) (2026-12-14)
 
 
