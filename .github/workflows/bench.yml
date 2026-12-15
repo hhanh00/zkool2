@@ -74,7 +74,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          shared-key: zkool-graphql
+          shared-key: zkool-graphql-${{ hashFiles('Cargo.lock') }}
           add-rust-environment-hash-key: false
           save-if: false
 
