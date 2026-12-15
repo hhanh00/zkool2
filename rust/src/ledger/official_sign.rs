@@ -343,7 +343,10 @@ fn frame_trailer<D: Domain>(bundle: &orchard::pczt::Bundle<D>) -> Result<Vec<u8>
     data.write_u8(bundle.flag_byte())?;
     data.write_u64::<LE>(magnitude)?;
     data.write_u8(matches!(sign, orchard::value::Sign::Negative) as u8)?;
-    data.write_all(&(*bundle.anchor()).to_bytes())?;
+    // The device signs a finished bundle: an anchor deferred to proving
+    // time (ZIP 374) has to be installed before it gets here.
+    let anchor = bundle.anchor().ok_or_else(|| anyhow!("orchard bundle has no anchor"))?;
+    data.write_all(&anchor.to_bytes())?;
     Ok(data)
 }
 
