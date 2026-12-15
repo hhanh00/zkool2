@@ -564,6 +564,23 @@ fn check_imported_keys(network: &Network, io_account: &IOAccount) -> Result<()> 
         }
     }
     for taddr in io_account.taddrs.iter() {
+        // A post-quantum row holds a unified address with the one receiver
+        // and the key it commits to, neither in a legacy form.
+        if taddr.scope == crate::transparent_keys::PQ_SCOPE {
+            let receiver = zcash_keys::address::UnifiedAddress::decode(network, &taddr.address)
+                .ok()
+                .and_then(|ua| ua.pq_p2sh().copied())
+                .ok_or_else(|| anyhow!("invalid post-quantum address {} in account backup", taddr.address))?;
+            let pk = crate::pay::material::PqPublicKey::from_bytes(&taddr.pk.0)
+                .map_err(|_| invalid("post-quantum public key"))?;
+            if zcash_keys::keys::transparent::pq::pq_receiver(&pk) != receiver {
+                return Err(anyhow!(
+                    "post-quantum address {} in account backup is not its key's",
+                    taddr.address
+                ));
+            }
+            continue;
+        }
         zcash_transparent::address::TransparentAddress::decode(network, &taddr.address)
             .map_err(|_| anyhow!("invalid transparent address {} in account backup", taddr.address))?;
         secp256k1::PublicKey::from_slice(&taddr.pk.0)
@@ -1979,6 +1996,19 @@ mod malformed_backup_tests {
         bad.taddrs[0].address = "not an address".into();
         let err = import(&mut db, &bad).await.unwrap_err().to_string();
         assert!(err.contains("transparent address"), "{err}");
+
+        // A post-quantum row is held to its own forms: a unified address
+        // and the key its receiver commits to.
+        let pq = good.taddrs.iter().position(|t| t.scope == crate::transparent_keys::PQ_SCOPE).unwrap();
+        let mut bad = good.clone();
+        bad.taddrs[pq].address = good.taddrs[0].address.clone();
+        let err = import(&mut db, &bad).await.unwrap_err().to_string();
+        assert!(err.contains("post-quantum address"), "{err}");
+
+        let mut bad = good.clone();
+        bad.taddrs[pq].pk.0[0] ^= 1;
+        let err = import(&mut db, &bad).await.unwrap_err().to_string();
+        assert!(err.contains("post-quantum"), "{err}");
 
         assert_eq!(account_count(&mut db).await?, 1, "nothing of the refused backups was written");
         import(&mut db, &good).await?;

@@ -22,7 +22,7 @@ use zcash_keys::address::{TransparentReceiver, UnifiedAddress};
 use zcash_keys::encoding::AddressCodec;
 use zcash_keys::keys::transparent::pq::{pq_receiver, PqKeyIndex, PqKeyOrigin, SeedPqSigner};
 use zcash_keys::keys::transparent::{AccountPrivKey, AccountPubKey, ExternalIvk, IncomingViewingKey as _};
-use zcash_protocol::consensus::{NetworkType, NetworkUpgrade, Parameters};
+use zcash_protocol::consensus::{NetworkUpgrade, Parameters};
 use zcash_protocol::value::Zatoshis;
 use zcash_transparent::bundle::pq::{
     bonsai::{KeyMode, PublicKey},
@@ -41,18 +41,16 @@ use crate::db::store_account_transparent_addr;
 use crate::pay::pq_output_receiver;
 
 /// The `scope` of the stored post-quantum addresses (ZIP 273), next to 0 for
-/// receiving and 1 for change. The one at index `i` goes with the receiving
-/// address at index `i`, as the change address does. This is the wallet's own
-/// number: in the ZIP 333 key tree these keys are in the external scope.
+/// receiving and 1 for change. The row's `dindex` is the ZIP 333 key index,
+/// which starts at 0 and does not follow the index of the receiving
+/// addresses. This is the wallet's own number: in the ZIP 333 key tree these
+/// keys are in the external scope.
 pub const PQ_SCOPE: u32 = 2;
 
 /// The first height that can hold a coin of the wallet's post-quantum
-/// addresses, or `None` on a network where it has none: NU8 is not scheduled,
-/// or this is mainnet, where ZIP 333 allows no key until it is final.
+/// addresses, or `None` on a network where it has none because NU8 is not
+/// scheduled there.
 pub fn post_quantum_start(network: &Network) -> Option<u32> {
-    if network.network_type() == NetworkType::Main {
-        return None;
-    }
     network.activation_height(NetworkUpgrade::Nu8).map(u32::from)
 }
 
@@ -499,32 +497,39 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// No seed, no such address; nor on mainnet, where ZIP 333 does not allow
-    /// one yet.
+    /// An account without a seed has no post-quantum address.
     #[tokio::test]
-    async fn an_account_without_a_seed_or_on_mainnet_has_no_post_quantum_address() -> Result<()> {
-        let ufvk = |network: &Network| {
-            let seed = bip39::Mnemonic::parse(PHRASE).unwrap().to_seed("");
-            UnifiedSpendingKey::from_seed(network, &seed, AccountId::ZERO)
-                .unwrap()
-                .to_unified_full_viewing_key()
-                .encode(network)
-                .unwrap()
-        };
-        let regtest = regtest();
-        for (network, key) in
-            [(regtest, ufvk(&regtest)), (Network::Main, PHRASE.to_string())]
-        {
-            let mut db = SqliteConnection::connect("sqlite::memory:").await?;
-            create_schema(&mut db).await?;
-            let account = crate::account::new_account(&network, &mut db, &new_account(&key)).await?;
-            crate::account::generate_next_dindex(&network, &mut db, account).await?;
-            assert_eq!(backfill_pq_addresses(&network, &mut db).await?, 0);
-            assert!(stored(&mut db, 0).await?.len() >= 2);
-            assert!(stored(&mut db, PQ_SCOPE).await?.is_empty());
-            // Its first one, when it gets them, is still the one at 0.
-            assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, 0);
-        }
+    async fn an_account_without_a_seed_has_no_post_quantum_address() -> Result<()> {
+        let network = regtest();
+        let seed = bip39::Mnemonic::parse(PHRASE).unwrap().to_seed("");
+        let ufvk = UnifiedSpendingKey::from_seed(&network, &seed, AccountId::ZERO)
+            .unwrap()
+            .to_unified_full_viewing_key()
+            .encode(&network)
+            .unwrap();
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let account = crate::account::new_account(&network, &mut db, &new_account(&ufvk)).await?;
+        crate::account::generate_next_dindex(&network, &mut db, account).await?;
+        assert_eq!(backfill_pq_addresses(&network, &mut db).await?, 0);
+        assert!(stored(&mut db, 0).await?.len() >= 2);
+        assert!(stored(&mut db, PQ_SCOPE).await?.is_empty());
+        // Its first one, when it gets them, is still the one at 0.
+        assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, 0);
+        Ok(())
+    }
+
+    /// Mainnet has post-quantum addresses from NU8, like every network that
+    /// schedules it: a seed account gets its first one, at key index 0.
+    #[tokio::test]
+    async fn mainnet_has_post_quantum_addresses_from_nu8() -> Result<()> {
+        assert_eq!(post_quantum_start(&Network::Main), Some(3_685_000));
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let account =
+            crate::account::new_account(&Network::Main, &mut db, &new_account(PHRASE)).await?;
+        assert_eq!(stored(&mut db, PQ_SCOPE).await?.len(), 1);
+        assert_eq!(crate::db::get_account_pqindex(&mut db, account).await?, 0);
         Ok(())
     }
 
