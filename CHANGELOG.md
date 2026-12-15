@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [6.40.0-rc.5](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.4...zkool-v6.40.0-rc.5) (2026-12-15)
+
+
+### Bug Fixes
+
+* **android:** run the Rust build without Project.exec ([2d690ef](https://github.com/hhanh00/zkool2/commit/2d690ef6c701773be196f2d087a6531d187ef83c))
+
 ## [6.40.0-rc.4](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.0-rc.3...zkool-v6.40.0-rc.4) (2026-12-15)
 
 
