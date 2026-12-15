@@ -47,7 +47,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
-          shared-key: zkool-graphql
+          # With the lockfile, so that a dependency change saves a new cache
+          # instead of hitting the old one for ever. In the shared key: the
+          # action ignores `key` when this one is set. bench.yml reads the
+          # same entry.
+          shared-key: zkool-graphql-${{ hashFiles('Cargo.lock') }}
           add-rust-environment-hash-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
