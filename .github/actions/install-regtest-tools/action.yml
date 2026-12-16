@@ -8,10 +8,11 @@ inputs:
     default: 'false'
   zebra-revision:
     description: >-
-      ZcashFoundation/zebra git revision. No release has the ZIP 317 Revision 3
-      fee of a post-quantum input yet: 8.0.0-rc.0 and rc.1 refuse the spend.
+      ZcashFoundation/zebra git revision: the v8.0.0 release, the first with
+      the ZIP 317 Revision 3 fee of a post-quantum input (8.0.0-rc.0 and rc.1
+      refuse the spend).
     required: false
-    default: 3543577cc21c7748f4b12f20c968bbc261e6aeb4
+    default: 55fd7f7536649fa1dda1fb5dd61523ceb9c306cc
   lightwalletd-revision:
     description: zcashlabs/lightwalletd git revision (v0.6.3 stalls on a block with a v7 transaction)
     required: false
