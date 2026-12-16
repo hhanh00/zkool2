@@ -18,7 +18,7 @@ Tap on an address to copy it, or on the QR button next to it to show it as a QR 
 Funds sent to any of these addresses
 will be available to spend.
 
-But wait, there are four addresses. Which address should be used?
+But wait, there are several addresses. Which address should be used?
 
 That depends on the wallet app of the sender and what pool you want to get.
 
@@ -66,6 +66,36 @@ Use the "Ironwood" address if possible. Use Transparent otherwise.
 
 This is sufficient for most users. However, if you want more privacy, you may
 need to use **diversified addresses**.
+
+## Post-Quantum Addresses
+
+Since the NU8 network upgrade, an account made from a seed phrase has one more
+address: the **Post-Quantum Address**, shown below the transparent address.
+
+It is a transparent address with a different kind of signature, one that a
+quantum computer is not expected to break. Like any transparent address, it
+makes the amount and the receiver public and it does not take a memo. It is not
+a replacement for a shielded address.
+
+A few things are different from the other addresses:
+
+- Only accounts with a seed phrase have one. Accounts restored from a viewing
+  key, Ledger accounts and FROST groups do not.
+- It changes with the new-address button like the others, but on its own
+  count, which starts at 0.
+- Its coins have their own **PQ** balance. They are not part of the **T**
+  balance.
+- They cost more to spend: about as much as ten transparent coins each. ZKool
+  uses them only when the other funds of the account do not cover a payment,
+  and at most 38 of them in one transaction.
+- The sender needs a wallet that supports NU8. In ZKool, Ledger accounts, FROST
+  groups and swaps cannot pay one.
+
+::: important
+Some servers cannot look up post-quantum addresses yet. The Receive page says
+so under the address. Payments made to it are not lost, but ZKool does not see
+them until you reset the account on a server that does.
+:::
 
 ## Diversified Addresses
 

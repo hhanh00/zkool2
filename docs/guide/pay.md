@@ -19,6 +19,12 @@ Transparent addresses do not accept memos.
 The memo field disappears when the address is transparent.
 :::
 
+::: warning
+Since the NU8 network upgrade, Sapling does not take funds from the other
+pools. A Sapling address can only be paid from Sapling funds: ask the
+recipient for an Ironwood or a transparent address.
+:::
+
 The page also has:
 - your pool balances at the top. Tapping on a pool fills in
 your own address for that pool: this is how you transfer funds
