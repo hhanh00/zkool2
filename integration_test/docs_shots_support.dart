@@ -24,7 +24,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support.dart';
 
-/// The pixel ratio of the frames: a 450x800 window gives 900x1600 PNGs.
+/// The size the app is laid out at, in logical pixels, whatever the size of
+/// its window: the images of the docs site are all this size, and the desktop
+/// window opens wider and shorter.
+const shotSize = Size(450, 800);
+
+/// The pixel ratio of the frames: [shotSize] gives 900x1600 PNGs.
 const shotRatio = 2;
 
 enum Mark { box, round, badge, blank }
@@ -61,6 +66,8 @@ class Shots {
 
   Shots(this.tester, Directory docsDir, Map<String, dynamic> config)
       : dir = Directory("${docsDir.path}/${config["frames_dir"] ?? "docs_frames"}") {
+    tester.view.physicalSize = shotSize * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
     if (dir.existsSync()) dir.deleteSync(recursive: true);
     dir.createSync(recursive: true);
   }

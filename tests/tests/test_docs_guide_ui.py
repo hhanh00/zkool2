@@ -121,7 +121,6 @@ async def test_docs_guide_flutter_ui(rpc_url, seed, zkool_binary):
             frames_dir=FRAMES_DIR,
             destination=addresses["ironwood"],
             transparent=addresses["transparent"],
-            sapling=addresses["sapling"],
             fund=str(sum(float(amount) for amount, _ in FUNDING)),
         )
         flutter = await launch_flutter_test("docs_guide_ui_test.dart", rendezvous, FLUTTER_LOG)
