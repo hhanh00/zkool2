@@ -26,4 +26,4 @@ experiment with it.
   testnet server `https://zsa.methyl.cc`.
 - **GraphQL API**: `zkool_graphql` exposes wallet functionality (accounts,
   issuance, payments) over GraphQL, so applications can integrate with ZSA
-  directly. See the [GraphQL server build](graphql/build.md) guide.
+  directly. See the [GraphQL server build](../graphql/build.md) guide.
