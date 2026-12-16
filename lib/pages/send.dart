@@ -44,18 +44,13 @@ final zecBase = Uint8List(32);
 bool isZec(Uint8List assetBase) => assetBase.every((b) => b == 0);
 
 /// The pool chips on the Send page. A tap fills in the account's own address
-/// for that pool, so empty pools show too, except Orchard once Ironwood is
-/// active: Orchard can no longer receive, and the Ironwood chip fills in the
-/// same address. Orchard then shows only while it holds funds, and so do
-/// the post-quantum coins.
+/// for that pool, so empty pools show too, the post-quantum coins included,
+/// except Orchard once Ironwood is active: Orchard can no longer receive,
+/// and the Ironwood chip fills in the same address. Orchard then shows only
+/// while it holds funds.
 Set<PoolType> sendChipPools(PoolBalance balance, {required bool ironwoodActive}) => {
       for (final pool in PoolType.values)
-        if (switch (pool) {
-          PoolType.orchard => !ironwoodActive || balance.field0[2] > BigInt.zero,
-          PoolType.postQuantum => poolBalanceAt(balance, postQuantumBalance) > BigInt.zero,
-          _ => true,
-        })
-          pool,
+        if (pool != PoolType.orchard || !ironwoodActive || balance.field0[2] > BigInt.zero) pool,
     };
 
 /// The pool mask of [notes]: the pools a payment can take funds from.

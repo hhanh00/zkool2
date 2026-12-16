@@ -219,17 +219,17 @@ void main() {
 
     testWidgets('once Ironwood is active, an empty Orchard pool has no chip', (tester) async {
       await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: true));
-      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
     });
 
     testWidgets('once Ironwood is active, Orchard dust keeps its chip', (tester) async {
       await _pump(tester, sendChips(_balance(0, 0, 1, 0), ironwoodActive: true));
-      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000']);
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
     });
 
-    testWidgets('the PQ chip shows only while there are post-quantum coins, and reports index 4', (tester) async {
+    testWidgets('the PQ chip shows with or without post-quantum coins, and reports index 4', (tester) async {
       await _pump(tester, sendChips(_withPostQuantum(0, 0), ironwoodActive: true));
-      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
 
       int? selected;
       await _pump(
@@ -245,14 +245,14 @@ void main() {
       expect(selected, postQuantumBalance);
     });
 
-    testWidgets('a balance from before post-quantum coins existed shows no PQ chip', (tester) async {
+    testWidgets('a balance from before post-quantum coins existed still has a PQ chip', (tester) async {
       await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: true));
-      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000']);
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
     });
 
     testWidgets('before Ironwood activates, an empty Orchard pool keeps its chip', (tester) async {
       await _pump(tester, sendChips(_balance(0, 0, 0, 0), ironwoodActive: false));
-      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000']);
+      expect(_chips(tester), ['transparent 0.000', 'sapling 0.000', 'orchard 0.000', 'ironwood 0.000', 'postQuantum 0.000']);
     });
   });
 }
