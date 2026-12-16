@@ -61,7 +61,6 @@ void main() {
     final dbPath = config["db_path"] as String;
     final destination = config["destination"] as String;
     final transparent = config["transparent"] as String;
-    final sapling = config["sapling"] as String;
     final fund = config["fund"] as String;
     expect(dbPath, contains("regtest"));
 
@@ -197,7 +196,7 @@ void main() {
           timeout: shortTimeout, what: "the receive page with the unified address",);
       rendezvous.publish("a_ua", addresses.ua!);
       await shots.take("guide/images/10.addresses", annots: () => [
-        shots.box(find.byTooltip("Generate a new set of addresses (transparent/sapling and orchard). Previous addresses can still receive funds")),
+        shots.box(find.byTooltip("Generate a new set of addresses (transparent/sapling and ironwood). Previous addresses can still receive funds")),
       ]);
 
       // ── Funded ───────────────────────────────────────────────────────────
@@ -266,7 +265,7 @@ void main() {
           timeout: shortTimeout, what: "the send page again",);
       await enterRecipient(tester, transparent, "0.1");
       await tapTooltip(tester, _queueTooltip);
-      await enterRecipient(tester, sapling, "0.2");
+      await enterRecipient(tester, destination, "0.2");
       await tapTooltip(tester, _queueTooltip);
       await pumpUntil(tester, () => find.byIcon(Icons.delete).evaluate().length >= 2,
           timeout: shortTimeout, what: "the two queued recipients",);

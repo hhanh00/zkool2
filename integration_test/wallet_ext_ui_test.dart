@@ -575,7 +575,7 @@ void main() {
           timeout: shortTimeout, what: "the receive page after the QR page",);
       final oldTaddr = aAddresses.taddr!;
       expect(copyableWith(oldTaddr), findsOneWidget);
-      await tapTooltip(tester, "Generate a new set of addresses (transparent/sapling and orchard). Previous addresses can still receive funds");
+      await tapTooltip(tester, "Generate a new set of addresses (transparent/sapling and ironwood). Previous addresses can still receive funds");
       await answerDialog(tester, "Do you want to generate a new set of addresses? Previous addresses can still receive funds", "Ok");
       await pumpUntil(tester, () => copyableWith(oldTaddr).evaluate().isEmpty && find.text("Receive Funds").evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the new addresses",);

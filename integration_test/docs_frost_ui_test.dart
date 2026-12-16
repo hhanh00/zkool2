@@ -295,7 +295,7 @@ void main() {
       await pumpUntil(tester, () => find.text("Receive Funds").evaluate().isNotEmpty && copyableWith(sharedAddress).evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the receive page with the shared address",);
       await shots.take("frost/images/08.addresses", annots: () => [
-        shots.box(find.byTooltip("Generate a new set of addresses (transparent/sapling and orchard). Previous addresses can still receive funds")),
+        shots.box(find.byTooltip("Generate a new set of addresses (transparent/sapling and ironwood). Previous addresses can still receive funds")),
       ]);
       await tester.pageBack();
       await waitForAccountView(tester, name);
