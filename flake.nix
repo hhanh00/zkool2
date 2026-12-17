@@ -377,6 +377,10 @@
             # which compiles OpenSSL from source (needs perl + a C toolchain).
             nativeBuildInputs = with pkgs; [ pkg-config perl ]
               ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ udev ];
+            # nixpkgs' cargo-setup-hook makes the -sys crates look for system
+            # libraries. Build the bundled ones, as the release builds do:
+            # SQLCipher, OpenSSL and AWS-LC.
+            dontCargoUseSystemLibs = true;
             # Tests spawn servers / touch the network; skip them for packaging.
             doCheck = false;
             meta = {
