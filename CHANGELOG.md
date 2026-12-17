@@ -1,6 +1,47 @@
 # Changelog
 
 
+## [6.40.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.0...zkool-v6.40.1) (2026-12-17)
+
+
+### Features
+
+* **pay:** pay post-quantum addresses ([2a893a3](https://github.com/hhanh00/zkool2/commit/2a893a32d70b81721802e15e6b635bb0b2febe4b))
+* **pay:** spend post-quantum coins ([3d862f2](https://github.com/hhanh00/zkool2/commit/3d862f2915fdd443c983bdbdd23d71edc96a3010))
+* show post-quantum addresses and coins ([ee50d9a](https://github.com/hhanh00/zkool2/commit/ee50d9af9fc30e7ff941bb263384fbf9f2292278))
+* support the NU8 network upgrade ([9f1a93b](https://github.com/hhanh00/zkool2/commit/9f1a93b52d8f70695072739031fbd28ae9f0ec44))
+* **sync:** find payments to post-quantum addresses ([ca74fc6](https://github.com/hhanh00/zkool2/commit/ca74fc61d6570f04ddcb2cf683ca2a89f410187e))
+* **sync:** store the addresses the wallet can have handed out in a sweep ([#1756](https://github.com/hhanh00/zkool2/issues/1756)) ([997c907](https://github.com/hhanh00/zkool2/commit/997c9072e4ffb291c25dfed2253b12ad0d937441)), refs [#1752](https://github.com/hhanh00/zkool2/issues/1752)
+
+
+### Bug Fixes
+
+* **account:** one pool segment for the shared Orchard/Ironwood key on New Account ([#1742](https://github.com/hhanh00/zkool2/issues/1742)) ([104bb64](https://github.com/hhanh00/zkool2/commit/104bb64dd29d490227ed500c5f02756961acb4bd)), refs [#1741](https://github.com/hhanh00/zkool2/issues/1741)
+* **android:** build with Flutter 3.50's minimum Gradle, AGP and Kotlin ([59ecabe](https://github.com/hhanh00/zkool2/commit/59ecabe5d1b7be86e239765daa0e19da39dda207))
+* **android:** initialize rustls-platform-verifier for the Nym client ([5d039c1](https://github.com/hhanh00/zkool2/commit/5d039c1f9b1822212b94a3d65accd8c253e214d8))
+* **android:** run the Rust build without Project.exec ([7162040](https://github.com/hhanh00/zkool2/commit/716204044d75db84572b666b0a3c4863fa19dcd5))
+* **fee:** price transparent inputs with ZIP 317 Revision 3 from NU8 ([#1746](https://github.com/hhanh00/zkool2/issues/1746)) ([bdda3ce](https://github.com/hhanh00/zkool2/commit/bdda3ce818df02433d2ae4a96c29246a69422abe))
+* hide the wallet from the Android recents and iOS app-switcher previews ([#1721](https://github.com/hhanh00/zkool2/issues/1721)) ([6a1df46](https://github.com/hhanh00/zkool2/commit/6a1df4621e553b1ec46a934577dfaededccc2991))
+* **linux:** link libgcc_s ahead of the Flutter engine's unwinder ([#1766](https://github.com/hhanh00/zkool2/issues/1766)) ([0b965da](https://github.com/hhanh00/zkool2/commit/0b965da6b60802d05f18fdd7f5f080cda6bd5d26))
+* **mempool:** notify listeners when a transaction arrives ([#1747](https://github.com/hhanh00/zkool2/issues/1747)) ([492add3](https://github.com/hhanh00/zkool2/commit/492add3727d187973a548826a3c95eb639ad9a41)), refs [#1738](https://github.com/hhanh00/zkool2/issues/1738)
+* **nu8:** activate NU8 on mainnet at height 3,685,000 ([#1758](https://github.com/hhanh00/zkool2/issues/1758)) ([51014c4](https://github.com/hhanh00/zkool2/commit/51014c46a2ebf24350303a866114301db3986dd6))
+* **nym:** run nym:// sessions over in-memory pipes, not a localhost listener ([0c6393d](https://github.com/hhanh00/zkool2/commit/0c6393d385ac1170e555211bc21f899831362a4b))
+* **pay:** build transactions for the block after the tip ([74277b9](https://github.com/hhanh00/zkool2/commit/74277b9f0782e688a5f32b3dd1de357adacf89bf)), refs [#1739](https://github.com/hhanh00/zkool2/issues/1739)
+* **pay:** pay transparent-only unified addresses ([ae1eb00](https://github.com/hhanh00/zkool2/commit/ae1eb00139ce9f5024daebe85e584fa5d05e8ffe)), refs [#1733](https://github.com/hhanh00/zkool2/issues/1733)
+* **pay:** refuse a post-quantum address with its own message ([39590f0](https://github.com/hhanh00/zkool2/commit/39590f024ebabce1549b04671c501d795403c478))
+* **pay:** reject a pool hint the address cannot receive ([44e9fa3](https://github.com/hhanh00/zkool2/commit/44e9fa33ee15e81e9efb1d13566dd817b34800ea))
+* **pay:** send transparent change to the PQ address when a PQ coin is spent ([#1748](https://github.com/hhanh00/zkool2/issues/1748)) ([3132df0](https://github.com/hhanh00/zkool2/commit/3132df0eaa6c0f90ff364c0afe236925c71053c3)), refs [#1737](https://github.com/hhanh00/zkool2/issues/1737)
+* **receive:** start post-quantum addresses at ZIP 333 key index 0 ([899e6ca](https://github.com/hhanh00/zkool2/commit/899e6ca13d22c362086ae4fbf78fdd50bac1682b)), refs [#1751](https://github.com/hhanh00/zkool2/issues/1751)
+* **sync:** skip post-quantum addresses on servers that refuse them ([cb7b9db](https://github.com/hhanh00/zkool2/commit/cb7b9db6c4b062c6d74e056cf6e291d700be0f5f))
+* **ui:** always show the PQ chip on the Send page ([#1762](https://github.com/hhanh00/zkool2/issues/1762)) ([bb45772](https://github.com/hhanh00/zkool2/commit/bb457729ec90b0d7e9fc4603ba4231fa99444748))
+* **ui:** re-evaluate the upgrade checks as the wallet syncs ([542ad1f](https://github.com/hhanh00/zkool2/commit/542ad1fe3b235f609b703f45334f098ad2b090ed)), refs [#1740](https://github.com/hhanh00/zkool2/issues/1740)
+* **voting:** drive the round again while helper delivery is incomplete ([#1726](https://github.com/hhanh00/zkool2/issues/1726)) ([c6825ac](https://github.com/hhanh00/zkool2/commit/c6825ac4ca51a51d4da5524849f849d3e066203b))
+
+
+### Miscellaneous Chores
+
+* release 6.40.1 ([3bfd2a7](https://github.com/hhanh00/zkool2/commit/3bfd2a7529e2dcda4a6c5c5d8df0b70ef22419ba))
+
 ## [6.39.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.38.0...zkool-v6.39.0) (2026-12-06)
 
 
