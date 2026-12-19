@@ -5076,6 +5076,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "inspiring"
+version = "0.1.0-rc.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe3c47b3ed60fef25d532e017ab3e53ebe13d6bec8821b54ed1449dce109b36e"
+dependencies = [
+ "bytemuck",
+ "memmap2",
+ "rand 0.8.7",
+ "rand_chacha 0.3.1",
+ "rayon",
+ "thiserror 1.0.69",
+ "valar-spiral-rs",
+]
+
+[[package]]
 name = "intl-memoizer"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9527,6 +9542,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "reinspiring"
+version = "0.1.3-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40e44e05ce528b6482bda9d9060123594e08933ad32b049bdbbec4df381de4b5"
+dependencies = [
+ "bytemuck",
+ "inspiring",
+ "memmap2",
+ "rand 0.8.7",
+ "rand_chacha 0.3.1",
+ "rayon",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "valar-spiral-rs",
+ "zeroize",
+]
+
+[[package]]
 name = "remove_dir_all"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9852,6 +9885,8 @@ dependencies = [
  "warp",
  "webpki-roots 1.0.9",
  "x25519-dalek",
+ "zakura-pir-client",
+ "zakura-pir-protocol",
  "zakura-udon",
  "zcash-trees",
  "zcash_address",
@@ -14648,6 +14683,76 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "zakura-bento-core",
+]
+
+[[package]]
+name = "zakura-pir-client"
+version = "0.2.0-rc.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba7d4fb4ff400d040092f1eafad028e4899fddf6670bc3f47d969647b8ec9004"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "hex",
+ "rand 0.8.7",
+ "rand_chacha 0.3.1",
+ "reinspiring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.20",
+ "zakura-pir-protocol",
+ "zakura-pir-publisher",
+ "zakura-pir-query-server",
+]
+
+[[package]]
+name = "zakura-pir-protocol"
+version = "0.2.0-rc.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e572f3b7101d0af06e41c849435577716a998a11907a90510b910724cf59f985"
+dependencies = [
+ "hex",
+ "http 1.5.0",
+ "rand 0.8.7",
+ "rand_chacha 0.3.1",
+ "reinspiring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "zakura-pir-publisher"
+version = "0.2.0-rc.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88af5888b2e881e7b136bbd0d3c09ac578df9fd650eb53acf9bd59e37b80cdaa"
+dependencies = [
+ "zakura-pir-protocol",
+ "zakura-pir-server-core",
+]
+
+[[package]]
+name = "zakura-pir-query-server"
+version = "0.2.0-rc.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6479a66991b6970ebb266e893e622969154eee2ffa6d8f2fca438fd1b601d1eb"
+dependencies = [
+ "rayon",
+ "reinspiring",
+ "zakura-pir-protocol",
+ "zakura-pir-server-core",
+]
+
+[[package]]
+name = "zakura-pir-server-core"
+version = "0.2.0-rc.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de33fcb0c70b37e16d89e65ceb09f28e971cdb467abf5179da8d253e7499106b"
+dependencies = [
+ "rayon",
+ "reinspiring",
+ "zakura-pir-protocol",
 ]
 
 [[package]]

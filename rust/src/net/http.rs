@@ -300,6 +300,40 @@ impl Route {
             Self::Nym => Err(anyhow!("Nym transport is unavailable")),
         }
     }
+
+    /// One request, with no retry. Any status is an answer, returned with a
+    /// body of at most `max_bytes`; only a failure to get one is an error.
+    pub async fn request(
+        &self,
+        method: Method,
+        url: &str,
+        body: Vec<u8>,
+        max_bytes: usize,
+    ) -> Result<(u16, Vec<u8>)> {
+        match self {
+            Self::Direct(client) => {
+                let mut response = client.request(method, url).body(body).send().await?;
+                let status = response.status().as_u16();
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response.chunk().await? {
+                    if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                        return Err(anyhow!("HTTP response exceeds the body limit"));
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok((status, bytes))
+            }
+            Self::Tor {
+                timeout,
+                max_response_bytes,
+            } => {
+                let limit = max_bytes.min(*max_response_bytes);
+                let response = tor_request(method, url, body, &[], *timeout, limit).await?;
+                Ok((response.status, response.body))
+            }
+            Self::Nym => Err(anyhow!("Nym transport is unavailable")),
+        }
+    }
 }
 
 /// Builds the wallet's reqwest client: user agent, per-request timeout, and
@@ -454,6 +488,34 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(response.status, reqwest::StatusCode::OK);
+        server.await.unwrap();
+    }
+
+    /// A POST carries its body, any status is an answer, and a body over the
+    /// limit is not read to its end.
+    #[tokio::test]
+    async fn a_request_returns_any_status_and_a_bounded_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/q", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"query") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
+                assert!(request.starts_with(b"POST /q HTTP/1.1\r\n"));
+                socket
+                    .write_all(b"HTTP/1.1 410 Gone\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody")
+                    .await
+                    .unwrap();
+            }
+        });
+        let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
+        let post = |limit| route.request(hyper::Method::POST, &url, b"query".to_vec(), limit);
+        assert_eq!(post(4).await.unwrap(), (410, b"body".to_vec()));
+        let error = post(3).await.unwrap_err();
+        assert!(error.to_string().contains("body limit"), "{error}");
         server.await.unwrap();
     }
 
