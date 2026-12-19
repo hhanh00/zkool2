@@ -15,7 +15,7 @@ on:
       tests:
         description: Comma-separated orchestrator files under tests/tests
         required: false
-        default: test_frost_ui.py, test_frost_coordinator_ui.py, test_frost_restore_ui.py, test_wallet_ui.py, test_key_types_ui.py, test_market_ui.py, test_migration_ui.py
+        default: test_frost_ui.py, test_frost_coordinator_ui.py, test_frost_restore_ui.py, test_frost_voting_ui.py, test_wallet_ui.py, test_key_types_ui.py, test_market_ui.py, test_migration_ui.py
 
 # Read-only: the jobs check out, restore and save caches, and upload a log
 # artifact. The called workflows declare nothing beyond this.
@@ -49,6 +49,9 @@ jobs:
       cancel-in-progress: false
       queue: max
 
+  voting-services:
+    uses: ./.github/workflows/voting-services-build.yml
+
   # Turns the dispatch input into a matrix.
   select:
     runs-on: ubuntu-latest
@@ -63,7 +66,7 @@ jobs:
           TESTS: ${{ inputs.tests || 'test_frost_ui.py' }}
 
   ui:
-    needs: [select, zkool-graphql, regtest-tools]
+    needs: [select, zkool-graphql, regtest-tools, voting-services]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -89,6 +92,10 @@ jobs:
           path: target/release/zkool_graphql
           key: ${{ runner.os }}-zkool-graphql-zemu-${{ hashFiles('Cargo.lock', 'rust/Cargo.toml', 'rust/src/**', 'lib/**/*.dart', 'pubspec.yaml', 'pubspec.lock') }}
           fail-on-cache-miss: true
+      # The voting tests bring up the voting stack with tests/tools/voting_stack.sh.
+      - name: Install the voting services
+        if: contains(matrix.test, 'voting')
+        uses: ./.github/actions/install-voting-services
       - uses: ./.github/actions/flutter-ui-test
         with:
           test: ${{ matrix.test }}

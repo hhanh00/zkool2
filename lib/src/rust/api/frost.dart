@@ -13,7 +13,7 @@ part 'frost.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `cancel_session`, `get_funding_account`, `sync_frost_accounts`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DKGParams`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<void> setDkgParams(
         {required String name,
@@ -133,6 +133,10 @@ Future<void> checkGroupPczt(
     RustLib.instance.api
         .crateApiFrostCheckGroupPczt(account: account, pczt: pczt, c: c);
 
+/// The summary of [pczt] when it is a voting delegation, else None.
+VotingDelegationSummary? votingDelegationSummary({required PcztPackage pczt}) =>
+    RustLib.instance.api.crateApiFrostVotingDelegationSummary(pczt: pczt);
+
 Future<bool> isSigningInProgress({required Coin c}) =>
     RustLib.instance.api.crateApiFrostIsSigningInProgress(c: c);
 
@@ -143,6 +147,12 @@ Future<FundingShortfall?> fundingShortfall({required Coin c}) =>
 /// session is one per wallet, so a page asks which account it belongs to.
 Future<int?> signingAccount({required Coin c}) =>
     RustLib.instance.api.crateApiFrostSigningAccount(c: c);
+
+/// Whether the signing session in progress signs a voting delegation
+/// (#1341), which the group signs and nobody broadcasts; false when no
+/// session is in progress.
+Future<bool> signingVotingDelegation({required Coin c}) =>
+    RustLib.instance.api.crateApiFrostSigningVotingDelegation(c: c);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProtocolDriver>>
 abstract class ProtocolDriver implements RustOpaqueInterface {
@@ -333,4 +343,16 @@ sealed class SigningStatus with _$SigningStatus {
     required int bundleIndex,
     required int bundlesLeft,
   }) = SigningStatus_SignatureReady;
+}
+
+/// What a voting delegation asks the group to sign (#1341), for the page a
+/// member loads it on: the memo of its output, and the round and weight the
+/// memo states when it has the voting crate's form.
+@freezed
+sealed class VotingDelegationSummary with _$VotingDelegationSummary {
+  const factory VotingDelegationSummary({
+    String? memo,
+    String? roundName,
+    BigInt? weight,
+  }) = _VotingDelegationSummary;
 }
