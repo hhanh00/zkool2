@@ -599,6 +599,15 @@ impl Transaction {
         self.fee.clone()
     }
 
+    /// Why the memos, recipients and fee of the transaction are missing;
+    /// null when they are not.
+    pub async fn missing_details(&self, context: &Context) -> FieldResult<Option<String>> {
+        let reason =
+            crate::details::missing_reason(&context.coin, self.account as u32, self.id as u32)
+                .await?;
+        Ok(reason.map(|reason| reason.to_string()))
+    }
+
     pub async fn notes(&self, context: &Context) -> FieldResult<Vec<Note>> {
         let network = context.coin.network();
         let mut conn = context.coin.get_connection().await?;

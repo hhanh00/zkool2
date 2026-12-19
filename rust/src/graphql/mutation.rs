@@ -87,6 +87,29 @@ pub struct UnsignedTx {
     pub txid: Option<String>,
 }
 
+/// How the details of transactions are fetched.
+#[derive(Clone, Copy, juniper::GraphQLEnum)]
+pub enum PrivateDetailsMode {
+    /// From the wallet's server, which learns which transactions are the
+    /// wallet's.
+    Off,
+    /// Privately, and from the wallet's server what a private lookup can't
+    /// give.
+    WhenPossible,
+    /// Privately only.
+    Always,
+}
+
+impl From<PrivateDetailsMode> for crate::net::pir::PirMode {
+    fn from(mode: PrivateDetailsMode) -> Self {
+        match mode {
+            PrivateDetailsMode::Off => Self::Off,
+            PrivateDetailsMode::WhenPossible => Self::WhenPossible,
+            PrivateDetailsMode::Always => Self::Always,
+        }
+    }
+}
+
 /// The height a sync mutation reports. A skipped run is an error: the
 /// caller asked for a sync and none happened.
 /// Sync through the wallet's driver, without progress: the mutation only
@@ -98,18 +121,27 @@ async fn synchronize(
     fast: bool,
 ) -> anyhow::Result<crate::api::sync::SyncOutcome> {
     let (progress, _) = tokio::sync::mpsc::channel(1);
-    coin.driver()?
+    let outcome = coin
+        .driver()?
         .sync(
             coin,
             crate::sync::driver::SyncRequest {
-                accounts,
+                accounts: accounts.clone(),
                 current_height,
                 checkpoint_age: 10_000,
                 skip_details: fast,
             },
             progress,
         )
-        .await
+        .await?;
+    if !fast && matches!(outcome, crate::api::sync::SyncOutcome::Synced { .. }) {
+        // The sync leaves the private lookups. What they could not get is
+        // reported with each transaction, not as a failed sync.
+        if let Err(e) = crate::details::fetch(coin, &accounts).await {
+            tracing::warn!("{e:#}");
+        }
+    }
+    Ok(outcome)
 }
 
 fn synced_height(outcome: crate::api::sync::SyncOutcome, current_height: u32) -> FieldResult<i32> {
@@ -234,6 +266,54 @@ impl Mutation {
         }
         crate::api::db::put_prop("voting_config_url", url, &context.coin).await?;
         Ok(true)
+    }
+
+    /// Sets how the details of transactions (memos, recipients, fees) are
+    /// fetched. Mainnet only, except for OFF. `url` is the private details
+    /// server: leave it out to keep the current one, or pass an empty string
+    /// for the default one.
+    async fn set_private_details(
+        mode: PrivateDetailsMode,
+        url: Option<String>,
+        context: &Context,
+    ) -> FieldResult<bool> {
+        check_admin_auth(context)?;
+        let server = match url {
+            Some(url) => url,
+            None => {
+                let current = crate::api::details::get_private_details(&context.coin).await?;
+                current.server
+            }
+        };
+        crate::details::set_private_details(&context.coin, mode.into(), &server).await?;
+        Ok(true)
+    }
+
+    /// Fetches the missing details of one transaction, or of all of the
+    /// account's when `txid` is left out, from the wallet's server whatever
+    /// the setting: the server learns which transactions they are, and can
+    /// link them together. Returns how many got their details.
+    async fn fetch_details_publicly(
+        id_account: i32,
+        txid: Option<String>,
+        context: &Context,
+    ) -> FieldResult<i32> {
+        check_auth(context, id_account, true)?;
+        let account = id_account as u32;
+        let id_tx = match txid {
+            Some(txid) => {
+                let mut txid = hex::decode(&txid)?;
+                txid.reverse();
+                let mut conn = context.coin.get_connection().await?;
+                let tx = crate::sync::chain_log::find_transaction(&mut conn, account, &txid)
+                    .await?
+                    .ok_or("Unknown txid")?;
+                Some(tx.0)
+            }
+            None => None,
+        };
+        let fetched = crate::details::fetch_publicly(&context.coin, account, id_tx).await?;
+        Ok(fetched as i32)
     }
 
     /// Persists ballot choices and starts resumable submission in the background.
@@ -747,6 +827,24 @@ mod input_tests {
         format!(
             "createAccount(newAccount: {{ name: \"a\", key: \"{MNEMONIC}\", aindex: {aindex}, birth: {birth}, useInternal: false }})"
         )
+    }
+
+    /// Private details are refused off Mainnet, as a message, and a public
+    /// fetch names an unknown transaction.
+    #[tokio::test]
+    async fn private_details_are_set_and_fetched_by_mutation() {
+        let context = context().await;
+        let err = mutate(&context, "setPrivateDetails(mode: ALWAYS)").await.unwrap_err();
+        assert!(err.contains("Mainnet"), "{err}");
+        let err = mutate(&context, "setPrivateDetails(mode: OFF, url: \"ftp://x\")").await;
+        assert!(err.is_err());
+        mutate(&context, "setPrivateDetails(mode: OFF)").await.unwrap();
+
+        mutate(&context, &create(0, 1)).await.unwrap();
+        let err = mutate(&context, "fetchDetailsPublicly(idAccount: 1, txid: \"00\")").await;
+        assert_eq!(err.unwrap_err(), "Unknown txid");
+        let none = mutate(&context, "fetchDetailsPublicly(idAccount: 1)").await.unwrap();
+        assert_eq!(none["fetchDetailsPublicly"], 0);
     }
 
     async fn accounts(context: &Context) -> Vec<(u32, u32)> {

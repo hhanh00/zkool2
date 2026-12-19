@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::marker::PhantomData;
 
 use anyhow::{Context as _, Result};
@@ -160,15 +160,9 @@ impl SubtreeRoots {
     }
 }
 
-/// What one pool's scan of a batch found of the wallet's. Transactions are
-/// named by height and index in the compact block.
-#[derive(Debug, Default)]
-pub struct Found {
-    /// The notes received: height, transaction, output, account.
-    pub received: HashSet<(u32, u32, u32, u32)>,
-    /// Who spent a note where: height, transaction, account.
-    pub spent: HashSet<(u32, u32, u32)>,
-}
+/// Who spent a note where: height, index of the transaction in the compact
+/// block, account.
+pub type Spenders = BTreeSet<(u32, u32, u32)>;
 
 #[derive(Debug)]
 pub struct Synchronizer<P: ShieldedProtocol> {
@@ -287,10 +281,12 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
         self.position + self.pending.len() as u32
     }
 
-    pub async fn add(&mut self, blocks: &[CompactBlock]) -> Result<Found> {
-        let mut found = Found::default();
+    /// Scan the blocks that follow those already added. Returns who spent in
+    /// them.
+    pub async fn add(&mut self, blocks: &[CompactBlock]) -> Result<Spenders> {
+        let mut spenders = Spenders::new();
         if blocks.is_empty() {
-            return Ok(found);
+            return Ok(spenders);
         }
         let started = std::time::Instant::now();
 
@@ -448,9 +444,6 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                                 .await
                                 .context("sending transaction")?;
 
-                            found
-                                .received
-                                .insert((dbn.height, dbn.ivtx, dbn.vout, dbn.account));
                             dbn.txid = tx.hash.clone();
                             self.tx_decrypted
                                 .send(WarpSyncMessage::Note(dbn.clone()).into())
@@ -559,9 +552,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                         key.extend_from_slice(nf);
 
                         if let Some(mut utxo) = self.utxos.remove(&key) {
-                            found
-                                .spent
-                                .insert((cb.height as u32, ivtx as u32, utxo.account));
+                            spenders.insert((cb.height as u32, ivtx as u32, utxo.account));
                             utxo.txid = vtx.hash.clone();
                             let tx = Transaction {
                                 account: utxo.account,
@@ -591,7 +582,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
         self.timing.decrypt += decrypt;
         self.timing.tree += tree;
         self.timing.other += started.elapsed().saturating_sub(decrypt + tree);
-        Ok(found)
+        Ok(spenders)
     }
 }
 

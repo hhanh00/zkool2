@@ -18,10 +18,10 @@ use anyhow::Result;
 use futures::StreamExt as _;
 use hyper::Method;
 use orchard::{
-    keys::{OutgoingViewingKey, PreparedIncomingViewingKey},
-    note::{ExtractedNoteCommitment, Nullifier},
-    note_encryption::{CompactAction, IronwoodDomain},
-    value::ValueCommitment,
+    keys::{Diversifier, IncomingViewingKey, OutgoingViewingKey, PreparedIncomingViewingKey},
+    note::{AssetBase, ExtractedNoteCommitment, NoteVersion, Nullifier, RandomSeed, Rho},
+    note_encryption::{CompactAction, IronwoodDomain, IronwoodNoteEncryption},
+    value::{NoteValue, ValueCommitment},
     Address, Note,
 };
 use sqlx::SqliteConnection;
@@ -35,7 +35,7 @@ use zakura_pir_client::enhance::{
 };
 use zakura_pir_protocol::endpoint::Endpoint;
 use zcash_note_encryption::{
-    note_bytes::NoteBytesData, try_note_decryption, try_output_recovery_with_ovk,
+    note_bytes::NoteBytesData, try_note_decryption, try_output_recovery_with_ovk, Domain as _,
     EphemeralKeyBytes, ShieldedOutput,
 };
 use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
@@ -126,11 +126,23 @@ impl PirMode {
             return Ok(Self::Off);
         }
         let mode = crate::db::get_prop(connection, MODE_PROP).await?;
-        Ok(match mode.as_deref() {
-            Some("when_possible") => Self::WhenPossible,
-            Some("always") => Self::Always,
-            _ => Self::Off,
-        })
+        Ok(mode.map(|mode| Self::parse(&mode)).unwrap_or_default())
+    }
+
+    fn parse(mode: &str) -> Self {
+        [Self::WhenPossible, Self::Always]
+            .into_iter()
+            .find(|m| m.as_str() == mode)
+            .unwrap_or_default()
+    }
+
+    /// As the wallet property stores it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::WhenPossible => "when_possible",
+            Self::Always => "always",
+        }
     }
 }
 
@@ -364,9 +376,43 @@ fn acceptance(network: &Network, anchor: AcceptedAnchor) -> Result<GenerationAcc
     ))
 }
 
+/// What `outputs.pir_data` says of an output whose recipient and amount are
+/// not known yet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PirData {
+    /// What a private lookup of it needs.
+    Action(PendingAction),
+    /// No private lookup covers it: a Sapling output, or a transparent one.
+    PublicOnly,
+    /// The amounts of the transaction leave more than its fee unexplained,
+    /// and the server does not say that a transparent output took it. Its
+    /// word or its data may be wrong, or the payment was made without an
+    /// outgoing key.
+    Unexplained,
+}
+
+impl PirData {
+    /// `None` for an action a private lookup can't complete.
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Action(action) => action.to_bytes(),
+            Self::PublicOnly => Some(vec![1]),
+            Self::Unexplained => Some(vec![0]),
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        Ok(match bytes {
+            [1] => Self::PublicOnly,
+            [0] => Self::Unexplained,
+            _ => Self::Action(PendingAction::from_bytes(bytes)?),
+        })
+    }
+}
+
 /// An action whose details are still to be looked up: where it is in the
 /// commitment tree, and its compact form. Compact blocks are not kept, so
-/// the scan stores this in `outputs.pir_data`.
+/// the scan stores this.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingAction {
     pub position: u32,
@@ -413,6 +459,40 @@ impl PendingAction {
             },
         })
     }
+}
+
+/// The compact form of the Ironwood action that gave the wallet a note. The
+/// sender derived all of it from the note, whose `rho` is the nullifier of
+/// the same action. `None` if the parts are not those of a note.
+pub fn compact_action(
+    ivk: &IncomingViewingKey,
+    diversifier: &[u8],
+    value: u64,
+    rho: &[u8],
+    rseed: &[u8],
+) -> Option<CompactOrchardAction> {
+    let diversifier = Diversifier::from_bytes(diversifier.try_into().ok()?);
+    let rho = Rho::from_bytes(&rho.try_into().ok()?).into_option()?;
+    let rseed = RandomSeed::from_bytes(rseed.try_into().ok()?, &rho).into_option()?;
+    let note = Note::from_parts(
+        ivk.address(diversifier),
+        NoteValue::from_raw(value),
+        AssetBase::zatoshi(),
+        rho,
+        rseed,
+        NoteVersion::V3,
+    )
+    .into_option()?;
+    let cmx: ExtractedNoteCommitment = note.commitment().into();
+    // The memo does not change the start of the ciphertext.
+    let encryption = IronwoodNoteEncryption::new(None, note, [0; 512]);
+    let enc = encryption.encrypt_note_plaintext();
+    Some(CompactOrchardAction {
+        nullifier: rho.to_bytes().to_vec(),
+        cmx: cmx.to_bytes().to_vec(),
+        ephemeral_key: IronwoodDomain::epk_bytes(encryption.epk()).0.to_vec(),
+        ciphertext: enc.as_ref()[..COMPACT_BYTES].to_vec(),
+    })
 }
 
 /// An Ironwood action made whole again: the half the scan saw and the half
@@ -498,11 +578,10 @@ impl ShieldedOutput<IronwoodDomain> for PirAction {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use zcash_note_encryption::Domain as _;
 
     /// The manifest of the public server on 2026-12-19.
     const MANIFEST: &str = include_str!("testdata/pir_init.json");
@@ -530,7 +609,7 @@ mod tests {
         00175538000000000000000000";
 
     /// The compact half of the same action.
-    fn recorded_compact() -> CompactOrchardAction {
+    pub(crate) fn recorded_compact() -> CompactOrchardAction {
         let bytes = |s: &str| hex::decode(s).unwrap();
         CompactOrchardAction {
             nullifier: bytes("85702f86fb60597ca9c246f536db8572281d58c68120ae4a015bc3340408100a"),
@@ -790,6 +869,16 @@ mod tests {
         assert_eq!(bytes.len(), 152);
         assert_eq!(PendingAction::from_bytes(&bytes).unwrap(), pending);
         assert!(PendingAction::from_bytes(&bytes[1..]).is_err());
+
+        let data = [
+            PirData::Action(pending.clone()),
+            PirData::PublicOnly,
+            PirData::Unexplained,
+        ];
+        for data in data {
+            let bytes = data.to_bytes().unwrap();
+            assert_eq!(PirData::from_bytes(&bytes).unwrap(), data);
+        }
 
         let mut short = pending;
         short.compact.ciphertext.pop();

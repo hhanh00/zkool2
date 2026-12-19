@@ -17,6 +17,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/contacts.dart';
 import 'package:zkool/src/rust/api/db.dart';
+import 'package:zkool/src/rust/api/details.dart';
 import 'package:zkool/src/rust/api/init.dart';
 import 'package:zkool/src/rust/api/mempool.dart';
 import 'package:zkool/src/rust/api/network.dart';
@@ -1056,9 +1057,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
         // Fetch tx details in the background for all accounts
         unawaited(Future(() async {
           try {
-            for (final account in accounts) {
-              await fetchTxDetails(account: account.id, c: c);
-            }
+            await fetchTxDetails(accounts: accounts.map((a) => a.id).toList(), c: c);
             if (ref.mounted) ref.invalidate(accountProvider);
           } on AnyhowException catch (e) {
             logger.e("Error fetching tx details: $e");

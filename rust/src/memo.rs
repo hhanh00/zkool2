@@ -2,7 +2,7 @@ use crate::sync::{
     chain_log::{self, MemoRow, NoteKey, OutputRow, TransactionDetails},
     session::Held,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use orchard::{
     note::ExtractedNoteCommitment,
     note_encryption::{IronwoodDomain, OrchardDomain},
@@ -25,6 +25,7 @@ use zcash_protocol::memo::Memo;
 use crate::{
     api::coin::Network,
     db::{orchard_viewing_keys, sapling_viewing_keys},
+    net::pir::PirData,
     pay::{
         fee::{script_sig_pushes_uncompressed_key, FeeManager, InputPricing},
         pq_output_address,
@@ -33,79 +34,6 @@ use crate::{
 };
 
 const TX_TYPE_MIGRATION: u8 = 16;
-
-/// Decrypt and store the details of every transaction of `account` that
-/// lacks them, under the caller's session: the sync's own detail pass.
-/// The app's background pass does the same work in two halves, through
-/// [`crate::api::sync::fetch_tx_details`].
-pub async fn fetch_tx_details(
-    network: &Network,
-    connection: &mut Held<'_>,
-    client: &mut Client,
-    account: u32,
-) -> Result<()> {
-    debug!("fetch_tx_details");
-    // One transaction whose details cannot be fetched does not block the
-    // ones after it (#1520): it is logged and retried on the next pass. An
-    // error is returned only when nothing succeeded, so a dead server is
-    // still reported.
-    let mut succeeded = 0;
-    let mut failed = None;
-    for txid in pending_details(connection, account).await? {
-        let result = async {
-            let tx = decrypt_tx(network, connection, client, account, &txid).await?;
-            apply_tx_details(connection, account, &tx).await
-        }
-        .await;
-        match result {
-            Ok(_) => succeeded += 1,
-            Err(e) => {
-                tracing::warn!("details of {} not fetched: {e:#}", hex::encode(&txid));
-                failed = Some(e);
-            }
-        }
-    }
-    match failed {
-        Some(e) if succeeded == 0 => Err(e.context("no transaction's details could be fetched")),
-        _ => Ok(()),
-    }
-}
-
-/// Txids of the account's transactions whose details are not stored yet.
-pub async fn pending_details(
-    connection: &mut SqliteConnection,
-    account: u32,
-) -> Result<Vec<Vec<u8>>> {
-    Ok(
-        sqlx::query_scalar("SELECT txid FROM transactions WHERE account = ? AND details = FALSE")
-            .bind(account)
-            .fetch_all(&mut *connection)
-            .await?,
-    )
-}
-
-/// The next `limit` transactions of the account whose details are not
-/// stored yet, by id after `after`: one batch of the app's background pass,
-/// which walks the backlog a batch at a time instead of loading it whole
-/// (#1514). The cursor, not the `details` flag, is what advances it, so a
-/// transaction whose details cannot be fetched does not hold it up.
-pub async fn pending_details_after(
-    connection: &mut SqliteConnection,
-    account: u32,
-    after: u32,
-    limit: u32,
-) -> Result<Vec<(u32, Vec<u8>)>> {
-    Ok(sqlx::query_as(
-        "SELECT id_tx, txid FROM transactions
-         WHERE account = ? AND details = FALSE AND id_tx > ?
-         ORDER BY id_tx LIMIT ?",
-    )
-    .bind(account)
-    .bind(after)
-    .bind(limit)
-    .fetch_all(&mut *connection)
-    .await?)
-}
 
 /// A transaction's details, decrypted and ready to store. Produced by
 /// [`decrypt_tx`] from the network and the account's keys alone, so the
@@ -119,6 +47,9 @@ pub struct DecryptedTx {
     pub fee: u64,
     pub outputs: Vec<DecryptedOutput>,
     pub memos: Vec<DecryptedMemo>,
+    /// Set when a private lookup left a part of the transaction unknown: why.
+    /// What it found is stored, and the details stay missing.
+    pub incomplete: Option<PirData>,
 }
 
 /// An output the account sent, recovered through its outgoing key, or a
@@ -459,13 +390,11 @@ pub async fn decrypt_tx(
                             &action.encrypted_note().out_ciphertext,
                         )
                     }) {
-                        let address =
-                            UnifiedAddress::from_receivers(Some(address), None, None, None, None).unwrap();
                         outputs.push(DecryptedOutput {
                             pool,
                             vout: vout as u32,
                             value: note.value().inner(),
-                            address: address.encode(network),
+                            address: orchard_recipient(network, address),
                         });
                         collect_memo(&mut memos, pool, vout as u32, MemoLink::Output, &memo_bytes);
                     } else if pool == 2 && vout < zsa_raw_ciphertexts.len() {
@@ -477,9 +406,6 @@ pub async fn decrypt_tx(
                             ovk.as_ref(),
                         ) {
                             let cmx: ExtractedNoteCommitment = note.commitment().into();
-                            let address = UnifiedAddress::from_receivers(
-                                Some(address), None, None, None, None)
-                            .unwrap();
                             collect_memo(
                                 &mut memos,
                                 pool,
@@ -487,7 +413,7 @@ pub async fn decrypt_tx(
                                 MemoLink::NoteOrOutput {
                                     cmx: cmx.to_bytes().to_vec(),
                                     value: note.value().inner(),
-                                    address: address.encode(network),
+                                    address: orchard_recipient(network, address),
                                 },
                                 &memo_bytes,
                             );
@@ -521,11 +447,19 @@ pub async fn decrypt_tx(
         fee: fee_manager.fee(),
         outputs,
         memos,
+        incomplete: None,
     })
 }
 
+/// The address of an Orchard or Ironwood recipient, as the wallet shows it.
+pub(crate) fn orchard_recipient(network: &Network, address: orchard::Address) -> String {
+    UnifiedAddress::from_receivers(Some(address), None, None, None, None)
+        .unwrap()
+        .encode(network)
+}
+
 /// Keep a memo worth storing: one that parses and is not empty.
-fn collect_memo(
+pub(crate) fn collect_memo(
     memos: &mut Vec<DecryptedMemo>,
     pool: u8,
     vout: u32,
@@ -617,21 +551,52 @@ pub async fn apply_tx_details(
         .await?;
     }
 
-    chain_log::set_transaction_fee(&mut db_tx, id_tx, tx.fee).await?;
-    let (tpe, value, asset_id, zsa_value) = summarize_tx(&mut db_tx, id_tx).await?;
-    chain_log::set_transaction_details(
-        &mut db_tx,
-        id_tx,
-        &TransactionDetails {
-            tpe,
-            value,
-            zsa_value,
-            asset_id,
-        },
-    )
-    .await?;
+    if let Some(reason) = &tx.incomplete {
+        // Not an output the wallet knows of: a mark on the transaction,
+        // where a transparent one would be.
+        let reason = reason.to_bytes().context("marking a transaction")?;
+        chain_log::record_pending_output(&mut db_tx, account, id_tx, tx.height, 0, 0, &reason)
+            .await?;
+    } else {
+        chain_log::clear_pending_outputs(&mut db_tx, id_tx).await?;
+        chain_log::set_transaction_fee(&mut db_tx, id_tx, tx.fee).await?;
+    }
+    store_summary(&mut db_tx, id_tx, tx.incomplete.is_none()).await?;
     db_tx.commit().await?;
     Ok(true)
+}
+
+/// Summarize the account's transactions that have no summary yet, so that
+/// those whose details stay missing still show what they did for the
+/// account. The details pass refines it.
+pub async fn apply_summaries(connection: &mut Held<'_>, account: u32) -> Result<()> {
+    let ids: Vec<u32> = sqlx::query_scalar(
+        "SELECT id_tx FROM transactions WHERE account = ? AND details = FALSE AND tpe IS NULL",
+    )
+    .bind(account)
+    .fetch_all(&mut **connection)
+    .await?;
+    let mut db_tx = connection.begin().await?;
+    for id_tx in ids {
+        store_summary(&mut db_tx, id_tx, false).await?;
+    }
+    db_tx.commit().await?;
+    Ok(())
+}
+
+async fn store_summary(
+    connection: &mut SqliteConnection,
+    id_tx: u32,
+    details: bool,
+) -> Result<()> {
+    let (tpe, value, asset_id, zsa_value) = summarize_tx(connection, id_tx).await?;
+    let summary = TransactionDetails {
+        tpe,
+        value,
+        zsa_value,
+        asset_id,
+    };
+    chain_log::set_transaction_summary(connection, id_tx, &summary, details).await
 }
 
 async fn store_output(
@@ -692,100 +657,6 @@ mod tests {
         );
     }
 
-    /// A server that cannot serve any transaction, remembering what it was
-    /// asked for.
-    struct NoTransactions(std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
-
-    #[tonic::async_trait]
-    impl crate::net::LwdServer for NoTransactions {
-        type CompactBlockStream =
-            tokio_stream::wrappers::ReceiverStream<Result<crate::lwd::CompactBlock>>;
-        type TransactionStream = tokio_stream::wrappers::ReceiverStream<
-            Result<(u32, zcash_primitives::transaction::Transaction, usize)>,
-        >;
-
-        async fn latest_height(&mut self) -> Result<u32> {
-            unimplemented!()
-        }
-        async fn block(&mut self, _: &Network, _: u32) -> Result<crate::lwd::CompactBlock> {
-            unimplemented!()
-        }
-        async fn block_range(
-            &mut self,
-            _: &Network,
-            _: u32,
-            _: u32,
-        ) -> Result<Self::CompactBlockStream> {
-            unimplemented!()
-        }
-        async fn transaction(
-            &mut self,
-            _: &Network,
-            txid: &[u8],
-        ) -> Result<(u32, zcash_primitives::transaction::Transaction)> {
-            self.0.lock().unwrap().push(txid.to_vec());
-            anyhow::bail!("not found")
-        }
-        async fn post_transaction(&mut self, _: u32, _: &[u8]) -> Result<String> {
-            unimplemented!()
-        }
-        async fn taddress_txs(
-            &mut self,
-            _: &Network,
-            _: &str,
-            _: u32,
-            _: u32,
-        ) -> Result<Self::TransactionStream> {
-            unimplemented!()
-        }
-        async fn mempool_stream(&mut self, _: &Network) -> Result<Self::TransactionStream> {
-            unimplemented!()
-        }
-        async fn tree_state(&mut self, _: u32) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-            unimplemented!()
-        }
-    }
-
-    /// #1520: a transaction whose details cannot be fetched no longer stops
-    /// the pass; every pending transaction is asked for, and the error is
-    /// returned only because none of them succeeded.
-    #[tokio::test]
-    async fn a_failing_transaction_does_not_block_the_ones_after_it() -> Result<()> {
-        use crate::sync::chain_log::{record_transaction, TransactionRow};
-        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
-        crate::db::create_schema(&mut db).await?;
-        for txid in [7u8, 8] {
-            record_transaction(&mut db, 1, &TransactionRow::chain(&[txid], 100, 0)).await?;
-        }
-        let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
-        let mut client: Client = Box::new(NoTransactions(asked.clone()));
-        let session = crate::sync::session::SyncSession::new();
-        let run = session.try_begin().unwrap();
-        let r = fetch_tx_details(&Network::Main, &mut run.held(&mut db), &mut client, 1).await;
-        let err = format!("{:#}", r.unwrap_err());
-        assert!(err.contains("no transaction's details could be fetched"), "{err}");
-        assert_eq!(*asked.lock().unwrap(), vec![vec![7u8], vec![8]]);
-        Ok(())
-    }
-
-    /// #1514: the background pass reads its backlog a batch at a time.
-    #[tokio::test]
-    async fn pending_details_come_in_ordered_batches_after_a_cursor() -> Result<()> {
-        use crate::sync::chain_log::{record_transaction, TransactionRow};
-        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
-        crate::db::create_schema(&mut db).await?;
-        for txid in [7u8, 8, 9] {
-            record_transaction(&mut db, 1, &TransactionRow::chain(&[txid], 100, 0)).await?;
-        }
-        let first = pending_details_after(&mut db, 1, 0, 2).await?;
-        assert_eq!(first.iter().map(|(_, t)| t[0]).collect::<Vec<_>>(), [7, 8]);
-        let last = first.last().unwrap().0;
-        let second = pending_details_after(&mut db, 1, last, 2).await?;
-        assert_eq!(second.iter().map(|(_, t)| t[0]).collect::<Vec<_>>(), [9]);
-        assert!(pending_details_after(&mut db, 1, second[0].0, 2).await?.is_empty());
-        Ok(())
-    }
-
     #[tokio::test]
     async fn details_are_stored_against_the_transaction_as_found_or_dropped() -> Result<()> {
         use crate::sync::chain_log::{record_transaction, TransactionRow};
@@ -798,6 +669,7 @@ mod tests {
             txid: vec![7],
             height: 100,
             fee: 1_000,
+            incomplete: None,
             outputs: vec![DecryptedOutput {
                 pool: 2,
                 vout: 0,

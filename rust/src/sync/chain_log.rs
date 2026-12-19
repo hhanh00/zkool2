@@ -134,7 +134,7 @@ pub struct MemoRow<'a> {
     pub bytes: &'a [u8],
 }
 
-/// Summary written by the details pass once a transaction is decrypted.
+/// What a transaction did for the account, from its own notes and spends.
 #[derive(Clone, Debug)]
 pub struct TransactionDetails {
     pub tpe: u8,
@@ -235,16 +235,18 @@ pub async fn set_block_time(
     Ok(())
 }
 
-/// Store the decrypted summary of a transaction and mark its details done.
-pub async fn set_transaction_details(
+/// Store the summary of a transaction, and whether its details are done.
+pub async fn set_transaction_summary(
     conn: &mut SqliteConnection,
     id_tx: u32,
     details: &TransactionDetails,
+    done: bool,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE transactions SET details = TRUE, tpe = ?, value = ?, zsa_value = ?, asset_id = ?
+        "UPDATE transactions SET details = ?, tpe = ?, value = ?, zsa_value = ?, asset_id = ?
         WHERE id_tx = ?",
     )
+    .bind(done)
     .bind(details.tpe)
     .bind(details.value)
     .bind(details.zsa_value)
@@ -805,10 +807,10 @@ pub async fn record_output(
     Ok(id)
 }
 
-/// Record an action of a transaction the account spent in, when it is not the
-/// account's own: an output whose recipient and amount are not known yet, or
-/// a dummy. `pir_data` is what a private lookup of it needs. An output
-/// already stored is left as it is.
+/// Record an output of a transaction the account spent in whose recipient
+/// and amount are not known yet; it can turn out to be change, or a dummy.
+/// `pir_data` is a [`PirData`](crate::net::pir::PirData). An output already
+/// stored is left as it is.
 pub async fn record_pending_output(
     conn: &mut SqliteConnection,
     account: u32,
@@ -828,6 +830,30 @@ pub async fn record_pending_output(
     .bind(pool)
     .bind(vout)
     .bind(pir_data)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Delete the outputs of a transaction that are still pending once its
+/// details are known: they were not payments.
+pub async fn clear_pending_outputs(conn: &mut SqliteConnection, id_tx: u32) -> Result<()> {
+    sqlx::query("DELETE FROM outputs WHERE tx = ? AND pir_data IS NOT NULL")
+        .bind(id_tx)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Forget what a private lookup concluded about the transactions whose
+/// amounts it could not explain, so that they are looked up again, as long as
+/// there is something of them left to look up.
+pub async fn retry_unexplained(conn: &mut SqliteConnection) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM outputs WHERE pool = 0 AND pir_data IS NOT NULL
+        AND EXISTS (SELECT 1 FROM outputs o
+            WHERE o.tx = outputs.tx AND o.pool = 3 AND o.pir_data IS NOT NULL)",
+    )
     .execute(&mut *conn)
     .await?;
     Ok(())

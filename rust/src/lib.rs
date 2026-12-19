@@ -15,6 +15,7 @@ pub mod bip38;
 pub mod budget;
 pub mod contacts;
 pub mod db;
+pub mod details;
 #[cfg(feature = "flutter")]
 mod frb_generated;
 pub mod frost;

@@ -1,10 +1,10 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::HashSet,
     time::Duration,
 };
 
 use anyhow::{Context as _, Result};
-use shielded::{Found, Synchronizer};
+use shielded::{Spenders, Synchronizer};
 pub use shielded::{ScanTiming, SubtreeRoots, SUBTREE_DEPTH};
 use sqlx::SqliteConnection;
 use tokio::sync::mpsc::Sender;
@@ -21,7 +21,7 @@ use orchard::note::AssetId;
 
 use crate::{
     lwd::CompactBlock,
-    net::pir::PendingAction,
+    net::pir::{PendingAction, PirData},
     warp::hasher::{OrchardHasher, SaplingHasher},
 };
 use zcash_trees::types::{BlockHeader, Issuance, WarpSyncMessage};
@@ -50,13 +50,14 @@ impl From<WarpSyncMessage> for ScanMessage {
     }
 }
 
-/// An Ironwood action to look up for `account` (see [`pending_outputs`]).
+/// An output to complete for `account` (see [`pending_outputs`]).
 #[derive(Debug, PartialEq)]
 pub struct PendingOutput {
     pub account: u32,
     pub txid: Vec<u8>,
+    pub pool: u8,
     pub vout: u32,
-    pub action: PendingAction,
+    pub data: PirData,
 }
 
 pub enum BlockMessage {
@@ -329,37 +330,40 @@ impl ScanWait {
     }
 }
 
-/// The Ironwood actions of a batch whose details the wallet will look up
-/// itself: in a transaction an account spent in, from any pool, every action
-/// it did not receive. It is a payment the account made, or a dummy; only
-/// the outgoing key tells, with bytes a compact block does not have.
+/// What the details pass needs of a batch's blocks, which are not kept: in a
+/// transaction an account spent in, from any pool, every Ironwood action.
+/// Each is a payment the account made, its change, or a dummy; only its keys
+/// tell, with bytes a compact block does not have. A Sapling output is noted
+/// too, for want of a private lookup of it.
 ///
-/// `position` is the one of the batch's first action.
-fn pending_outputs(blocks: &[CompactBlock], mut position: u32, found: &[Found]) -> Vec<PendingOutput> {
-    let mut spenders: BTreeMap<(u32, u32), BTreeSet<u32>> = BTreeMap::new();
-    for &(height, ivtx, account) in found.iter().flat_map(|f| &f.spent) {
-        spenders.entry((height, ivtx)).or_default().insert(account);
-    }
-    // The Ironwood scan is the last one.
-    let received = found.last().map(|f| &f.received);
-
+/// `position` is the one of the batch's first Ironwood action.
+fn pending_outputs(
+    blocks: &[CompactBlock],
+    mut position: u32,
+    spenders: &Spenders,
+) -> Vec<PendingOutput> {
     let mut pending = vec![];
     for block in blocks {
         let height = block.height as u32;
         for (ivtx, tx) in block.vtx.iter().enumerate() {
             let ivtx = ivtx as u32;
-            for &account in spenders.get(&(height, ivtx)).into_iter().flatten() {
-                for (vout, action) in tx.ironwood_actions.iter().enumerate() {
-                    let vout = vout as u32;
-                    if received.is_some_and(|r| r.contains(&(height, ivtx, vout, account))) {
-                        continue;
-                    }
+            for &(_, _, account) in spenders.range((height, ivtx, 0)..=(height, ivtx, u32::MAX)) {
+                let mut keep = |pool, vout: usize, data| {
                     pending.push(PendingOutput {
                         account,
                         txid: tx.hash.clone(),
-                        vout,
-                        action: PendingAction { position: position + vout, compact: action.clone() },
-                    });
+                        pool,
+                        vout: vout as u32,
+                        data,
+                    })
+                };
+                for vout in 0..tx.outputs.len() {
+                    keep(1, vout, PirData::PublicOnly);
+                }
+                for (vout, action) in tx.ironwood_actions.iter().enumerate() {
+                    let action =
+                        PendingAction { position: position + vout as u32, compact: action.clone() };
+                    keep(3, vout, PirData::Action(action));
                 }
             }
             position += tx.ironwood_actions.len() as u32;
@@ -525,13 +529,13 @@ pub async fn warp_sync(
                     }
                 }
 
-                let sapling = sap_dec.add(&bs).await?;
-                let orchard = orch_dec.add(&bs).await?;
+                let mut spenders = sap_dec.add(&bs).await?;
+                spenders.extend(orch_dec.add(&bs).await?);
                 if let Some(ref mut ironwood_dec) = ironwood_dec {
                     let position = ironwood_dec.next_position();
-                    let ironwood = ironwood_dec.add(&bs).await?;
+                    spenders.extend(ironwood_dec.add(&bs).await?);
                     if keep_pending {
-                        for output in pending_outputs(&bs, position, &[sapling, orchard, ironwood]) {
+                        for output in pending_outputs(&bs, position, &spenders) {
                             tx_decrypted
                                 .send(ScanMessage::Pending(output))
                                 .await
@@ -626,6 +630,47 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(5);
     const NEVER: Duration = Duration::from_secs(3600);
+
+    /// Every spender of a transaction gets its own rows, a Sapling output is
+    /// noted as one only a public fetch completes, and the positions count
+    /// every Ironwood action on the way.
+    #[test]
+    fn pending_outputs_cover_the_transactions_spent_in() {
+        let action = |id: u8| CompactOrchardAction { cmx: vec![id; 32], ..Default::default() };
+        let tx = |id: u8, sapling: usize, actions: &[u8]| CompactTx {
+            hash: vec![id],
+            outputs: vec![Default::default(); sapling],
+            ironwood_actions: actions.iter().map(|a| action(*a)).collect(),
+            ..Default::default()
+        };
+        let at = |height, vtx| CompactBlock { height, vtx, ..Default::default() };
+        let blocks = [
+            at(10, vec![tx(1, 1, &[1, 2]), tx(2, 0, &[3])]),
+            at(11, vec![tx(3, 1, &[4])]),
+        ];
+        let spenders = Spenders::from([(10, 1, 7), (11, 0, 7), (11, 0, 8)]);
+
+        let row = |account, txid: u8, pool, data| PendingOutput {
+            account,
+            txid: vec![txid],
+            pool,
+            vout: 0,
+            data,
+        };
+        let look_up = |position, id| {
+            PirData::Action(PendingAction { position, compact: action(id) })
+        };
+        assert_eq!(
+            pending_outputs(&blocks, 100, &spenders),
+            [
+                row(7, 2, 3, look_up(102, 3)),
+                row(7, 3, 1, PirData::PublicOnly),
+                row(7, 3, 3, look_up(103, 4)),
+                row(8, 3, 1, PirData::PublicOnly),
+                row(8, 3, 3, look_up(103, 4)),
+            ]
+        );
+    }
 
     /// Block `height` with `actions` Orchard actions, connected to the one
     /// before it.

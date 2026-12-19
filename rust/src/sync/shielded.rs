@@ -480,7 +480,7 @@ async fn store_pending_output(
     db_tx: &mut SqliteConnection,
     output: &PendingOutput,
 ) -> Result<()> {
-    let Some(pir_data) = output.action.to_bytes() else {
+    let Some(pir_data) = output.data.to_bytes() else {
         tracing::warn!(
             "action {} of {} has an unexpected form: its details can't be looked up privately",
             output.vout,
@@ -495,7 +495,7 @@ async fn store_pending_output(
         output.account,
         id_tx,
         height,
-        3, // Ironwood
+        output.pool,
         output.vout,
         &pir_data,
     )
@@ -665,7 +665,7 @@ mod stream_tests {
     use crate::account::new_account;
     use crate::api::account::NewAccount;
     use crate::lwd::{CompactOrchardAction, CompactTx};
-    use crate::net::pir::{PendingAction, MODE_PROP};
+    use crate::net::pir::{PendingAction, PirData, MODE_PROP};
     use crate::db::create_schema;
     use crate::net::LwdServer;
     use crate::pay::pool::{POOL_ORCHARD, POOL_SAPLING};
@@ -967,7 +967,7 @@ mod stream_tests {
 
     /// With private details on, the actions of a transaction the account
     /// spent in are kept for a later lookup, whichever pool it spent from,
-    /// but not its change nor anything of transactions it did not pay for.
+    /// but nothing of the transactions it did not pay for.
     /// With the setting off nothing is kept.
     #[tokio::test]
     async fn the_actions_to_look_up_privately_are_kept_when_the_setting_is_on() -> Result<()> {
@@ -1016,7 +1016,7 @@ mod stream_tests {
                     START + 1,
                     vec![
                         compact_tx(3, vec![], vec![foreign(), foreign()]),
-                        compact_tx(4, vec![], vec![paid.clone(), change, padding.clone()]),
+                        compact_tx(4, vec![], vec![paid.clone(), change.clone(), padding.clone()]),
                     ],
                 ),
                 // 8: paid from Orchard.
@@ -1065,7 +1065,7 @@ mod stream_tests {
             .await?;
             let kept = |txid: u8, height, vout, position, compact: &CompactOrchardAction| {
                 let action = PendingAction { position, compact: compact.clone() };
-                let data = action.to_bytes().unwrap();
+                let data = PirData::Action(action).to_bytes().unwrap();
                 (vec![txid; 32], height, 3, vout, 0, String::new(), data)
             };
             if mode.is_some() {
@@ -1073,6 +1073,7 @@ mod stream_tests {
                     rows,
                     [
                         kept(4, START + 1, 0, 5, &paid),
+                        kept(4, START + 1, 1, 6, &change),
                         kept(4, START + 1, 2, 7, &padding),
                         kept(5, START + 2, 0, 8, &migrated),
                     ],

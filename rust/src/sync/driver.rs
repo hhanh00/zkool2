@@ -66,6 +66,11 @@ pub enum Apply {
     /// is dropped, and the sync that records it again leaves it for the
     /// next pass.
     TxDetails { account: u32, txs: Vec<DecryptedTx> },
+    /// Summarize the account's transactions whose details are missing.
+    Summaries { account: u32 },
+    /// Look up again what a private lookup could not explain: the server was
+    /// changed.
+    RetryUnexplained,
     /// The user's note on a transaction, or none to clear it.
     UserMemo {
         account: u32,
@@ -376,6 +381,10 @@ impl Ops for WalletOps {
                 }
                 Ok(())
             }
+            Apply::Summaries { account } => crate::memo::apply_summaries(&mut held, account).await,
+            Apply::RetryUnexplained => {
+                crate::sync::chain_log::retry_unexplained(&mut held).await
+            }
             Apply::UserMemo {
                 account,
                 txid,
@@ -455,6 +464,8 @@ mod tests {
         async fn apply(&self, _coin: Coin, apply: Apply) -> Result<()> {
             let what = match apply {
                 Apply::TxDetails { account, txs } => format!("details {account} {}", txs.len()),
+                Apply::Summaries { account } => format!("summaries {account}"),
+                Apply::RetryUnexplained => "retry".to_string(),
                 Apply::UserMemo { account, txid, .. } => {
                     format!("memo {account} {}", hex::encode(txid))
                 }

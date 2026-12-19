@@ -19,6 +19,7 @@ use tower::service_fn;
 use zcash_protocol::consensus::{BlockHeight, NetworkUpgrade};
 use zcash_protocol::local_consensus::LocalNetwork;
 
+use crate::details::DetailsState;
 use crate::db::{backfill_diversifier_index, create_schema, migrate_sapling_addresses};
 use crate::lwd::compact_tx_streamer_client::CompactTxStreamerClient;
 use crate::net::zebra::ZebraClient;
@@ -44,6 +45,8 @@ pub struct Coin {
     /// The task every write of the chain log outside a sync goes through;
     /// shared like `sync`. None until a database is open.
     pub(crate) driver: Option<SyncDriver>,
+    /// The state of the detail passes; shared like `sync`.
+    pub(crate) details: Arc<DetailsState>,
     pub(crate) url: String,
     pub(crate) server_type: u8,
     /// Transport: 0 = direct, 1 = Tor (arti), 2 = Nym mixnet,
@@ -105,6 +108,7 @@ impl Coin {
             pool: Some(pool),
             sync: Arc::new(SyncSession::new()),
             driver: Some(SyncDriver::start()),
+            details: Default::default(),
             ..self.clone()
         })
     }
@@ -809,6 +813,7 @@ impl Coin {
             pool: None,
             sync: Arc::new(SyncSession::new()),
             driver: None,
+            details: Default::default(),
             server_type: 0,
             url: String::new(),
             transport: 0,

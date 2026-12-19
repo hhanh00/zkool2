@@ -55,17 +55,6 @@ Future<void> rewindSync(
 Future<SyncHeight> getDbHeight({required int account, required Coin c}) =>
     RustLib.instance.api.crateApiSyncGetDbHeight(account: account, c: c);
 
-/// Decrypt memos and store transaction details for `account`.
-///
-/// The fetching and decryption run outside the wallet's sync session: they
-/// take a network round trip per transaction, and holding the session for
-/// that once starved a sync, which was skipped while a DKG went on to build
-/// a transaction from stale notes and double-spent. Only the writes go
-/// through the sync driver, a batch at a time, so they never land on rows a
-/// rewind has deleted meanwhile.
-Future<void> fetchTxDetails({required int account, required Coin c}) =>
-    RustLib.instance.api.crateApiSyncFetchTxDetails(account: account, c: c);
-
 Future<void> cacheBlockTime(
         {required int account, required int height, required Coin c}) =>
     RustLib.instance.api

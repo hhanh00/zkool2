@@ -44,7 +44,7 @@ class _Api implements RustLibApi {
   }
 
   @override
-  Future<void> crateApiSyncFetchTxDetails({required int account, required Coin c}) async {}
+  Future<void> crateApiDetailsFetchTxDetails({required List<int> accounts, required Coin c}) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

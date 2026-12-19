@@ -49,7 +49,8 @@ pub struct NoteExtended {
 ///
 /// Observe the accounts, plan the ranges to scan (see [`plan::plan_sync`]),
 /// then run each range in order: transparent scan, shielded scan, block
-/// times, and the detail pass unless `skip_details`. Progress streams through
+/// times, and the detail pass unless `skip_details`, without the private
+/// lookups, which take too long to hold the session. Progress streams through
 /// `progress`; the returned outcome says how the run ended. An error is a
 /// failed run; the work committed before it stays.
 #[allow(clippy::too_many_arguments)]
@@ -344,13 +345,8 @@ async fn run_range(
     if !params.skip_details {
         for account in &account_ids {
             run.check_cancelled()?;
-            crate::memo::fetch_tx_details(
-                &network,
-                &mut run.held(connection),
-                &mut client,
-                *account,
-            )
-            .await?;
+            crate::details::fetch_within(c, &mut run.held(connection), &mut client, *account)
+                .await?;
         }
     }
 

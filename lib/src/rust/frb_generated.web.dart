@@ -11,6 +11,7 @@ import 'api/address.dart';
 import 'api/coin.dart';
 import 'api/contacts.dart';
 import 'api/db.dart';
+import 'api/details.dart';
 import 'api/frost.dart';
 import 'api/init.dart';
 import 'api/issuance.dart';
@@ -33,10 +34,12 @@ import 'api/voting_drive.dart';
 import 'api/zsa.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'details.dart';
 import 'frb_generated.dart';
 import 'io.dart';
 import 'lib.dart';
 import 'near_intents.dart';
+import 'net/pir.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 import 'pay.dart';
 
@@ -288,6 +291,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PcztPackage dco_decode_box_autoadd_pczt_package(dynamic raw);
 
   @protected
+  PrivateDetails dco_decode_box_autoadd_private_details(dynamic raw);
+
+  @protected
   RaptorQParams dco_decode_box_autoadd_raptor_q_params(dynamic raw);
 
   @protected
@@ -432,6 +438,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MempoolNote> dco_decode_list_mempool_note(dynamic raw);
 
   @protected
+  List<MissingDetails> dco_decode_list_missing_details(dynamic raw);
+
+  @protected
   List<PluginInfo> dco_decode_list_plugin_info(dynamic raw);
 
   @protected
@@ -548,6 +557,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationStatus dco_decode_migration_status(dynamic raw);
 
   @protected
+  MissingDetails dco_decode_missing_details(dynamic raw);
+
+  @protected
+  MissingReason dco_decode_missing_reason(dynamic raw);
+
+  @protected
   NewAccount dco_decode_new_account(dynamic raw);
 
   @protected
@@ -612,10 +627,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PcztPackage dco_decode_pczt_package(dynamic raw);
 
   @protected
+  PirMode dco_decode_pir_mode(dynamic raw);
+
+  @protected
   PluginInfo dco_decode_plugin_info(dynamic raw);
 
   @protected
   PoolBalance dco_decode_pool_balance(dynamic raw);
+
+  @protected
+  PrivateDetails dco_decode_private_details(dynamic raw);
 
   @protected
   ProtocolStatus dco_decode_protocol_status(dynamic raw);
@@ -979,6 +1000,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PcztPackage sse_decode_box_autoadd_pczt_package(SseDeserializer deserializer);
 
   @protected
+  PrivateDetails sse_decode_box_autoadd_private_details(
+      SseDeserializer deserializer);
+
+  @protected
   RaptorQParams sse_decode_box_autoadd_raptor_q_params(
       SseDeserializer deserializer);
 
@@ -1132,6 +1157,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MempoolNote> sse_decode_list_mempool_note(SseDeserializer deserializer);
 
   @protected
+  List<MissingDetails> sse_decode_list_missing_details(
+      SseDeserializer deserializer);
+
+  @protected
   List<PluginInfo> sse_decode_list_plugin_info(SseDeserializer deserializer);
 
   @protected
@@ -1254,6 +1283,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationStatus sse_decode_migration_status(SseDeserializer deserializer);
 
   @protected
+  MissingDetails sse_decode_missing_details(SseDeserializer deserializer);
+
+  @protected
+  MissingReason sse_decode_missing_reason(SseDeserializer deserializer);
+
+  @protected
   NewAccount sse_decode_new_account(SseDeserializer deserializer);
 
   @protected
@@ -1322,10 +1357,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PcztPackage sse_decode_pczt_package(SseDeserializer deserializer);
 
   @protected
+  PirMode sse_decode_pir_mode(SseDeserializer deserializer);
+
+  @protected
   PluginInfo sse_decode_plugin_info(SseDeserializer deserializer);
 
   @protected
   PoolBalance sse_decode_pool_balance(SseDeserializer deserializer);
+
+  @protected
+  PrivateDetails sse_decode_private_details(SseDeserializer deserializer);
 
   @protected
   ProtocolStatus sse_decode_protocol_status(SseDeserializer deserializer);
@@ -1709,6 +1750,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       PcztPackage self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_private_details(
+      PrivateDetails self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_raptor_q_params(
       RaptorQParams self, SseSerializer serializer);
 
@@ -1870,6 +1915,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       List<MempoolNote> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_missing_details(
+      List<MissingDetails> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_plugin_info(
       List<PluginInfo> self, SseSerializer serializer);
 
@@ -2006,6 +2055,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       MigrationStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_missing_details(
+      MissingDetails self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_missing_reason(MissingReason self, SseSerializer serializer);
+
+  @protected
   void sse_encode_new_account(NewAccount self, SseSerializer serializer);
 
   @protected
@@ -2079,10 +2135,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pczt_package(PcztPackage self, SseSerializer serializer);
 
   @protected
+  void sse_encode_pir_mode(PirMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_plugin_info(PluginInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_pool_balance(PoolBalance self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_private_details(
+      PrivateDetails self, SseSerializer serializer);
 
   @protected
   void sse_encode_protocol_status(

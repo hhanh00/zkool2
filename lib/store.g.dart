@@ -887,7 +887,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'8431c7d1b4ced650e439d6f8448bd302d242ea8d';
+    r'57b105f5d2a002495fd8ea183d13b40ab4a55c20';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();

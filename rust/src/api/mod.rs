@@ -3,6 +3,7 @@ pub mod address;
 pub mod coin;
 pub mod contacts;
 pub mod db;
+pub mod details;
 pub mod frost;
 pub mod init;
 pub mod issuance;

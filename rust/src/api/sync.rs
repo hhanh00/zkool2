@@ -8,7 +8,7 @@ use crate::db::calculate_balance;
 use crate::io::SyncHeight;
 #[cfg(feature = "flutter")]
 use crate::sync::driver::SyncRequest;
-use crate::sync::driver::{Apply, Rewind, DETAILS_BATCH};
+use crate::sync::driver::Rewind;
 use crate::sync::BlockHeader;
 
 #[cfg(feature = "flutter")]
@@ -91,63 +91,6 @@ pub async fn rewind_sync(height: u32, account: u32, c: &Coin) -> Result<()> {
 pub async fn get_db_height(account: u32, c: &Coin) -> Result<SyncHeight> {
     let mut connection = c.get_connection().await?;
     crate::sync::get_db_height(&mut *connection, account).await
-}
-
-/// Decrypt memos and store transaction details for `account`.
-///
-/// The fetching and decryption run outside the wallet's sync session: they
-/// take a network round trip per transaction, and holding the session for
-/// that once starved a sync, which was skipped while a DKG went on to build
-/// a transaction from stale notes and double-spent. Only the writes go
-/// through the sync driver, a batch at a time, so they never land on rows a
-/// rewind has deleted meanwhile.
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn fetch_tx_details(account: u32, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
-    let network = c.network();
-    // One batch in memory at a time, by a cursor on the transaction id
-    // (#1514): a cancel or an error loses at most one batch of work.
-    let mut after = 0;
-    // A transaction whose details cannot be fetched is logged and left for
-    // the next pass; the cursor moves on (#1520). An error is returned
-    // only when nothing succeeded, so a dead server is still reported.
-    let mut succeeded = 0;
-    let mut failed = None;
-    loop {
-        let batch =
-            crate::memo::pending_details_after(&mut connection, account, after, DETAILS_BATCH as u32)
-                .await?;
-        let Some((last, _)) = batch.last() else {
-            break;
-        };
-        after = *last;
-        let mut txs = Vec::with_capacity(batch.len());
-        for (_, txid) in &batch {
-            match crate::memo::decrypt_tx(&network, &mut connection, &mut client, account, txid)
-                .await
-            {
-                Ok(tx) => txs.push(tx),
-                Err(e) => {
-                    tracing::warn!("details of {} not fetched: {e:#}", hex::encode(txid));
-                    failed = Some(e);
-                }
-            }
-        }
-        succeeded += txs.len();
-        if !txs.is_empty() {
-            c.driver()?
-                .apply(c, Apply::TxDetails { account, txs })
-                .await?;
-        }
-        if batch.len() < DETAILS_BATCH {
-            break;
-        }
-    }
-    match failed {
-        Some(e) if succeeded == 0 => Err(e.context("no transaction's details could be fetched")),
-        _ => Ok(()),
-    }
 }
 
 #[cfg_attr(feature = "flutter", frb)]
