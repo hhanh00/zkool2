@@ -64,8 +64,16 @@ pub struct VotingRoundListItem {
 /// voters, each with its own notes and delegation identity, so the id is the
 /// seed fingerprint and the account index together. The fingerprint alone
 /// made two such accounts read and overwrite each other's ballots (#1567).
+/// A FROST group account has no seed; its id comes from the group's viewing
+/// key (#1341).
 pub(crate) async fn wallet_id(account: u32, c: &Coin) -> Result<String> {
     let mut connection = c.get_connection().await?;
+    if crate::frost::is_group_account(&mut connection, account).await? {
+        let fvk = crate::account::get_orchard_vk(&mut connection, account)
+            .await?
+            .ok_or_else(|| anyhow!("group account {account} has no Orchard viewing key"))?;
+        return Ok(voting::group::group_wallet_id(&fvk));
+    }
     let fingerprint = crate::db::get_account_fingerprint(&mut connection, account)
         .await?
         .ok_or_else(|| anyhow!("account {} has no seed fingerprint", account))?;
