@@ -1,7 +1,10 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result};
-use shielded::Synchronizer;
+use shielded::{Found, Synchronizer};
 pub use shielded::{ScanTiming, SubtreeRoots, SUBTREE_DEPTH};
 use sqlx::SqliteConnection;
 use tokio::sync::mpsc::Sender;
@@ -18,6 +21,7 @@ use orchard::note::AssetId;
 
 use crate::{
     lwd::CompactBlock,
+    net::pir::PendingAction,
     warp::hasher::{OrchardHasher, SaplingHasher},
 };
 use zcash_trees::types::{BlockHeader, Issuance, WarpSyncMessage};
@@ -31,6 +35,29 @@ mod shielded;
 pub type SaplingSync = Synchronizer<shielded::sapling::SaplingProtocol>;
 pub type OrchardSync = Synchronizer<shielded::orchard::OrchardProtocol>;
 pub type IronwoodSync = Synchronizer<shielded::ironwood::IronwoodProtocol>;
+
+/// What the scan sends the writer.
+#[derive(Debug)]
+pub enum ScanMessage {
+    Warp(WarpSyncMessage),
+    /// Follows the message of its transaction.
+    Pending(PendingOutput),
+}
+
+impl From<WarpSyncMessage> for ScanMessage {
+    fn from(message: WarpSyncMessage) -> Self {
+        Self::Warp(message)
+    }
+}
+
+/// An Ironwood action to look up for `account` (see [`pending_outputs`]).
+#[derive(Debug, PartialEq)]
+pub struct PendingOutput {
+    pub account: u32,
+    pub txid: Vec<u8>,
+    pub vout: u32,
+    pub action: PendingAction,
+}
 
 pub enum BlockMessage {
     Chunk(Vec<CompactBlock>),
@@ -302,6 +329,47 @@ impl ScanWait {
     }
 }
 
+/// The Ironwood actions of a batch whose details the wallet will look up
+/// itself: in a transaction an account spent in, from any pool, every action
+/// it did not receive. It is a payment the account made, or a dummy; only
+/// the outgoing key tells, with bytes a compact block does not have.
+///
+/// `position` is the one of the batch's first action.
+fn pending_outputs(blocks: &[CompactBlock], mut position: u32, found: &[Found]) -> Vec<PendingOutput> {
+    let mut spenders: BTreeMap<(u32, u32), BTreeSet<u32>> = BTreeMap::new();
+    for &(height, ivtx, account) in found.iter().flat_map(|f| &f.spent) {
+        spenders.entry((height, ivtx)).or_default().insert(account);
+    }
+    // The Ironwood scan is the last one.
+    let received = found.last().map(|f| &f.received);
+
+    let mut pending = vec![];
+    for block in blocks {
+        let height = block.height as u32;
+        for (ivtx, tx) in block.vtx.iter().enumerate() {
+            let ivtx = ivtx as u32;
+            for &account in spenders.get(&(height, ivtx)).into_iter().flatten() {
+                for (vout, action) in tx.ironwood_actions.iter().enumerate() {
+                    let vout = vout as u32;
+                    if received.is_some_and(|r| r.contains(&(height, ivtx, vout, account))) {
+                        continue;
+                    }
+                    pending.push(PendingOutput {
+                        account,
+                        txid: tx.hash.clone(),
+                        vout,
+                        action: PendingAction { position: position + vout, compact: action.clone() },
+                    });
+                }
+            }
+            position += tx.ironwood_actions.len() as u32;
+        }
+    }
+    pending
+}
+
+/// Scan the blocks and send what is the accounts' to the writer, with the
+/// [`pending_outputs`] when `keep_pending`.
 #[allow(clippy::too_many_arguments)]
 pub async fn warp_sync(
     network: &Network,
@@ -316,9 +384,10 @@ pub async fn warp_sync(
     orchard_state: &CommitmentTreeFrontier,
     ironwood_state: &CommitmentTreeFrontier,
     subtree_roots: [SubtreeRoots; 3],
-    tx_decrypted: Sender<WarpSyncMessage>,
+    tx_decrypted: Sender<ScanMessage>,
     cancel: CancellationToken,
     scan_wait: Option<std::sync::Arc<ScanWait>>,
+    keep_pending: bool,
 ) -> Result<ScanEnd, SyncError> {
     let sap_hasher = SaplingHasher::default();
 
@@ -449,17 +518,26 @@ pub async fn warp_sync(
                                     asset_base: asset_base.to_bytes().to_vec(),
                                     finalized: iss.finalize,
                                     height: cb.height as u32,
-                                }))
+                                }).into())
                                 .await
                                 .context("sending issuance")?;
                         }
                     }
                 }
 
-                sap_dec.add(&bs).await?;
-                orch_dec.add(&bs).await?;
+                let sapling = sap_dec.add(&bs).await?;
+                let orchard = orch_dec.add(&bs).await?;
                 if let Some(ref mut ironwood_dec) = ironwood_dec {
-                    ironwood_dec.add(&bs).await?;
+                    let position = ironwood_dec.next_position();
+                    let ironwood = ironwood_dec.add(&bs).await?;
+                    if keep_pending {
+                        for output in pending_outputs(&bs, position, &[sapling, orchard, ironwood]) {
+                            tx_decrypted
+                                .send(ScanMessage::Pending(output))
+                                .await
+                                .context("sending pending output")?;
+                        }
+                    }
                 }
 
                 let lcb = bs.last().unwrap();
@@ -468,8 +546,8 @@ pub async fn warp_sync(
                     hash: lcb.hash.clone(),
                     time: lcb.time,
                 };
-                let _ = tx_decrypted.send(WarpSyncMessage::BlockHeader(bh)).await;
-                let _ = tx_decrypted.send(WarpSyncMessage::Commit).await;
+                let _ = tx_decrypted.send(WarpSyncMessage::BlockHeader(bh).into()).await;
+                let _ = tx_decrypted.send(WarpSyncMessage::Commit.into()).await;
             }
             BlockMessage::Cancel => {
                 debug!("Cancelling...");
@@ -498,13 +576,13 @@ pub async fn warp_sync(
                     )));
                 }
                 let _ = tx_decrypted
-                    .send(WarpSyncMessage::Rewind(accounts, height))
+                    .send(WarpSyncMessage::Rewind(accounts, height).into())
                     .await;
                 end = ScanEnd::Reorg { detected_at: height + 1 };
                 break;
             }
             BlockMessage::SaveHeader(bh) => {
-                let _ = tx_decrypted.send(WarpSyncMessage::BlockHeader(bh)).await;
+                let _ = tx_decrypted.send(WarpSyncMessage::BlockHeader(bh).into()).await;
             }
         }
         scan_busy += busy.elapsed();

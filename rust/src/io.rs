@@ -316,7 +316,8 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
         // Get the notes and memos for the given transaction
         let notes = sqlx::query(
             "SELECT id_note, n.height, n.account, n.pool, n.scope, nullifier, value, cmx,
-        taddress, position, diversifier, rcm, rho, locked, vout, id_asset, memo_text, memo_bytes
+        taddress, position, diversifier, rcm, rho, locked,
+        COALESCE(n.vout, m.vout), id_asset, memo_text, memo_bytes
         FROM notes n LEFT JOIN memos m ON n.id_note = m.note WHERE n.tx = ?",
         )
         .bind(tx.id_tx)
@@ -365,12 +366,14 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
         .await?;
         tx.notes = notes;
 
-        // Get the outputs for the given transaction
+        // Get the outputs for the given transaction, without those whose
+        // details are not known yet
         let outputs = sqlx::query(
             "SELECT id_output, o.account, o.height, o.pool, o.value, o.address,
             o.vout, memo_text, memo_bytes
             FROM outputs o
-            LEFT JOIN memos m ON o.id_output = m.output WHERE o.tx = ?",
+            LEFT JOIN memos m ON o.id_output = m.output
+            WHERE o.tx = ? AND o.pir_data IS NULL",
         )
         .bind(tx.id_tx)
         .map(|row: SqliteRow| {
@@ -854,6 +857,7 @@ pub async fn import_account(
                     locked: note.locked,
                     id_asset: new_id_asset.copied(),
                     diversifier_index: None,
+                    vout: note.vout,
                 },
             )
             .await?
@@ -2013,6 +2017,61 @@ mod malformed_backup_tests {
         assert_eq!(account_count(&mut db).await?, 1, "nothing of the refused backups was written");
         import(&mut db, &good).await?;
         assert_eq!(account_count(&mut db).await?, 2);
+        Ok(())
+    }
+
+    /// A note's output index travels with a backup, whether the scan stored
+    /// it or only its memo has it. An output still to be looked up does not.
+    #[tokio::test]
+    async fn a_backup_carries_the_output_index_of_notes_and_no_pending_output() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        exported(&mut db).await?;
+        let id_tx = chain_log::record_transaction(&mut db, 1, &TransactionRow::chain(&[1; 32], 10, 0))
+            .await?
+            .unwrap();
+        for (nullifier, vout, memo_vout) in [(b"a", Some(2), None), (b"b", None, Some(5))] {
+            let note = NoteRow {
+                id_tx,
+                height: 10,
+                pool: 3,
+                scope: Some(0),
+                nullifier,
+                cmx: Some(nullifier),
+                vout,
+                ..Default::default()
+            };
+            let id_note = chain_log::record_note(&mut db, 1, &note).await?;
+            if let Some(vout) = memo_vout {
+                let memo = MemoRow {
+                    id_tx,
+                    height: 10,
+                    pool: 3,
+                    vout,
+                    note: id_note,
+                    output: None,
+                    text: None,
+                    bytes: b"memo",
+                };
+                chain_log::record_memo(&mut db, 1, &memo).await?;
+            }
+        }
+        chain_log::record_pending_output(&mut db, 1, id_tx, 10, 3, 0, b"data").await?;
+
+        let data = export_account(&mut db, 1).await?;
+        let session = crate::sync::session::SyncSession::new();
+        let run = session.try_begin().unwrap();
+        import_account(&NETWORK, &mut run.held(&mut db), &data).await?;
+        let restored: Vec<(Vec<u8>, u32)> = sqlx::query_as(
+            "SELECT nullifier, vout FROM notes WHERE account = 2 ORDER BY nullifier",
+        )
+        .fetch_all(&mut db)
+        .await?;
+        assert_eq!(restored, [(b"a".to_vec(), 2), (b"b".to_vec(), 5)]);
+        let outputs: Vec<u32> = sqlx::query_scalar("SELECT account FROM outputs")
+            .fetch_all(&mut db)
+            .await?;
+        assert_eq!(outputs, [1], "the pending output stays behind");
         Ok(())
     }
 

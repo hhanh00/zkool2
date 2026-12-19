@@ -84,6 +84,8 @@ pub struct NoteRow<'a> {
     pub locked: bool,
     pub id_asset: Option<u32>,
     pub diversifier_index: Option<i64>,
+    /// Index of the shielded output in its transaction.
+    pub vout: Option<u32>,
 }
 
 /// How a caller names an existing note.
@@ -498,8 +500,8 @@ pub async fn record_note(
     let id = sqlx::query_scalar(
         "INSERT INTO notes
         (account, tx, height, pool, scope, nullifier, value, cmx, taddress, position,
-         diversifier, rcm, rho, locked, id_asset, diversifier_index)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         diversifier, rcm, rho, locked, id_asset, diversifier_index, vout)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO NOTHING RETURNING id_note",
     )
     .bind(account)
@@ -518,6 +520,7 @@ pub async fn record_note(
     .bind(note.locked)
     .bind(note.id_asset)
     .bind(note.diversifier_index)
+    .bind(note.vout)
     .fetch_optional(&mut *conn)
     .await?;
     Ok(id)
@@ -761,7 +764,8 @@ pub async fn notes_missing_witness(
 // Outputs and memos (details pass)
 
 /// Record an output of one of the account's transactions and return its row
-/// id, whether it was new or already stored.
+/// id, whether it was new or already stored. A pending output (see
+/// [`record_pending_output`]) becomes a known one.
 pub async fn record_output(
     conn: &mut SqliteConnection,
     account: u32,
@@ -769,7 +773,10 @@ pub async fn record_output(
 ) -> Result<u32> {
     sqlx::query(
         "INSERT INTO outputs (account, height, tx, pool, vout, value, address)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (tx, pool, vout) DO UPDATE
+        SET value = excluded.value, address = excluded.address, pir_data = NULL
+        WHERE pir_data IS NOT NULL",
     )
     .bind(account)
     .bind(output.height)
@@ -796,6 +803,34 @@ pub async fn record_output(
                 )
             })?;
     Ok(id)
+}
+
+/// Record an action of a transaction the account spent in, when it is not the
+/// account's own: an output whose recipient and amount are not known yet, or
+/// a dummy. `pir_data` is what a private lookup of it needs. An output
+/// already stored is left as it is.
+pub async fn record_pending_output(
+    conn: &mut SqliteConnection,
+    account: u32,
+    id_tx: u32,
+    height: u32,
+    pool: u8,
+    vout: u32,
+    pir_data: &[u8],
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO outputs (account, height, tx, pool, vout, value, address, pir_data)
+        VALUES (?, ?, ?, ?, ?, 0, '', ?) ON CONFLICT DO NOTHING",
+    )
+    .bind(account)
+    .bind(height)
+    .bind(id_tx)
+    .bind(pool)
+    .bind(vout)
+    .bind(pir_data)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Record a decrypted memo. A memo already stored for the same output is
@@ -1363,6 +1398,36 @@ mod tests {
                 .fetch_all(&mut db)
                 .await?;
         assert_eq!(checkpoints, vec![(1, 120), (2, 200)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pending_output_is_hidden_until_its_details_are_stored() -> Result<()> {
+        let mut db = db().await?;
+        let id_tx = tx(&mut db, 1, 1, 100).await?;
+        let known = |value, address| OutputRow {
+            id_tx,
+            height: 100,
+            pool: 3,
+            vout: 0,
+            value,
+            address,
+        };
+        record_pending_output(&mut db, 1, id_tx, 100, 3, 0, b"data").await?;
+        assert!(crate::account::tx_outputs(&mut db, 1, id_tx).await?.is_empty());
+
+        let id = record_output(&mut db, 1, &known(5000, "u1")).await?;
+        let shown = |outputs: Vec<crate::api::account::TxOutput>| {
+            outputs.into_iter().map(|o| (o.id, o.value, o.address)).collect::<Vec<_>>()
+        };
+        let outputs = crate::account::tx_outputs(&mut db, 1, id_tx).await?;
+        assert_eq!(shown(outputs), [(id, 5000, "u1".to_string())]);
+
+        // Neither another pass nor another scan changes it.
+        assert_eq!(record_output(&mut db, 1, &known(1, "u2")).await?, id);
+        record_pending_output(&mut db, 1, id_tx, 100, 3, 0, b"data").await?;
+        let outputs = crate::account::tx_outputs(&mut db, 1, id_tx).await?;
+        assert_eq!(shown(outputs), [(id, 5000, "u1".to_string())]);
         Ok(())
     }
 

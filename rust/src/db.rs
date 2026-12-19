@@ -309,6 +309,20 @@ pub async fn create_schema(connection: &mut SqliteConnection) -> Result<()> {
         .execute(&mut *connection)
         .await;
 
+    // Migration: the index of a note's output in its transaction, which its
+    // memo is stored by. NULL on transparent notes and on notes scanned by
+    // earlier versions.
+    let _ = sqlx::query("ALTER TABLE notes ADD COLUMN vout INTEGER")
+        .execute(&mut *connection)
+        .await;
+
+    // Migration: what a private lookup of this output needs from the compact
+    // block (see `pir::PendingAction`). Set while the recipient and the
+    // amount are not known yet: such a row is not an output to show.
+    let _ = sqlx::query("ALTER TABLE outputs ADD COLUMN pir_data BLOB")
+        .execute(&mut *connection)
+        .await;
+
     // Migration: add asset_name to assets for human-readable naming
     let _ = sqlx::query("ALTER TABLE assets ADD COLUMN asset_name TEXT")
         .execute(&mut *connection)

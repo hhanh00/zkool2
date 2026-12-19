@@ -50,6 +50,9 @@ pub const DEFAULT_SERVER: &str = "https://wallet-pir.valargroup.dev";
 /// so that a later release can move it.
 pub const SERVER_PROP: &str = "pir_url";
 
+/// The wallet property that holds the [`PirMode`].
+pub const MODE_PROP: &str = "pir_mode";
+
 const COMPACT_BYTES: usize = 52;
 const ENC_BYTES: usize = 580;
 
@@ -100,6 +103,34 @@ impl From<&ClientError> for PirError {
             ClientError::Transport(error) => Self::Unreachable(error.clone()),
             error => Self::Unreadable(error.to_string()),
         }
+    }
+}
+
+/// How the wallet fetches the details of its transactions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PirMode {
+    /// From the wallet's server, by transaction id.
+    #[default]
+    Off,
+    /// Privately, and publicly what a private lookup can't give.
+    WhenPossible,
+    /// Privately only.
+    Always,
+}
+
+impl PirMode {
+    /// The setting of this wallet: off where there is no private lookup,
+    /// whatever is stored.
+    pub async fn load(network: &Network, connection: &mut SqliteConnection) -> Result<Self> {
+        if !matches!(network, Network::Main) {
+            return Ok(Self::Off);
+        }
+        let mode = crate::db::get_prop(connection, MODE_PROP).await?;
+        Ok(match mode.as_deref() {
+            Some("when_possible") => Self::WhenPossible,
+            Some("always") => Self::Always,
+            _ => Self::Off,
+        })
     }
 }
 
@@ -331,6 +362,57 @@ fn acceptance(network: &Network, anchor: AcceptedAnchor) -> Result<GenerationAcc
         anchor,
         LIMITS,
     ))
+}
+
+/// An action whose details are still to be looked up: where it is in the
+/// commitment tree, and its compact form. Compact blocks are not kept, so
+/// the scan stores this in `outputs.pir_data`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingAction {
+    pub position: u32,
+    pub compact: CompactOrchardAction,
+}
+
+impl PendingAction {
+    const BYTES: usize = 4 + 3 * 32 + COMPACT_BYTES;
+
+    /// `None` if a part does not have its size: the action is not one a
+    /// private lookup can complete.
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        let c = &self.compact;
+        let sized = [&c.nullifier, &c.cmx, &c.ephemeral_key]
+            .iter()
+            .all(|part| part.len() == 32)
+            && c.ciphertext.len() == COMPACT_BYTES;
+        sized.then(|| {
+            [
+                &self.position.to_le_bytes()[..],
+                &c.nullifier,
+                &c.cmx,
+                &c.ephemeral_key,
+                &c.ciphertext,
+            ]
+            .concat()
+        })
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        anyhow::ensure!(
+            bytes.len() == Self::BYTES,
+            "invalid size of a pending action: {}",
+            bytes.len()
+        );
+        let (position, rest) = bytes.split_at(4);
+        Ok(Self {
+            position: u32::from_le_bytes(position.try_into()?),
+            compact: CompactOrchardAction {
+                nullifier: rest[..32].to_vec(),
+                cmx: rest[32..64].to_vec(),
+                ephemeral_key: rest[64..96].to_vec(),
+                ciphertext: rest[96..].to_vec(),
+            },
+        })
+    }
 }
 
 /// An Ironwood action made whole again: the half the scan saw and the half
@@ -677,6 +759,41 @@ mod tests {
         crate::db::put_prop(&mut db, SERVER_PROP, " ").await?;
         assert_eq!(server_url(&mut db).await?, DEFAULT_SERVER);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_mode_is_off_until_set_and_away_from_mainnet() -> Result<()> {
+        use sqlx::Connection as _;
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        assert_eq!(PirMode::load(&Network::Main, &mut db).await?, PirMode::Off);
+        for (value, mode) in [
+            ("when_possible", PirMode::WhenPossible),
+            ("always", PirMode::Always),
+            ("off", PirMode::Off),
+            ("?", PirMode::Off),
+        ] {
+            crate::db::put_prop(&mut db, MODE_PROP, value).await?;
+            assert_eq!(PirMode::load(&Network::Main, &mut db).await?, mode);
+            assert_eq!(PirMode::load(&Network::Test, &mut db).await?, PirMode::Off);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_pending_action_is_stored_whole() {
+        let pending = PendingAction {
+            position: 1_668_072,
+            compact: recorded_compact(),
+        };
+        let bytes = pending.to_bytes().unwrap();
+        assert_eq!(bytes.len(), 152);
+        assert_eq!(PendingAction::from_bytes(&bytes).unwrap(), pending);
+        assert!(PendingAction::from_bytes(&bytes[1..]).is_err());
+
+        let mut short = pending;
+        short.compact.ciphertext.pop();
+        assert!(short.to_bytes().is_none());
     }
 
     #[test]

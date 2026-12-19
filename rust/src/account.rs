@@ -2450,7 +2450,8 @@ pub async fn get_tx_details(
 }
 
 /// A transaction's outputs for an account, with the first matching contact
-/// name and the output's memo when one was decoded.
+/// name and the output's memo when one was decoded. An output whose details
+/// are still to be looked up is not listed.
 pub async fn tx_outputs(
     connection: &mut SqliteConnection,
     account: u32,
@@ -2463,7 +2464,7 @@ pub async fn tx_outputs(
          LEFT JOIN contact_addresses ca ON o.address = ca.receiver AND o.pool = ca.pool
          LEFT JOIN contacts c ON ca.contact_id = c.id_contact
          LEFT JOIN memos m ON o.id_output = m.output
-         WHERE o.account = ?1 AND o.tx = ?2
+         WHERE o.account = ?1 AND o.tx = ?2 AND o.pir_data IS NULL
          ORDER BY o.id_output",
     )
     .bind(account)

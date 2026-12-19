@@ -11,6 +11,7 @@ use tokio::sync::mpsc::channel;
 use tracing::{debug, info};
 
 use crate::api::coin::Network;
+use crate::net::pir::PirMode;
 use crate::keys::{OrchardViewingKeys, SaplingViewingKeys};
 
 use crate::Client;
@@ -24,7 +25,7 @@ use crate::{
     lwd::CompactBlock,
     warp::{
         legacy::CommitmentTreeFrontier,
-        sync::{warp_sync, ScanEnd, SubtreeRoots, SUBTREE_DEPTH},
+        sync::{warp_sync, PendingOutput, ScanEnd, ScanMessage, SubtreeRoots, SUBTREE_DEPTH},
     },
 };
 use bincode::config;
@@ -327,13 +328,16 @@ async fn shielded_sync_range(
             }
             setup = setup => setup?,
         };
-        let (tx_messages, mut rx_messages) = channel::<WarpSyncMessage>(100);
+        let (tx_messages, mut rx_messages) = channel::<ScanMessage>(100);
 
         let mut connection = pool.acquire().await?;
         // get the list of transaction heights for which the time is 0
         // because raw transactions do not have timestamp (it comes from the block header)
         let heights_without_time =
             get_heights_without_time(&mut connection, &account_ids, start, end).await?;
+
+        // A wallet that fetches its details publicly has no use for them.
+        let keep_pending = PirMode::load(network, &mut connection).await? != PirMode::Off;
 
         let mut writer_connection = pool.acquire().await?;
 
@@ -351,7 +355,7 @@ async fn shielded_sync_range(
             let mut write_commits: u64 = 0;
             while let Some(msg) = rx_messages.recv().await {
                 //debug!("Received message: {:?}", msg);
-                if let WarpSyncMessage::Commit = msg {
+                if let ScanMessage::Warp(WarpSyncMessage::Commit) = msg {
                     let commit_start = std::time::Instant::now();
                     let mut db_tx = writer_connection.begin().await?;
                     let mut new_messages = vec![];
@@ -437,6 +441,7 @@ async fn shielded_sync_range(
                 tx_messages.clone(),
                 cancel,
                 Some(scan_wait),
+                keep_pending,
             )
             .await;
             if let Err(e) = &scan {
@@ -445,7 +450,7 @@ async fn shielded_sync_range(
             // The writer learns of a failure through the channel too, so it
             // stops before its final flush commits anything more.
             if let Err(e) = scan {
-                let _ = tx_messages.send(WarpSyncMessage::Error(e)).await;
+                let _ = tx_messages.send(WarpSyncMessage::Error(e).into()).await;
                 return Err(anyhow::anyhow!("scan failed"));
             }
             debug!("Sync finished");
@@ -471,15 +476,45 @@ async fn shielded_sync_range(
     }
 }
 
+async fn store_pending_output(
+    db_tx: &mut SqliteConnection,
+    output: &PendingOutput,
+) -> Result<()> {
+    let Some(pir_data) = output.action.to_bytes() else {
+        tracing::warn!(
+            "action {} of {} has an unexpected form: its details can't be looked up privately",
+            output.vout,
+            hex::encode(&output.txid)
+        );
+        return Ok(());
+    };
+    let (id_tx, height) =
+        chain_log::transaction_ref(db_tx, output.account, &output.txid).await?;
+    chain_log::record_pending_output(
+        db_tx,
+        output.account,
+        id_tx,
+        height,
+        3, // Ironwood
+        output.vout,
+        &pir_data,
+    )
+    .await
+}
+
 async fn handle_message(
     network: &Network,
     db_tx: &mut sqlx::Transaction<'_, Sqlite>,
-    msg: WarpSyncMessage,
+    msg: ScanMessage,
     tx_progress: &Sender<SyncProgress>,
     key_cache: &AccountKeyCache,
     accounts: &[u32],
 ) -> Result<()> {
     tracing::debug!(target: "warp", "Warp Message: {msg:?}");
+    let msg = match msg {
+        ScanMessage::Warp(msg) => msg,
+        ScanMessage::Pending(output) => return store_pending_output(db_tx, &output).await,
+    };
     match msg {
         WarpSyncMessage::Issuance(iss) => {
             chain_log::record_issuance(db_tx, &iss).await?;
@@ -534,6 +569,7 @@ async fn handle_message(
                     rho: Some(&note.rho),
                     id_asset,
                     diversifier_index,
+                    vout: Some(note.vout),
                     ..Default::default()
                 },
             )
@@ -628,6 +664,8 @@ mod stream_tests {
     use super::*;
     use crate::account::new_account;
     use crate::api::account::NewAccount;
+    use crate::lwd::{CompactOrchardAction, CompactTx};
+    use crate::net::pir::{PendingAction, MODE_PROP};
     use crate::db::create_schema;
     use crate::net::LwdServer;
     use crate::pay::pool::{POOL_ORCHARD, POOL_SAPLING};
@@ -670,6 +708,8 @@ mod stream_tests {
     /// the last entry repeating. Records the ranges it was asked for.
     struct Blocks {
         script: VecDeque<Serve>,
+        /// The transactions of the blocks that have some, by height.
+        txs: HashMap<u32, Vec<CompactTx>>,
         asked: Arc<Mutex<Vec<(u32, u32)>>>,
     }
 
@@ -724,7 +764,11 @@ mod stream_tests {
                         break;
                     }
                     Serve::Broken(b) if h == b => tx.send(Ok(block(h, h + 1000))).await.unwrap(),
-                    _ => tx.send(Ok(block(h, h - 1))).await.unwrap(),
+                    _ => {
+                        let vtx = self.txs.get(&h).cloned().unwrap_or_default();
+                        let block = CompactBlock { vtx, ..block(h, h - 1) };
+                        tx.send(Ok(block)).await.unwrap()
+                    }
                 }
             }
             Ok(ReceiverStream::new(rx))
@@ -841,6 +885,7 @@ mod stream_tests {
         let asked = Arc::new(Mutex::new(vec![]));
         let mut client: Client = Box::new(Blocks {
             script: script.iter().copied().collect(),
+            txs: HashMap::new(),
             asked: asked.clone(),
         });
         let (progress, _rx_progress) = channel::<SyncProgress>(1024);
@@ -859,6 +904,186 @@ mod stream_tests {
         .await;
         let asked = asked.lock().unwrap().clone();
         (r, asked)
+    }
+
+    /// The compact action that spends `nullifier` and sends `value` to
+    /// `to`, in Ironwood or Orchard, and the nullifier of the new note.
+    fn action(
+        ironwood: bool,
+        nullifier: [u8; 32],
+        to: &orchard::keys::FullViewingKey,
+        value: u64,
+    ) -> (CompactOrchardAction, [u8; 32]) {
+        use orchard::{
+            keys::Scope,
+            note::{AssetBase, ExtractedNoteCommitment, Note, NoteVersion, RandomSeed, Rho},
+            note_encryption::{
+                IronwoodDomain, IronwoodNoteEncryption, OrchardDomain, OrchardNoteEncryption,
+            },
+            value::NoteValue,
+        };
+        use zcash_note_encryption::Domain as _;
+
+        let rho = Rho::from_bytes(&nullifier).unwrap();
+        let note = Note::from_parts(
+            to.address_at(0u32, Scope::External),
+            NoteValue::from_raw(value),
+            AssetBase::zatoshi(),
+            rho,
+            RandomSeed::from_bytes([4; 32], &rho).unwrap(),
+            if ironwood { NoteVersion::V3 } else { NoteVersion::V2 },
+        )
+        .unwrap();
+        let (epk, enc) = if ironwood {
+            let e = IronwoodNoteEncryption::new(None, note, [0; 512]);
+            (IronwoodDomain::epk_bytes(e.epk()).0, e.encrypt_note_plaintext().as_ref().to_vec())
+        } else {
+            let e = OrchardNoteEncryption::new(None, note, [0; 512]);
+            (OrchardDomain::epk_bytes(e.epk()).0, e.encrypt_note_plaintext().as_ref().to_vec())
+        };
+        let cmx: ExtractedNoteCommitment = note.commitment().into();
+        let action = CompactOrchardAction {
+            nullifier: nullifier.to_vec(),
+            cmx: cmx.to_bytes().to_vec(),
+            ephemeral_key: epk.to_vec(),
+            ciphertext: enc[..52].to_vec(),
+        };
+        (action, note.nullifier(to).to_bytes())
+    }
+
+    fn compact_tx(
+        id: u8,
+        orchard: Vec<CompactOrchardAction>,
+        ironwood: Vec<CompactOrchardAction>,
+    ) -> CompactTx {
+        CompactTx {
+            index: id as u64,
+            hash: vec![id; 32],
+            actions: orchard,
+            ironwood_actions: ironwood,
+            ..Default::default()
+        }
+    }
+
+    /// With private details on, the actions of a transaction the account
+    /// spent in are kept for a later lookup, whichever pool it spent from,
+    /// but not its change nor anything of transactions it did not pay for.
+    /// With the setting off nothing is kept.
+    #[tokio::test]
+    async fn the_actions_to_look_up_privately_are_kept_when_the_setting_is_on() -> Result<()> {
+        use orchard::keys::{FullViewingKey, SpendingKey};
+        const START: u32 = 3_700_001;
+
+        for (name, mode) in [
+            ("pir_always", Some("always")),
+            ("pir_when_possible", Some("when_possible")),
+            ("pir_off", None),
+        ] {
+            let (pool, path) = wallet(name).await?;
+            let mut db = pool.acquire().await?;
+            if let Some(mode) = mode {
+                crate::db::put_prop(&mut db, MODE_PROP, mode).await?;
+            }
+            let (_, ours) = crate::db::orchard_receiving_keys(&mut db, 1, 0).await?.unwrap();
+            let ours = ours.unwrap();
+            let sk = SpendingKey::from_bytes([7; 32]).unwrap();
+            let other = FullViewingKey::from(&sk);
+
+            let mut unique = 0;
+            let mut dummy = || {
+                unique += 1;
+                [unique; 32]
+            };
+            let (received, nf) = action(true, dummy(), &ours, 5000);
+            let (received_orchard, nf_orchard) = action(false, dummy(), &ours, 7000);
+            let (paid, _) = action(true, nf, &other, 3000);
+            let (change, _) = action(true, dummy(), &ours, 1000);
+            let mut foreign = || action(true, dummy(), &other, 1).0;
+            let padding = foreign();
+            let migrated = foreign();
+
+            let txs = HashMap::from([
+                // Positions 0 to 2, the note received is the third.
+                (
+                    START,
+                    vec![
+                        compact_tx(1, vec![], vec![foreign()]),
+                        compact_tx(2, vec![received_orchard], vec![foreign(), received]),
+                    ],
+                ),
+                // 3 and 4 are someone else's, 5 to 7 the payment.
+                (
+                    START + 1,
+                    vec![
+                        compact_tx(3, vec![], vec![foreign(), foreign()]),
+                        compact_tx(4, vec![], vec![paid.clone(), change, padding.clone()]),
+                    ],
+                ),
+                // 8: paid from Orchard.
+                (
+                    START + 2,
+                    vec![compact_tx(
+                        5,
+                        vec![action(false, nf_orchard, &other, 1).0],
+                        vec![migrated.clone()],
+                    )],
+                ),
+            ]);
+            let mut client: Client = Box::new(Blocks {
+                script: VecDeque::from([Serve::Whole]),
+                txs,
+                asked: Default::default(),
+            });
+            let (progress, _rx_progress) = channel::<SyncProgress>(1024);
+            shielded_sync(
+                &Network::Main,
+                &pool,
+                &mut client,
+                &[(1, false)],
+                START,
+                START + 3,
+                START + 3,
+                None,
+                progress,
+                CancellationToken::new(),
+            )
+            .await?;
+            let notes: Vec<(u8, u32, u32, i64)> =
+                sqlx::query_as("SELECT pool, position, vout, value FROM notes ORDER BY pool, position")
+                    .fetch_all(&mut *db)
+                    .await?;
+            assert_eq!(notes, [(2, 0, 0, 7000), (3, 2, 1, 5000), (3, 6, 1, 1000)], "{name}");
+            let spends: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM spends").fetch_one(&mut *db).await?;
+            assert_eq!(spends, 2, "{name}");
+
+            let rows: Vec<(Vec<u8>, u32, u8, u32, i64, String, Vec<u8>)> = sqlx::query_as(
+                "SELECT t.txid, o.height, o.pool, o.vout, o.value, o.address, o.pir_data
+                FROM outputs o JOIN transactions t ON t.id_tx = o.tx ORDER BY o.height, o.vout",
+            )
+            .fetch_all(&mut *db)
+            .await?;
+            let kept = |txid: u8, height, vout, position, compact: &CompactOrchardAction| {
+                let action = PendingAction { position, compact: compact.clone() };
+                let data = action.to_bytes().unwrap();
+                (vec![txid; 32], height, 3, vout, 0, String::new(), data)
+            };
+            if mode.is_some() {
+                assert_eq!(
+                    rows,
+                    [
+                        kept(4, START + 1, 0, 5, &paid),
+                        kept(4, START + 1, 2, 7, &padding),
+                        kept(5, START + 2, 0, 8, &migrated),
+                    ],
+                    "{name}"
+                );
+            } else {
+                assert!(rows.is_empty(), "{name}");
+            }
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
     }
 
     #[tokio::test]

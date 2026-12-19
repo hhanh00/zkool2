@@ -17,6 +17,8 @@ use ::orchard::issuance::auth::{IssueValidatingKey, ZSASchnorr};
 use ::orchard::note::{AssetBase, AssetId};
 use zcash_trees::types::{Note, Transaction, WarpSyncMessage, UTXO};
 
+use super::ScanMessage;
+
 pub mod ironwood;
 pub mod orchard;
 pub mod sapling;
@@ -158,6 +160,16 @@ impl SubtreeRoots {
     }
 }
 
+/// What one pool's scan of a batch found of the wallet's. Transactions are
+/// named by height and index in the compact block.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// The notes received: height, transaction, output, account.
+    pub received: HashSet<(u32, u32, u32, u32)>,
+    /// Who spent a note where: height, transaction, account.
+    pub spent: HashSet<(u32, u32, u32)>,
+}
+
 #[derive(Debug)]
 pub struct Synchronizer<P: ShieldedProtocol> {
     pub hasher: P::Hasher,
@@ -167,7 +179,7 @@ pub struct Synchronizer<P: ShieldedProtocol> {
     pub position: u32,
     pub utxos: HashMap<Vec<u8>, UTXO>,
     pub tree_state: Edge,
-    pub tx_decrypted: Sender<WarpSyncMessage>,
+    pub tx_decrypted: Sender<ScanMessage>,
     pub timing: ScanTiming,
     /// Roots of completed subtrees, grafted in place of hashing them.
     pub subtree_roots: SubtreeRoots,
@@ -184,7 +196,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
         pool: u8,
         height: u32,
         accounts: &[(u32, bool)],
-        tx_decrypted: Sender<WarpSyncMessage>,
+        tx_decrypted: Sender<ScanMessage>,
         position: u32,
         tree_state: Edge,
     ) -> Result<Self> {
@@ -269,9 +281,16 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
         self.keys.is_empty()
     }
 
-    pub async fn add(&mut self, blocks: &[CompactBlock]) -> Result<()> {
+    /// Leaves in the tree so far, those waiting to be hashed included: the
+    /// position of the next output.
+    pub fn next_position(&self) -> u32 {
+        self.position + self.pending.len() as u32
+    }
+
+    pub async fn add(&mut self, blocks: &[CompactBlock]) -> Result<Found> {
+        let mut found = Found::default();
         if blocks.is_empty() {
-            return Ok(());
+            return Ok(found);
         }
         let started = std::time::Instant::now();
 
@@ -396,8 +415,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
         let mut note_iterator = notes.iter_mut();
         let mut note = note_iterator.next();
 
-        // Leaves in the tree so far, those waiting to be hashed included.
-        let mut position = self.position + self.pending.len() as u32;
+        let mut position = self.next_position();
         let mut height = 0;
         for cb in blocks.iter() {
             height = cb.height as u32;
@@ -426,13 +444,16 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                                 ..Transaction::default()
                             };
                             self.tx_decrypted
-                                .send(WarpSyncMessage::Transaction(transaction))
+                                .send(WarpSyncMessage::Transaction(transaction).into())
                                 .await
                                 .context("sending transaction")?;
 
+                            found
+                                .received
+                                .insert((dbn.height, dbn.ivtx, dbn.vout, dbn.account));
                             dbn.txid = tx.hash.clone();
                             self.tx_decrypted
-                                .send(WarpSyncMessage::Note(dbn.clone()))
+                                .send(WarpSyncMessage::Note(dbn.clone()).into())
                                 .await
                                 .context("sending note")?;
                             note = note_iterator.next();
@@ -518,7 +539,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                     height,
                     utxo.cmx.clone(),
                     utxo.witness.clone(),
-                ))
+                ).into())
                 .await
                 .context("sending witness")?;
         }
@@ -529,7 +550,7 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
             .collect::<Vec<_>>();
 
         for cb in blocks.iter() {
-            for vtx in cb.vtx.iter() {
+            for (ivtx, vtx) in cb.vtx.iter().enumerate() {
                 for sp in P::extract_inputs(vtx).iter() {
                     let nf = P::extract_nf(sp);
                     let nf = nf.as_slice();
@@ -538,6 +559,9 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                         key.extend_from_slice(nf);
 
                         if let Some(mut utxo) = self.utxos.remove(&key) {
+                            found
+                                .spent
+                                .insert((cb.height as u32, ivtx as u32, utxo.account));
                             utxo.txid = vtx.hash.clone();
                             let tx = Transaction {
                                 account: utxo.account,
@@ -547,11 +571,11 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
                                 ..Transaction::default()
                             };
                             self.tx_decrypted
-                                .send(WarpSyncMessage::Transaction(tx))
+                                .send(WarpSyncMessage::Transaction(tx).into())
                                 .await
                                 .context("sending transaction")?;
                             self.tx_decrypted
-                                .send(WarpSyncMessage::Spend(utxo))
+                                .send(WarpSyncMessage::Spend(utxo).into())
                                 .await
                                 .context("sending spend")?;
                         }
@@ -560,14 +584,14 @@ impl<P: ShieldedProtocol> Synchronizer<P> {
             }
         }
         self.tx_decrypted
-            .send(WarpSyncMessage::Checkpoint(accounts, self.pool, height))
+            .send(WarpSyncMessage::Checkpoint(accounts, self.pool, height).into())
             .await
             .context("sending checkpoint")?;
 
         self.timing.decrypt += decrypt;
         self.timing.tree += tree;
         self.timing.other += started.elapsed().saturating_sub(decrypt + tree);
-        Ok(())
+        Ok(found)
     }
 }
 
