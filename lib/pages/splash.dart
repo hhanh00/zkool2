@@ -105,6 +105,7 @@ class SplashPageState extends ConsumerState<SplashPage> {
     final savedId = int.tryParse(savedIdStr ?? "") ?? 0;
     ref.read(selectedAccountIdProvider.notifier).set(savedId);
     ref.invalidate(getAccountsProvider);
+    ref.invalidate(missingDetailsProvider);
     final accounts = await ref.read(getAccountsProvider.future);
     final account = accounts.firstWhereOrNull((a) => a.id == savedId);
     _restoredAccount = account?.id;

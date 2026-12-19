@@ -212,7 +212,7 @@ GoRouter router(bool disclaimerAccepted, bool recoveryMode, {String? initialLoca
                   }),
               GoRoute(path: 'plugins', builder: (context, state) => const PluginManagerPage()),
             ],
-            builder: (context, state) => SettingsPage()),
+            builder: (context, state) => SettingsPage(showDetails: state.uri.queryParameters["show"] == "details")),
         GoRoute(path: '/database_manager', builder: (context, state) => DatabaseManagerPage()),
         GoRoute(path: '/disclaimer', builder: (context, state) => DisclaimerPage()),
         GoRoute(path: '/chart', builder: (context, state) => ChartPage(account: state.accountId)),

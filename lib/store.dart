@@ -27,6 +27,8 @@ import 'package:zkool/src/rust/api/sweep.dart';
 import 'package:zkool/src/rust/api/sync.dart';
 import 'package:zkool/src/rust/api/voting_drive.dart';
 import 'package:zkool/src/rust/api/zsa.dart';
+import 'package:zkool/src/rust/details.dart';
+import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/vault.dart';
@@ -393,6 +395,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final syncInterval = (hasDb ? await getProp(key: "sync_interval", c: c) : null) ?? "30";
     final votingConfigUrl =
         (hasDb ? await getProp(key: "voting_config_url", c: c) : null) ?? "";
+    final privateDetails = hasDb ? await getPrivateDetails(c: c) : const PrivateDetails(mode: PirMode.off, server: "");
     // Fee per logical action, in zatoshis. Empty means automatic (ZIP 2009).
     final feePerAction = (hasDb ? await getProp(key: "fee_per_action", c: c) : null) ?? "";
     final blockExplorer = (hasDb ? await getProp(key: "block_explorer", c: c) : null) ?? defaultBlockExplorerFor(net);
@@ -444,6 +447,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
       paletteName: paletteName,
       darkMode: darkMode,
       votingConfigUrl: votingConfigUrl,
+      privateDetails: privateDetails,
       transactionTableMode: txTableMode,
       collapsePoolBalances: collapsePoolBalances,
       currency: currency,
@@ -549,6 +553,8 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "currency", value: settings.currency, c: c);
     await putProp(key: "collapse_pool_balances", value: settings.collapsePoolBalances.toString(), c: c);
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
+    final refused = await _savePrivateDetails(settings.privateDetails, c);
+    if (refused != null) settings = settings.copyWith(privateDetails: refused);
     coinContext.set(
       coin: c
           .setLwd(url: settings.lwd, serverType: settings.isLightNode ? 0 : 1)
@@ -561,6 +567,22 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
       settings.currency,
     );
     state = AsyncValue.data(settings);
+    // The setting and the transport are part of why details are missing.
+    ref.invalidate(missingDetailsProvider);
+  }
+
+  /// An address that can't be used is refused as a whole, and must not take
+  /// the other settings with it: returns the setting that stays.
+  Future<PrivateDetails?> _savePrivateDetails(PrivateDetails wanted, Coin c) async {
+    final stored = state.value?.privateDetails;
+    if (stored == null || wanted == stored) return null;
+    try {
+      await setPrivateDetails(settings: wanted, c: c);
+      return null;
+    } on AnyhowException catch (e) {
+      showSnackbar("Private transaction details were not changed: ${compactAnyhowError(e.message)}");
+      return stored;
+    }
   }
 }
 
@@ -642,6 +664,7 @@ sealed class AppSettings with _$AppSettings {
     required bool collapsePoolBalances,
     required String currency,
     required String votingConfigUrl,
+    @Default(PrivateDetails(mode: PirMode.off, server: "")) PrivateDetails privateDetails,
     required String marketInterval,
     required String marketStyle,
   }) = _AppSettings;
@@ -1058,10 +1081,14 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
         unawaited(Future(() async {
           try {
             await fetchTxDetails(accounts: accounts.map((a) => a.id).toList(), c: c);
-            if (ref.mounted) ref.invalidate(accountProvider);
           } on AnyhowException catch (e) {
             logger.e("Error fetching tx details: $e");
           }
+          // A pass that failed may have got some, and knows why it failed.
+          if (!ref.mounted) return;
+          ref.invalidate(accountProvider);
+          ref.invalidate(getTxDetailsProvider);
+          ref.invalidate(missingDetailsProvider);
         }));
 
         return;
@@ -1258,6 +1285,44 @@ class GetTxDetails extends _$GetTxDetails {
   Future<TxAccount> build(int id, int account) async {
     final c = coinContext.coin;
     return await getTxDetails(idTx: id, account: account, c: c);
+  }
+}
+
+/// Why transactions of [account] have no details, by transaction id.
+///
+/// Read again when a details pass or a public fetch ends and when the
+/// setting changes. Not when a sync brings transactions: the pass that
+/// follows is about to fetch theirs, and a warning that comes and goes with
+/// every payment would soon be ignored.
+@Riverpod(keepAlive: true)
+Future<Map<int, MissingReason>> missingDetails(Ref ref, int account) async {
+  final missing = await missingTxDetails(account: account, c: coinContext.coin);
+  return {for (final m in missing) m.idTx: m.reason};
+}
+
+/// The public fetch of details the user asked for; the state is whether one
+/// is running. Kept alive so that it finishes, and is not started twice, when
+/// the page that asked is left.
+@Riverpod(keepAlive: true)
+class PublicDetailsFetch extends _$PublicDetailsFetch {
+  @override
+  bool build(int account) => false;
+
+  /// Fetch the details of one transaction, or of every one that has none.
+  /// Returns how many it got; throws when it got none.
+  Future<int> run({int? idTx}) async {
+    if (state) return 0;
+    // Not the bare name: that is the account provider's function.
+    final account = this.account;
+    state = true;
+    try {
+      return await fetchTxDetailsPublicly(account: account, idTx: idTx, c: coinContext.coin);
+    } finally {
+      state = false;
+      ref.invalidate(missingDetailsProvider(account));
+      ref.invalidate(accountProvider(account));
+      ref.invalidate(getTxDetailsProvider);
+    }
   }
 }
 

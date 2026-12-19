@@ -1,0 +1,141 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:go_router/go_router.dart';
+
+import 'package:zkool/src/rust/details.dart';
+import 'package:zkool/store.dart';
+import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/attention_banner.dart';
+import 'package:zkool/widgets/error_display.dart';
+
+/// Why a transaction has no details, to follow a colon.
+String missingReasonText(MissingReason reason) => switch (reason) {
+      MissingReason_NotFetchedYet() => "not fetched yet",
+      MissingReason_Failed(:final error) => compactAnyhowError(error),
+      MissingReason_PublicOnly() => "only available with a public request",
+    };
+
+String _transactions(int n) => n == 1 ? "1 transaction" : "$n transactions";
+
+/// The folded banner's line.
+String missingDetailsSummary(int count) => "${_transactions(count)} without details";
+
+/// What the open banner says of [reasons]: how many transactions have no details,
+/// counted by reason. Failures that differ are counted together; each
+/// transaction shows its own.
+String missingDetailsText(Iterable<MissingReason> reasons) {
+  final errors = reasons.whereType<MissingReason_Failed>().map(missingReasonText).toSet();
+  final counts = <String, int>{};
+  for (final reason in reasons) {
+    final text = reason is MissingReason_Failed && errors.length > 1
+        ? "failed, for different reasons: see each transaction"
+        : missingReasonText(reason);
+    counts.update(text, (n) => n + 1, ifAbsent: () => 1);
+  }
+  final head = "${missingDetailsSummary(reasons.length)} (memo, recipient, fee)";
+  if (counts.length == 1) return "$head: ${counts.keys.single}";
+  return [head, for (final MapEntry(key: text, value: n) in counts.entries) "$n: $text"].join("\n");
+}
+
+/// Ask the wallet's server for what is missing, of the transaction [idTx] or
+/// of all [count], once the user agreed to what the server learns.
+Future<void> fetchDetailsPublicly(
+  BuildContext context,
+  WidgetRef ref, {
+  required int account,
+  required int count,
+  int? idTx,
+}) async {
+  // Outlives the page: the fetch goes on when it is left.
+  final fetch = ref.read(publicDetailsFetchProvider(account).notifier);
+  final server = ref.read(appSettingsProvider).requireValue.lwd;
+  final learns = count == 1
+      ? "It will see the transaction's id and can tell that it is yours."
+      : "It will see their ids and can tell that they belong to the same wallet.";
+  final confirmed = await confirmDialog(
+    context,
+    title: "Fetch publicly",
+    message: "Ask $server for the details of ${_transactions(count)}? $learns",
+    btnOkText: "Fetch",
+  );
+  if (!confirmed) return;
+  try {
+    final n = await fetch.run(idTx: idTx);
+    showSnackbar(n < count ? "Fetched the details of $n of $count transactions" : "Fetched the details of ${_transactions(n)}");
+  } on AnyhowException catch (e) {
+    if (context.mounted) {
+      await showException(context, e.message);
+    } else {
+      showSnackbar("Details not fetched: ${compactAnyhowError(e.message)}");
+    }
+  }
+}
+
+/// Warns on the account page that transactions have no details, whatever the
+/// cause and the setting. Shows nothing when they all have them. One line
+/// until it is tapped: it is pinned above the transactions and would take
+/// their room; the reasons and the actions are in the open one.
+class MissingDetailsBanner extends ConsumerStatefulWidget {
+  final int account;
+
+  /// The transactions the page lists: one that was deleted or rewound since
+  /// the last pass is not counted.
+  final Iterable<int> listed;
+
+  const MissingDetailsBanner({required this.account, required this.listed, super.key});
+
+  @override
+  ConsumerState<MissingDetailsBanner> createState() => _MissingDetailsBannerState();
+}
+
+class _MissingDetailsBannerState extends ConsumerState<MissingDetailsBanner> {
+  bool _expanded = false;
+
+  void _toggle() => setState(() => _expanded = !_expanded);
+
+  @override
+  Widget build(BuildContext context) {
+    final account = widget.account;
+    final missing = ref.watch(missingDetailsProvider(account)).value ?? const {};
+    final reasons = widget.listed.map((id) => missing[id]).nonNulls.toList();
+    if (reasons.isEmpty) return const SizedBox.shrink();
+    if (!_expanded) return AttentionBanner(missingDetailsSummary(reasons.length), onToggle: _toggle);
+    final settings = ref.watch(appSettingsProvider).value;
+    // The setting is only there on Mainnet.
+    final hasSetting = settings?.net == "mainnet";
+    return AttentionBanner(
+      missingDetailsText(reasons),
+      expanded: true,
+      onToggle: _toggle,
+      secondary: hasSetting ? "Change setting" : null,
+      onSecondary: () => GoRouter.of(context).push("/settings?show=details"),
+      action: settings?.offline ?? true ? null : "Fetch all publicly",
+      actionBelow: true,
+      busy: ref.watch(publicDetailsFetchProvider(account)),
+      onPressed: () => fetchDetailsPublicly(context, ref, account: account, count: reasons.length),
+    );
+  }
+}
+
+/// The same for one transaction, on its page.
+class MissingDetailsNotice extends ConsumerWidget {
+  final int account;
+  final int idTx;
+
+  const MissingDetailsNotice({required this.account, required this.idTx, super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reason = ref.watch(missingDetailsProvider(account)).value?[idTx];
+    if (reason == null) return const SizedBox.shrink();
+    final settings = ref.watch(appSettingsProvider).value;
+    return AttentionBanner(
+      "Details not fetched (memo, recipient, fee): ${missingReasonText(reason)}",
+      action: settings?.offline ?? true ? null : "Fetch publicly",
+      actionBelow: true,
+      busy: ref.watch(publicDetailsFetchProvider(account)),
+      onPressed: () => fetchDetailsPublicly(context, ref, account: account, count: 1, idTx: idTx),
+    );
+  }
+}

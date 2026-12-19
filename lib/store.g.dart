@@ -609,7 +609,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'cfe71fa7151a88f8a98025badd679cda6c5425b8';
+    r'3e5ba9873fcb451e3c03075737ac143cddc06a68';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -887,7 +887,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'57b105f5d2a002495fd8ea183d13b40ab4a55c20';
+    r'37c045b44f3b0c365f412925e2488640d0d841e5';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();
@@ -1053,6 +1053,233 @@ abstract class _$GetTxDetails extends $AsyncNotifier<TxAccount> {
         () => build(
               _$args.$1,
               _$args.$2,
+            ));
+  }
+}
+
+/// Why transactions of [account] have no details, by transaction id.
+///
+/// Read again when a details pass or a public fetch ends and when the
+/// setting changes. Not when a sync brings transactions: the pass that
+/// follows is about to fetch theirs, and a warning that comes and goes with
+/// every payment would soon be ignored.
+
+@ProviderFor(missingDetails)
+final missingDetailsProvider = MissingDetailsFamily._();
+
+/// Why transactions of [account] have no details, by transaction id.
+///
+/// Read again when a details pass or a public fetch ends and when the
+/// setting changes. Not when a sync brings transactions: the pass that
+/// follows is about to fetch theirs, and a warning that comes and goes with
+/// every payment would soon be ignored.
+
+final class MissingDetailsProvider extends $FunctionalProvider<
+        AsyncValue<Map<int, MissingReason>>,
+        Map<int, MissingReason>,
+        FutureOr<Map<int, MissingReason>>>
+    with
+        $FutureModifier<Map<int, MissingReason>>,
+        $FutureProvider<Map<int, MissingReason>> {
+  /// Why transactions of [account] have no details, by transaction id.
+  ///
+  /// Read again when a details pass or a public fetch ends and when the
+  /// setting changes. Not when a sync brings transactions: the pass that
+  /// follows is about to fetch theirs, and a warning that comes and goes with
+  /// every payment would soon be ignored.
+  MissingDetailsProvider._(
+      {required MissingDetailsFamily super.from, required int super.argument})
+      : super(
+          retry: null,
+          name: r'missingDetailsProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$missingDetailsHash();
+
+  @override
+  String toString() {
+    return r'missingDetailsProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<Map<int, MissingReason>> $createElement(
+          $ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Map<int, MissingReason>> create(Ref ref) {
+    final argument = this.argument as int;
+    return missingDetails(
+      ref,
+      argument,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is MissingDetailsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$missingDetailsHash() => r'ac5f5b49dc2d7534dd9ffcfed1d9a108e306c6e1';
+
+/// Why transactions of [account] have no details, by transaction id.
+///
+/// Read again when a details pass or a public fetch ends and when the
+/// setting changes. Not when a sync brings transactions: the pass that
+/// follows is about to fetch theirs, and a warning that comes and goes with
+/// every payment would soon be ignored.
+
+final class MissingDetailsFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<Map<int, MissingReason>>, int> {
+  MissingDetailsFamily._()
+      : super(
+          retry: null,
+          name: r'missingDetailsProvider',
+          dependencies: null,
+          $allTransitiveDependencies: null,
+          isAutoDispose: false,
+        );
+
+  /// Why transactions of [account] have no details, by transaction id.
+  ///
+  /// Read again when a details pass or a public fetch ends and when the
+  /// setting changes. Not when a sync brings transactions: the pass that
+  /// follows is about to fetch theirs, and a warning that comes and goes with
+  /// every payment would soon be ignored.
+
+  MissingDetailsProvider call(
+    int account,
+  ) =>
+      MissingDetailsProvider._(argument: account, from: this);
+
+  @override
+  String toString() => r'missingDetailsProvider';
+}
+
+/// The public fetch of details the user asked for; the state is whether one
+/// is running. Kept alive so that it finishes, and is not started twice, when
+/// the page that asked is left.
+
+@ProviderFor(PublicDetailsFetch)
+final publicDetailsFetchProvider = PublicDetailsFetchFamily._();
+
+/// The public fetch of details the user asked for; the state is whether one
+/// is running. Kept alive so that it finishes, and is not started twice, when
+/// the page that asked is left.
+final class PublicDetailsFetchProvider
+    extends $NotifierProvider<PublicDetailsFetch, bool> {
+  /// The public fetch of details the user asked for; the state is whether one
+  /// is running. Kept alive so that it finishes, and is not started twice, when
+  /// the page that asked is left.
+  PublicDetailsFetchProvider._(
+      {required PublicDetailsFetchFamily super.from,
+      required int super.argument})
+      : super(
+          retry: null,
+          name: r'publicDetailsFetchProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$publicDetailsFetchHash();
+
+  @override
+  String toString() {
+    return r'publicDetailsFetchProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  PublicDetailsFetch create() => PublicDetailsFetch();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PublicDetailsFetchProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$publicDetailsFetchHash() =>
+    r'980b306e85d6cb676f40df9a4d7037708442b6e0';
+
+/// The public fetch of details the user asked for; the state is whether one
+/// is running. Kept alive so that it finishes, and is not started twice, when
+/// the page that asked is left.
+
+final class PublicDetailsFetchFamily extends $Family
+    with $ClassFamilyOverride<PublicDetailsFetch, bool, bool, bool, int> {
+  PublicDetailsFetchFamily._()
+      : super(
+          retry: null,
+          name: r'publicDetailsFetchProvider',
+          dependencies: null,
+          $allTransitiveDependencies: null,
+          isAutoDispose: false,
+        );
+
+  /// The public fetch of details the user asked for; the state is whether one
+  /// is running. Kept alive so that it finishes, and is not started twice, when
+  /// the page that asked is left.
+
+  PublicDetailsFetchProvider call(
+    int account,
+  ) =>
+      PublicDetailsFetchProvider._(argument: account, from: this);
+
+  @override
+  String toString() => r'publicDetailsFetchProvider';
+}
+
+/// The public fetch of details the user asked for; the state is whether one
+/// is running. Kept alive so that it finishes, and is not started twice, when
+/// the page that asked is left.
+
+abstract class _$PublicDetailsFetch extends $Notifier<bool> {
+  late final _$args = ref.$arg as int;
+  int get account => _$args;
+
+  bool build(
+    int account,
+  );
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<bool, bool>, bool, Object?, Object?>;
+    return element.handleCreate(
+        ref,
+        () => build(
+              _$args,
             ));
   }
 }

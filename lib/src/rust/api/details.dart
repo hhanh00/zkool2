@@ -41,6 +41,12 @@ Future<void> setPrivateDetails(
     RustLib.instance.api
         .crateApiDetailsSetPrivateDetails(settings: settings, c: c);
 
+/// What is wrong with the address of a private details server, for the
+/// settings page to show while it is typed. Empty is the default server.
+String? privateDetailsServerError({required String server}) =>
+    RustLib.instance.api
+        .crateApiDetailsPrivateDetailsServerError(server: server);
+
 /// A transaction without details, and why.
 class MissingDetails {
   final int idTx;

@@ -1,0 +1,550 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_form_builder/flutter_form_builder.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:zkool/pages/account.dart';
+import 'package:zkool/pages/tx_view.dart';
+import 'package:zkool/router.dart';
+import 'package:zkool/settings.dart';
+import 'package:zkool/src/rust/api/account.dart';
+import 'package:zkool/src/rust/api/coin.dart';
+import 'package:zkool/src/rust/api/details.dart';
+import 'package:zkool/src/rust/api/sapling.dart';
+import 'package:zkool/src/rust/api/sync.dart';
+import 'package:zkool/src/rust/details.dart';
+import 'package:zkool/src/rust/frb_generated.dart';
+import 'package:zkool/src/rust/net/pir.dart';
+import 'package:zkool/store.dart';
+import 'package:zkool/widgets/missing_details.dart';
+
+import 'platform_fakes.dart';
+
+// How the user learns that transactions have no details, and decides how
+// they are fetched (#1769): the setting, the banner on the account page and
+// the notice on the transaction page.
+
+class _FakeCoin implements Coin {
+  @override
+  Coin setLwd({required int serverType, required String url}) => this;
+  @override
+  Coin setTransport({required int transport}) => this;
+  @override
+  Coin setProxy({required String proxy}) => this;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Api implements RustLibApi {
+  Map<int, MissingReason> missing = {};
+  PrivateDetails stored = const PrivateDetails(mode: PirMode.off, server: '');
+  final props = <String, String>{};
+  final publicFetches = <(int, int?)>[];
+
+  /// Holds the public fetch until completed; its error is the fetch's.
+  Completer<void>? gate;
+  final passes = <List<int>>[];
+  Object? passError;
+  late StreamController<SyncEvent> sync;
+
+  @override
+  Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
+
+  @override
+  SaplingParamsStatus crateApiSaplingCheckSaplingParams() => const SaplingParamsStatus(downloaded: true);
+
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
+  @override
+  Future<bool> crateApiZsaIsZsaAvailable({required Coin c}) async => false;
+
+  @override
+  Future<int> crateApiNetworkGetCurrentHeight({required Coin c}) async => 200;
+
+  @override
+  Future<void> crateApiDbPutProp({required String key, required String value, required Coin c}) async => props[key] = value;
+
+  @override
+  String? crateApiDetailsPrivateDetailsServerError({required String server}) =>
+      server.isEmpty || server.startsWith('https://') ? null : 'the server address must start with https://';
+
+  @override
+  Future<void> crateApiDetailsSetPrivateDetails({required PrivateDetails settings, required Coin c}) async {
+    final error = crateApiDetailsPrivateDetailsServerError(server: settings.server);
+    if (error != null) throw AnyhowException(error);
+    stored = settings;
+  }
+
+  @override
+  Future<List<MissingDetails>> crateApiDetailsMissingTxDetails({required int account, required Coin c}) async =>
+      [for (final MapEntry(key: id, value: reason) in missing.entries) MissingDetails(idTx: id, reason: reason)];
+
+  @override
+  Future<int> crateApiDetailsFetchTxDetailsPublicly({required int account, int? idTx, required Coin c}) async {
+    publicFetches.add((account, idTx));
+    await gate?.future;
+    final before = missing.length;
+    missing = idTx == null ? {} : ({...missing}..remove(idTx));
+    return before - missing.length;
+  }
+
+  @override
+  Future<void> crateApiDetailsFetchTxDetails({required List<int> accounts, required Coin c}) async {
+    passes.add(accounts);
+    await gate?.future;
+    if (passError case final e?) throw e;
+  }
+
+  @override
+  Stream<SyncEvent> crateApiSyncSynchronize({
+    required List<int> accounts,
+    required int currentHeight,
+    required int checkpointAge,
+    required bool fast,
+    required Coin c,
+  }) =>
+      (sync = StreamController<SyncEvent>()).stream;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Unlocked extends Lifecycle {
+  @override
+  Future<bool> build() async => false;
+}
+
+AppSettings _draft({
+  String net = 'mainnet',
+  bool offline = false,
+  int transport = 0,
+  String lwd = 'https://zec.rocks',
+  PrivateDetails details = const PrivateDetails(mode: PirMode.off, server: ''),
+}) =>
+    AppSettings(
+      dbName: 'zkool',
+      net: net,
+      isLightNode: true,
+      lwd: lwd,
+      blockExplorer: '',
+      syncInterval: '0',
+      feePerAction: '',
+      transport: transport,
+      proxy: '',
+      coingecko: '',
+      recovery: false,
+      needPin: false,
+      pinUnlockedAt: DateTime(2026),
+      offline: offline,
+      getFx: false,
+      qrSettings: QRSettings(enabled: false, size: 100, ecLevel: 0, delay: 0, repair: 0),
+      vault: false,
+      expertMode: false,
+      paletteName: 'blue',
+      darkMode: false,
+      transactionTableMode: false,
+      collapsePoolBalances: true,
+      currency: 'usd',
+      votingConfigUrl: '',
+      privateDetails: details,
+      marketInterval: '1d',
+      marketStyle: 'candles',
+    );
+
+class _Settings extends AppSettingsNotifier {
+  final AppSettings settings;
+  _Settings(this.settings);
+  @override
+  Future<AppSettings> build() async => settings;
+}
+
+Account _account() => Account(
+      coin: 0,
+      id: 1,
+      name: 'account',
+      aindex: 0,
+      dindex: 0,
+      useInternal: true,
+      birth: 100,
+      folder: const Folder(id: 0, name: ''),
+      position: 0,
+      hidden: false,
+      saved: true,
+      enabled: true,
+      internal: false,
+      incomingOnly: false,
+      fixedInternalChange: false,
+      frost: false,
+      hw: 0,
+      height: 100,
+      time: 0,
+      balance: BigInt.zero,
+    );
+
+Tx _tx(int id) => Tx(
+      id: id,
+      account: 1,
+      txid: Uint8List(32)..[0] = id,
+      height: 100,
+      time: 1700000000,
+      value: PlatformInt64Util.from(1000),
+      fee: PlatformInt64Util.from(0),
+      zsaValue: PlatformInt64Util.from(0),
+      assetDisplay: 'ZEC',
+      isUserMemo: false,
+    );
+
+const _notYet = MissingReason.notFetchedYet();
+const _publicOnly = MissingReason.publicOnly();
+MissingReason _failed(String error) => MissingReason.failed(error: error);
+
+void main() {
+  final api = _Api();
+  setUpAll(() {
+    RustLib.initMock(api: api);
+    silenceRiveHeaders();
+    PathProviderPlatform.instance = FakePathProvider(Directory.systemTemp.createTempSync('zkool-details'));
+    PackageInfo.setMockInitialValues(
+      appName: 'zkool',
+      packageName: 'zkool',
+      version: '0.0.0',
+      buildNumber: '0',
+      buildSignature: '',
+      installerStore: null,
+    );
+  });
+  tearDownAll(RustLib.dispose);
+  setUp(() {
+    coinContext.set(coin: _FakeCoin());
+    useInMemoryPrefs({});
+    api
+      ..missing = {}
+      ..stored = const PrivateDetails(mode: PirMode.off, server: '')
+      ..gate = null
+      ..passError = null;
+    api.props.clear();
+    api.publicFetches.clear();
+    api.passes.clear();
+  });
+
+  ProviderContainer container(AppSettings settings, {List<int> transactions = const [1, 2, 3]}) {
+    final account = _account();
+    final c = ProviderContainer(overrides: [
+      lifecycleProvider.overrideWith(_Unlocked.new),
+      appSettingsProvider.overrideWith(() => _Settings(settings)),
+      getAccountsProvider.overrideWith((ref) async => [account]),
+      getCategoriesProvider.overrideWith((ref) async => []),
+      ironwoodActiveProvider.overrideWith((ref) async => true),
+      accountSpendPoolsProvider.overrideWith((ref, id) async => 15),
+      currentFeePerActionProvider.overrideWith((ref) async => BigInt.from(5000)),
+      syncStateAccountProvider.overrideWith(_NoSync.new),
+      accountProvider.overrideWith((ref, id) async => AccountData(
+            account: account,
+            pool: 15,
+            balance: PoolBalance(field0: Uint64List(4)),
+            transactions: transactions.map(_tx).toList(),
+            memos: const [],
+            notes: const [],
+            zsas: const [],
+          )),
+      getTxDetailsProvider.overrideWith(_Details.new),
+    ]);
+    addTearDown(c.dispose);
+    return c;
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<GoRouter> open(WidgetTester tester, ProviderContainer c, String location) async {
+    await tester.binding.setSurfaceSize(const Size(400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final router = GoRouter(navigatorKey: navigatorKey, observers: [routeObserver], initialLocation: location, routes: [
+      GoRoute(path: '/account', builder: (context, state) => const AccountViewPage(account: 1)),
+      GoRoute(path: '/tx', builder: (context, state) => const TxViewPage(2, account: 1)),
+      GoRoute(
+        path: '/settings',
+        builder: (context, state) => SettingsPage(showDetails: state.uri.queryParameters['show'] == 'details'),
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await settle(tester);
+    return router;
+  }
+
+  Finder field(String name) => find.byWidgetPredicate((w) => w is FormBuilderTextField && w.name == name, skipOffstage: false);
+  Future<void> unfold(WidgetTester tester) async {
+    await tester.tap(find.textContaining('without details'));
+    await settle(tester);
+  }
+
+  final server = field('private_details_server');
+  Finder mode(String label) => find.text(label, skipOffstage: false);
+  SegmentedButton<PirMode> modes(WidgetTester tester) =>
+      tester.widget(find.byType(SegmentedButton<PirMode>, skipOffstage: false));
+
+  group('the banner text', () {
+    test('one reason shares the line', () {
+      expect(missingDetailsText([_notYet]), '1 transaction without details (memo, recipient, fee): not fetched yet');
+      expect(missingDetailsText([_failed('busy'), _failed('busy')]),
+          '2 transactions without details (memo, recipient, fee): busy');
+    });
+
+    test('several are counted one by one', () {
+      expect(
+          missingDetailsText([_publicOnly, _failed('busy'), _publicOnly]),
+          '3 transactions without details (memo, recipient, fee)\n'
+          '2: only available with a public request\n'
+          '1: busy');
+    });
+
+    test('failures that differ are counted together', () {
+      final text = missingDetailsText([_failed('a'), _failed('b'), _notYet]);
+      expect(text, contains('2: failed, for different reasons'));
+      expect(text, contains('1: not fetched yet'));
+    });
+  });
+
+  group('the account page', () {
+    testWidgets('has no banner when nothing is missing', (tester) async {
+      await open(tester, container(_draft()), '/account');
+      expect(find.textContaining('Transaction History'), findsOneWidget);
+      expect(find.textContaining('without details'), findsNothing);
+    });
+
+    testWidgets('warns with the setting off too, about the transactions it lists', (tester) async {
+      api.missing = {1: _notYet, 3: _notYet, 9: _notYet};
+      await open(tester, container(_draft()), '/account');
+      expect(find.textContaining('2 transactions without details'), findsOneWidget, reason: 'transaction 9 is gone');
+    });
+
+    testWidgets('fetches all publicly after one confirmation', (tester) async {
+      api.missing = {1: _publicOnly, 2: _failed('busy')};
+      api.gate = Completer();
+      await open(tester, container(_draft()), '/account');
+      await unfold(tester);
+
+      await tester.tap(find.text('Fetch all publicly'));
+      await settle(tester);
+      expect(find.textContaining('Ask https://zec.rocks for the details of 2 transactions?'), findsOneWidget);
+      expect(find.textContaining('belong to the same wallet'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(api.publicFetches, isEmpty);
+
+      await tester.tap(find.text('Fetch all publicly'));
+      await settle(tester);
+      await tester.tap(find.text('Fetch'));
+      await settle(tester);
+      expect(api.publicFetches, [(1, null)]);
+      expect(find.text('Fetch all publicly'), findsNothing, reason: 'the button waits for the fetch');
+
+      api.gate!.complete();
+      await settle(tester);
+      expect(find.textContaining('without details'), findsNothing);
+      expect(find.text('Fetched the details of 2 transactions'), findsOneWidget);
+    });
+
+    testWidgets('a fetch that fails says so and keeps the banner', (tester) async {
+      api.missing = {1: _notYet};
+      api.gate = Completer();
+      await open(tester, container(_draft()), '/account');
+      await unfold(tester);
+      await tester.tap(find.text('Fetch all publicly'));
+      await settle(tester);
+      await tester.tap(find.text('Fetch'));
+      await settle(tester);
+      api.gate!.completeError(AnyhowException('server down'));
+      await settle(tester);
+      expect(find.textContaining('server down'), findsOneWidget);
+      expect(find.text('Fetch all publicly'), findsOneWidget);
+    });
+
+    testWidgets('offline, the banner has no button', (tester) async {
+      api.missing = {1: _notYet};
+      await open(tester, container(_draft(offline: true)), '/account');
+      await unfold(tester);
+      expect(find.textContaining('not fetched yet'), findsOneWidget);
+      expect(find.text('Fetch all publicly'), findsNothing);
+    });
+
+    testWidgets('the banner is one line until it is tapped, and folds back', (tester) async {
+      api.missing = {1: _publicOnly, 2: _failed('busy')};
+      await open(tester, container(_draft()), '/account');
+      expect(find.text('2 transactions without details'), findsOneWidget);
+      expect(find.textContaining('busy'), findsNothing);
+      expect(find.text('Fetch all publicly'), findsNothing);
+
+      await unfold(tester);
+      expect(find.textContaining('1: only available with a public request\n1: busy'), findsOneWidget);
+      expect(find.text('Fetch all publicly'), findsOneWidget);
+
+      await unfold(tester);
+      expect(find.text('2 transactions without details'), findsOneWidget);
+      expect(find.text('Fetch all publicly'), findsNothing);
+    });
+
+    testWidgets('the banner leads to the setting', (tester) async {
+      api.missing = {1: _publicOnly};
+      await open(tester, container(_draft()), '/account');
+      await unfold(tester);
+      await tester.tap(find.text('Change setting'));
+      await settle(tester);
+      expect(find.text('Private transaction details').hitTestable(), findsOneWidget, reason: 'scrolled into view');
+    });
+
+    testWidgets('it does not away from Mainnet, where there is no setting', (tester) async {
+      api.missing = {1: _notYet};
+      await open(tester, container(_draft(net: 'testnet')), '/account');
+      await unfold(tester);
+      expect(find.text('Fetch all publicly'), findsOneWidget);
+      expect(find.text('Change setting'), findsNothing);
+    });
+  });
+
+  testWidgets('the transaction page gives the reason and fetches that one', (tester) async {
+    api.missing = {1: _publicOnly, 2: _failed('the private details server is busy')};
+    await open(tester, container(_draft()), '/tx');
+    expect(find.textContaining('Details not fetched (memo, recipient, fee): the private details server is busy'), findsOneWidget);
+
+    await tester.tap(find.text('Fetch publicly'));
+    await settle(tester);
+    expect(find.textContaining('for the details of 1 transaction? It will see the transaction\'s id'), findsOneWidget);
+    await tester.tap(find.text('Fetch'));
+    await settle(tester);
+    expect(api.publicFetches, [(1, 2)]);
+    expect(find.textContaining('Details not fetched'), findsNothing);
+    expect(api.missing.keys, [1], reason: 'the other one is left alone');
+  });
+
+  group('the setting', () {
+    testWidgets('saves the mode and the server when the page is left', (tester) async {
+      final router = await open(tester, container(_draft()), '/account');
+      unawaited(router.push('/settings?show=details'));
+      await settle(tester);
+      expect(server, findsNothing, reason: 'no server to name while off');
+
+      await tester.tap(mode('Always'));
+      await settle(tester);
+      expect(server, findsOneWidget);
+      await tester.enterText(server, 'https://pir.example');
+      await settle(tester);
+      expect(api.stored.mode, PirMode.off, reason: 'saved on leaving, like every setting');
+      router.pop();
+      await settle(tester);
+      expect(api.stored, const PrivateDetails(mode: PirMode.always, server: 'https://pir.example'));
+    });
+
+    testWidgets('an address that cannot be used is flagged, then refused without losing the rest', (tester) async {
+      final c = container(_draft(details: const PrivateDetails(mode: PirMode.whenPossible, server: '')));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings?show=details'));
+      await settle(tester);
+      await tester.enterText(server, 'http://pir.example');
+      await settle(tester);
+      expect(find.text('the server address must start with https://'), findsOneWidget);
+      await tester.enterText(field('autosync'), '77');
+      router.pop();
+      await settle(tester);
+
+      expect(find.textContaining('Private transaction details were not changed'), findsOneWidget);
+      expect(api.props['sync_interval'], '77');
+      final settings = c.read(appSettingsProvider).requireValue;
+      expect(settings.syncInterval, '77');
+      expect(settings.privateDetails, const PrivateDetails(mode: PirMode.whenPossible, server: ''));
+    });
+
+    testWidgets('can be turned off over an address that would be refused', (tester) async {
+      final c = container(_draft(details: const PrivateDetails(mode: PirMode.always, server: '')));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings?show=details'));
+      await settle(tester);
+      await tester.enterText(server, 'nonsense');
+      await settle(tester);
+      await tester.tap(mode('Off'));
+      await settle(tester);
+      router.pop();
+      await settle(tester);
+      expect(c.read(appSettingsProvider).requireValue.privateDetails.mode, PirMode.off);
+      expect(api.stored.mode, PirMode.off);
+    });
+
+    testWidgets('is greyed out with Nym, by transport or by server address', (tester) async {
+      const details = PrivateDetails(mode: PirMode.always, server: '');
+      for (final draft in [_draft(transport: 2, details: details), _draft(lwd: 'nym://a.b@c', details: details)]) {
+        await open(tester, container(draft), '/settings');
+        expect(modes(tester).onSelectionChanged, isNull);
+        expect(modes(tester).selected, {PirMode.always}, reason: 'it applies again without Nym');
+        expect(find.textContaining('Not used with Nym', skipOffstage: false), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('is only there on Mainnet', (tester) async {
+      await open(tester, container(_draft(net: 'testnet')), '/settings');
+      expect(find.text('Private transaction details', skipOffstage: false), findsNothing);
+    });
+  });
+
+  // A banner that came with every payment and went a few seconds later would
+  // be noise: it waits for the pass that follows the sync.
+  test('what is missing is read again when the pass after a sync ends, even one that failed', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final c = container(_draft());
+    await c.read(appSettingsProvider.future);
+    expect(await c.read(missingDetailsProvider(1).future), isEmpty);
+
+    api.missing = {4: _failed('server down')};
+    api.gate = Completer();
+    api.passError = AnyhowException('server down');
+    final sync = c.read(synchronizerProvider.notifier).startSynchronize([_account()], currentHeight: 200);
+    await Future<void>.delayed(Duration.zero);
+    unawaited(api.sync.close());
+    await sync;
+    await Future<void>.delayed(Duration.zero);
+    expect(api.passes, [
+      [1],
+    ]);
+    expect(await c.read(missingDetailsProvider(1).future), isEmpty, reason: 'the pass is still running');
+
+    api.gate!.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(await c.read(missingDetailsProvider(1).future), api.missing);
+  });
+}
+
+class _NoSync extends SyncStateAccount {
+  @override
+  Future<SyncProgressAccount?> build(int accountId) async =>
+      SyncProgressAccount(account: _account(), start: 100, end: 100, height: 100, time: 0);
+}
+
+class _Details extends GetTxDetails {
+  @override
+  Future<TxAccount> build(int id, int account) async => TxAccount(
+        id: id,
+        account: account,
+        txid: Uint8List(32),
+        height: 100,
+        time: 1700000000,
+        notes: const [],
+        spends: const [],
+        outputs: const [],
+        memos: const [],
+      );
+}

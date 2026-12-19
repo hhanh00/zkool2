@@ -10,6 +10,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/transaction.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/missing_details.dart';
 import 'package:zkool/widgets/plugin_memo_view.dart';
 
 class TxViewPage extends ConsumerStatefulWidget {
@@ -218,6 +219,7 @@ class TxViewPageState extends ConsumerState<TxViewPage> with RouteAware {
     final currency = settings?.currency;
 
     return [
+      MissingDetailsNotice(account: widget.account, idTx: txd.id),
       ListTile(
         title: Text("Transaction ID"),
         subtitle: CopyableText(txIdToString(txd.txid)),

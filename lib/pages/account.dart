@@ -26,8 +26,10 @@ import 'package:zkool/src/rust/api/transaction.dart';
 import 'package:zkool/src/rust/api/zsa.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/attention_banner.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/exchange_rate.dart';
+import 'package:zkool/widgets/missing_details.dart';
 import 'package:zkool/widgets/plugin_memo_view.dart';
 import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/widgets/theme.dart';
@@ -267,24 +269,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
   List<Widget> _attentionBanners(BuildContext context, AccountData account, List<BigInt> b, bool ironwoodActive, bool migrate) {
     final fp = account.frostParams;
     final t = Theme.of(context);
-    Widget banner(String text, String? action, VoidCallback onPressed) => Card(
-          color: t.colorScheme.errorContainer,
-          margin: const EdgeInsets.fromLTRB(0, 8, 0, 8),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: Row(
-              children: [
-                Icon(Icons.warning_amber, color: t.colorScheme.onErrorContainer),
-                Gap(12),
-                Expanded(child: Text(text, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onErrorContainer))),
-                if (action != null) ...[
-                  Gap(12),
-                  FilledButton(onPressed: onPressed, child: Text(action)),
-                ],
-              ],
-            ),
-          ),
-        );
+    Widget banner(String text, String? action, VoidCallback onPressed) => AttentionBanner(text, action: action, onPressed: onPressed);
     if (account.account.incomingOnly) {
       return [
         Card(
@@ -502,6 +487,10 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                             color: Theme.of(context).colorScheme.surface,
                             child: Column(children: [
                               ..._attentionBanners(context, account, b, ironwoodActive, migrate),
+                              MissingDetailsBanner(
+                                account: widget.account,
+                                listed: account.transactions.map((tx) => tx.id),
+                              ),
                               if (syncing) ...[
                                 Row(children: [
                                   Expanded(child: HeroProgressWidget(account.account)),

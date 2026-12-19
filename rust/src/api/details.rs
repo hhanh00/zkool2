@@ -65,3 +65,15 @@ pub async fn get_private_details(c: &Coin) -> Result<PrivateDetails> {
 pub async fn set_private_details(settings: PrivateDetails, c: &Coin) -> Result<()> {
     crate::details::set_private_details(c, settings.mode, &settings.server).await
 }
+
+/// What is wrong with the address of a private details server, for the
+/// settings page to show while it is typed. Empty is the default server.
+#[cfg_attr(feature = "flutter", frb(sync))]
+pub fn private_details_server_error(server: &str) -> Option<String> {
+    let server = server.trim();
+    if server.is_empty() {
+        return None;
+    }
+    let checked = crate::net::pir::check_server_url(server);
+    checked.err().map(|e| e.to_string())
+}

@@ -15,9 +15,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:zkool/router.dart';
 import 'package:zkool/src/rust/api/network.dart' show isValidNymUrl;
+import 'package:zkool/src/rust/api/details.dart';
 import 'package:zkool/src/rust/api/init.dart';
 import 'package:zkool/src/rust/api/sapling.dart';
 import 'package:zkool/src/rust/api/account.dart';
+import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
@@ -26,7 +28,9 @@ import 'package:zkool/vault.dart';
 import 'package:zkool/main.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  /// Opens at the private transaction details.
+  final bool showDetails;
+  const SettingsPage({this.showDetails = false, super.key});
 
   @override
   ConsumerState<SettingsPage> createState() => SettingsPageState();
@@ -58,6 +62,7 @@ class SettingsPageState extends ConsumerState<SettingsPage> with RouteAware {
     if (settings == null) return blank(context);
     return SettingsForm(
       settings!,
+      showDetails: widget.showDetails,
       // Keep a snapshot of the latest edits; the changes are applied only
       // when leaving this page (see didPop), matching the sub-page pattern.
       onChanged: (settings) => this.settings = settings,
@@ -89,7 +94,8 @@ class SettingsPageState extends ConsumerState<SettingsPage> with RouteAware {
 class SettingsForm extends ConsumerStatefulWidget {
   final void Function(AppSettings) onChanged;
   final AppSettings settings; // original settings
-  const SettingsForm(this.settings, {super.key, required this.onChanged});
+  final bool showDetails;
+  const SettingsForm(this.settings, {super.key, this.showDetails = false, required this.onChanged});
   @override
   ConsumerState<SettingsForm> createState() => SettingsFormState();
 }
@@ -102,10 +108,17 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   String versionString = "";
   bool saplingDownloaded = false;
   bool saplingDownloading = false;
+  final _detailsKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
+    if (widget.showDetails) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final details = _detailsKey.currentContext;
+        if (details != null) Scrollable.ensureVisible(details);
+      });
+    }
     _checkSaplingParams();
     Future(() async {
       dbFullPath = await getFullDatabasePath(settings.dbName);
@@ -236,6 +249,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     onChanged: onChangedProxy,
                   ),
                 ),
+                // Only Mainnet has a private details server.
+                if (settings.net == "mainnet") ..._privateDetails(context),
                 Tooltip(
                   message: "URL of the voting config source. The wallet fetches "
                       "and authenticates the static config, then the dynamic "
@@ -520,6 +535,94 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     if (value == null) return;
     setState(() {
       settings = settings.copyWith(proxy: value);
+      widget.onChanged(settings);
+    });
+  }
+
+  List<Widget> _privateDetails(BuildContext context) {
+    final details = settings.privateDetails;
+    final nym = isNymServer || settings.transport == 2;
+    final explanation = nym
+        ? "Not used with Nym: your server is asked for each transaction by its id, through the mixnet."
+        : switch (details.mode) {
+            PirMode.off => "Your server is asked for each transaction by its id, so it can tell which ones are yours.",
+            PirMode.whenPossible => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
+                "Those that can't be, such as Sapling and Orchard payments, are requested from your server by id.",
+            PirMode.always => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
+                "Those that can't be, such as Sapling and Orchard payments, stay without details until you fetch them yourself.",
+          };
+    return [
+      Tooltip(
+        key: _detailsKey,
+        message: "How the wallet fetches the memo, recipient and fee of your transactions",
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text("Private transaction details"),
+              const Gap(8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<PirMode>(
+                  segments: const [
+                    ButtonSegment(value: PirMode.off, label: Text("Off")),
+                    ButtonSegment(value: PirMode.whenPossible, label: Text("When possible")),
+                    ButtonSegment(value: PirMode.always, label: Text("Always")),
+                  ],
+                  selected: {details.mode},
+                  onSelectionChanged: nym ? null : onChangedDetailsMode,
+                ),
+              ),
+              const Gap(8),
+              Text(explanation, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ),
+      if (details.mode != PirMode.off)
+        Tooltip(
+          // It comes and goes: without a key, the field below would be taken
+          // for it and rebuilt.
+          key: const ValueKey("private_details_server"),
+          message: "The server that answers the private lookups. Leave empty for the default one",
+          child: FormBuilderTextField(
+            name: "private_details_server",
+            decoration: const InputDecoration(
+              labelText: "Private details server",
+              hintText: "https://wallet-pir.valargroup.dev",
+              // The hint is the server in use when the field is empty.
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+            ),
+            initialValue: details.server,
+            enabled: !nym,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (v) => privateDetailsServerError(server: v ?? ""),
+            onChanged: onChangedDetailsServer,
+          ),
+        ),
+    ];
+  }
+
+  void onChangedDetailsMode(Set<PirMode> selection) {
+    final mode = selection.first;
+    var server = settings.privateDetails.server;
+    // Off hides the address: one that would be refused can't stay behind it,
+    // and have Off refused as well.
+    if (mode == PirMode.off && privateDetailsServerError(server: server) != null) {
+      server = widget.settings.privateDetails.server;
+    }
+    _setPrivateDetails(PrivateDetails(mode: mode, server: server));
+  }
+
+  void onChangedDetailsServer(String? value) {
+    _setPrivateDetails(PrivateDetails(mode: settings.privateDetails.mode, server: value?.trim() ?? ""));
+  }
+
+  void _setPrivateDetails(PrivateDetails details) {
+    setState(() {
+      settings = settings.copyWith(privateDetails: details);
       widget.onChanged(settings);
     });
   }
