@@ -164,6 +164,18 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
             child: Column(
               children: [
                 Tooltip(
+                  message: "The network of this database, chosen when it was created",
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Text("Network")),
+                        Text(networkLabelFor(settings.net)),
+                      ],
+                    ),
+                  ),
+                ),
+                Tooltip(
                   message: "Whether the server is a light node or not",
                   child: FormBuilderSwitch(
                     name: "light",

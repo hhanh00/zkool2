@@ -358,6 +358,16 @@ String defaultServerFor(String net) => switch (net) {
       _ => "https://zec.rocks",
     };
 
+/// The name of the network for the user, by the name the Rust side reports;
+/// the same as the choices when a database is created.
+String networkLabelFor(String net) => switch (net) {
+      "mainnet" => "Mainnet",
+      "testnet" => "Testnet",
+      "regnet" => "Regtest",
+      "zsa" => "ZSA Regtest",
+      _ => net,
+    };
+
 /// The block explorer link template for a wallet without one of its own.
 /// Empty on the regtests, which have no explorer: the transaction page then
 /// shows no link.

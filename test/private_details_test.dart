@@ -498,6 +498,7 @@ void main() {
     testWidgets('is only there on Mainnet', (tester) async {
       await open(tester, container(_draft(net: 'testnet')), '/settings');
       expect(find.text('Private transaction details', skipOffstage: false), findsNothing);
+      expect(find.text('Testnet'), findsOneWidget, reason: 'the page says which network it is');
     });
   });
 
