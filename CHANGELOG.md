@@ -1,6 +1,23 @@
 # Changelog
 
 
+## [6.41.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.1...zkool-v6.41.0) (2026-12-21)
+
+
+### Features
+
+* **details:** choose private details and see what is missing ([#1769](https://github.com/hhanh00/zkool2/issues/1769)) ([43886cf](https://github.com/hhanh00/zkool2/commit/43886cfca27a44f4a38db0c21646b621d756c864))
+* **details:** fetch transaction details privately ([#1769](https://github.com/hhanh00/zkool2/issues/1769)) ([d3c558d](https://github.com/hhanh00/zkool2/commit/d3c558d64321e4285bdb5586e16d0f858bb7512e))
+* **net:** look up Ironwood actions privately with Enhance PIR ([#1769](https://github.com/hhanh00/zkool2/issues/1769)) ([81f59dd](https://github.com/hhanh00/zkool2/commit/81f59dddc64c0e8ff1a8c9374f3f2e278159210a))
+* **settings:** show the network ([8fd47e2](https://github.com/hhanh00/zkool2/commit/8fd47e24e575a13aeb0649b789b7891919a5e2f7))
+* **sync:** keep what a private details lookup needs ([#1769](https://github.com/hhanh00/zkool2/issues/1769)) ([3ce9a73](https://github.com/hhanh00/zkool2/commit/3ce9a736a2807807be1cd85b72d6291b5315ca67))
+* **ui:** show what's new when the wallet opens after an update ([#1773](https://github.com/hhanh00/zkool2/issues/1773)) ([b3ad0f8](https://github.com/hhanh00/zkool2/commit/b3ad0f828641265088805dbe0aeb99da8c13043a))
+
+
+### Bug Fixes
+
+* **nix:** build with the current nixpkgs and Flutter ([8139a2b](https://github.com/hhanh00/zkool2/commit/8139a2be31c4d6ac44a8181f4c070468c6555551))
+
 ## [6.40.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.39.0...zkool-v6.40.1) (2026-12-17)
 
 
