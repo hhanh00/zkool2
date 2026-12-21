@@ -78,7 +78,7 @@
           GIT_SSL_CAINFO = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           outputHashMode = "recursive";
           outputHashAlgo = "sha256";
-          outputHash = "sha256-DM6OddqoasXxL6X1uuXrk/xPy4ek/sr1g5KEDTx3Q+0=";
+          outputHash = "sha256-UBMfBOVtB9WyMvA34T2gN731pW3juvTL0S3SVoYNKlQ=";
           buildCommand = ''
             export HOME="$TMPDIR"
             export PUB_CACHE="$out"
