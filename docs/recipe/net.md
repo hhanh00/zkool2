@@ -10,6 +10,9 @@ has a **Network** dropdown with Mainnet, Testnet, Regtest and ZSA Regtest. It
 starts on the network of the wallet currently open; pick another one for the
 new wallet.
 
+The first row of the Settings page shows the network of the wallet that is
+open.
+
 The network is stored in the wallet file and cannot be changed afterwards: to
 move to another network, create a new database and open it.
 

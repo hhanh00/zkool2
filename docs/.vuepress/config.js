@@ -52,6 +52,7 @@ export default defineUserConfig({
           "contacts",
           "database",
           "tor",
+          "details",
           "security",
           "iso",
           "mempool",

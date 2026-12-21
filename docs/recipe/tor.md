@@ -31,6 +31,9 @@ Getting _memos_ and the _outgoing addresses_ requires _targeted_ queries. The se
 **Getting memos and addresses associates an IP address to the transaction IDs**.
 :::
 
+On Mainnet, ZKool can look most of them up without revealing the transaction
+IDs. See [Private transaction details](./details.md).
+
 ## Transparent Data
 
 Transparent data is pruned from the compact blocks fetched from the server, therefore ZKool needs to get them separately. The server indexes the transparent data and it can only be queried directly by address.
