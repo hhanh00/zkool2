@@ -114,6 +114,62 @@ abstract class _$SelectedAccountId extends $Notifier<int> {
   }
 }
 
+/// The summary of what changed in this release, waiting for the first page
+/// the user sees once the wallet is open; null when there is none to show.
+
+@ProviderFor(WhatsNewOffer)
+final whatsNewOfferProvider = WhatsNewOfferProvider._();
+
+/// The summary of what changed in this release, waiting for the first page
+/// the user sees once the wallet is open; null when there is none to show.
+final class WhatsNewOfferProvider
+    extends $NotifierProvider<WhatsNewOffer, WhatsNew?> {
+  /// The summary of what changed in this release, waiting for the first page
+  /// the user sees once the wallet is open; null when there is none to show.
+  WhatsNewOfferProvider._()
+      : super(
+          from: null,
+          argument: null,
+          retry: null,
+          name: r'whatsNewOfferProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$whatsNewOfferHash();
+
+  @$internal
+  @override
+  WhatsNewOffer create() => WhatsNewOffer();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(WhatsNew? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<WhatsNew?>(value),
+    );
+  }
+}
+
+String _$whatsNewOfferHash() => r'14bad95530ddef577cde07593796f2be53997070';
+
+/// The summary of what changed in this release, waiting for the first page
+/// the user sees once the wallet is open; null when there is none to show.
+
+abstract class _$WhatsNewOffer extends $Notifier<WhatsNew?> {
+  WhatsNew? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<WhatsNew?, WhatsNew?>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<WhatsNew?, WhatsNew?>, WhatsNew?, Object?, Object?>;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SyncStateAccount)
 final syncStateAccountProvider = SyncStateAccountFamily._();
 

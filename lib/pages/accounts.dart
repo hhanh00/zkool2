@@ -15,6 +15,7 @@ import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/editable_list.dart';
 import 'package:zkool/widgets/exchange_rate.dart';
 import 'package:zkool/widgets/theme.dart';
+import 'package:zkool/widgets/whats_new.dart';
 import 'package:zkool/router.dart';
 
 class AccountListPage extends ConsumerStatefulWidget {
@@ -47,6 +48,7 @@ class AccountListPageState extends ConsumerState<AccountListPage> {
 
     final pinlock = ref.watch(lifecycleProvider);
     if (pinlock.value ?? false) return PinLock();
+    showPendingWhatsNew(context, ref);
 
     final pageDataAV = ref.watch(accountsPageDataProvider);
 

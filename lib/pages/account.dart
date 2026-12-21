@@ -34,6 +34,7 @@ import 'package:zkool/widgets/plugin_memo_view.dart';
 import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/transaction_table.dart';
+import 'package:zkool/widgets/whats_new.dart';
 
 /// Upgrade a legacy FROST group to ZIP 2005: create the sibling account
 /// (or find the existing one), then, when the legacy account still holds
@@ -228,6 +229,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
   Widget build(BuildContext context) {
     final pinlock = ref.watch(lifecycleProvider);
     if (pinlock.value ?? false) return PinLock();
+    showPendingWhatsNew(context, ref);
 
     final accountsAV = ref.watch(getAccountsProvider);
     ref.watch(appSettingsProvider); // rebuild when settings change (e.g. list/table toggle)

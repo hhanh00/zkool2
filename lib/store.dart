@@ -33,6 +33,7 @@ import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/vault.dart';
 import 'package:zkool/widgets/theme.dart';
+import 'package:zkool/widgets/whats_new.dart';
 
 part 'store.g.dart';
 part 'store.freezed.dart';
@@ -59,6 +60,16 @@ class SelectedAccountId extends _$SelectedAccountId {
     state = account;
     await putProp(key: "selected_account", value: account.toString(), c: coinContext.coin);
   }
+}
+
+/// The summary of what changed in this release, waiting for the first page
+/// the user sees once the wallet is open; null when there is none to show.
+@Riverpod(keepAlive: true)
+class WhatsNewOffer extends _$WhatsNewOffer {
+  @override
+  WhatsNew? build() => null;
+
+  void set(WhatsNew? news) => state = news;
 }
 
 // Singleton coin context - not a provider, just a data container for Rust

@@ -13,6 +13,7 @@ import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/router.dart';
+import 'package:zkool/widgets/whats_new.dart';
 
 class SplashPage extends ConsumerStatefulWidget {
   const SplashPage({super.key});
@@ -109,6 +110,8 @@ class SplashPageState extends ConsumerState<SplashPage> {
     final accounts = await ref.read(getAccountsProvider.future);
     final account = accounts.firstWhereOrNull((a) => a.id == savedId);
     _restoredAccount = account?.id;
+    final news = await whatsNewToOffer(hasAccounts: accounts.any((a) => !a.internal));
+    ref.read(whatsNewOfferProvider.notifier).set(news);
 
     final settings = await ref.read(appSettingsProvider.future);
     if (settings.vault && !settings.offline) {
