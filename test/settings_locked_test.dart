@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zkool/settings.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/sapling.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/whats_new.dart';
 
 import 'platform_fakes.dart';
 
@@ -147,5 +149,21 @@ void main() {
     expect(buttonWithTooltip(tester, 'Database Manager').onPressed, isNotNull);
     expect(field(tester, 'proxy').enabled, isTrue);
     expect(field(tester, 'proxy').obscureText, isFalse);
+  });
+
+  testWidgets("Reset What's New works while locked and forgets the release read", (tester) async {
+    useInMemoryPrefs({whatsNewDismissedPref: '6.41'});
+    await open(tester, locked: true);
+    final reset = find.descendant(
+      of: find.ancestor(of: find.text("What's New", skipOffstage: false), matching: find.byType(Row, skipOffstage: false)).first,
+      matching: find.widgetWithText(TextButton, 'Reset', skipOffstage: false),
+      skipOffstage: false,
+    );
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await tester.pump();
+    expect(await tester.runAsync(() => SharedPreferencesAsync().getString(whatsNewDismissedPref)), isNull);
+    await tester.pump();
+    expect(find.text("What's new will show at the next launch"), findsOneWidget);
   });
 }

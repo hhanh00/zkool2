@@ -18,8 +18,8 @@ import 'package:zkool/widgets/whats_new.dart';
 
 import 'platform_fakes.dart';
 
-// The summary of what changed, shown when the wallet opens after an update
-// (#1773): which summary is offered, and the pages that show it.
+// What changed, shown when the wallet opens after an update (#1773): the
+// history of pages, which of them are offered, and the pages that show them.
 
 class _FakeCoin implements Coin {
   @override
@@ -40,19 +40,41 @@ class _Api implements RustLibApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Serves [text] as the summary asset; throws when it is null.
+/// Serves [files] (names in [whatsNewFolder] to text) with an asset
+/// manifest that lists them; without [files], has no manifest.
 class _Bundle extends CachingAssetBundle {
-  final String? text;
-  _Bundle(this.text);
+  final Map<String, String>? files;
+  _Bundle(this.files);
 
   @override
   Future<ByteData> load(String key) async {
-    if (key != whatsNewAsset || text == null) throw FlutterError('no asset $key');
-    return ByteData.sublistView(Uint8List.fromList(utf8.encode(text!)));
+    final files = this.files;
+    if (files == null) throw FlutterError('no asset $key');
+    if (key == 'AssetManifest.bin') {
+      return const StandardMessageCodec().encodeMessage({
+        for (final name in files.keys)
+          '$whatsNewFolder$name': [
+            {'asset': '$whatsNewFolder$name'},
+          ],
+        'assets/tor.svg': [
+          {'asset': 'assets/tor.svg'},
+        ],
+      })!;
+    }
+    final text = key.startsWith(whatsNewFolder) ? files[key.substring(whatsNewFolder.length)] : null;
+    if (text == null) throw FlutterError('no asset $key');
+    return ByteData.sublistView(Uint8List.fromList(utf8.encode(text)));
   }
 }
 
-String _summary(String release) => '---\nrelease: $release\n---\n\n### Sapling is spend-only\n\nMove your Sapling funds to Ironwood.\n';
+String _body(String release) => '### News of $release\n\nMove your Sapling funds to Ironwood.\n';
+
+/// The history with a page for each of [releases], in their order.
+_Bundle _history(List<String> releases) => _Bundle({
+      for (final (i, r) in releases.indexed) '${(i + 1).toString().padLeft(3, '0')}-$r.md': _body(r),
+    });
+
+WhatsNewPage _page(int seq, String release) => WhatsNewPage(seq: seq, release: release, body: _body(release).trim());
 
 class _Settings extends AppSettingsNotifier {
   @override
@@ -132,60 +154,102 @@ void main() {
 
   Future<String?> dismissed() => SharedPreferencesAsync().getString(whatsNewDismissedPref);
 
-  group('the summary', () {
-    test('reads its release and its body', () {
-      final news = WhatsNew.parse(_summary('6.41'))!;
-      expect(news.release, '6.41');
-      expect(news.body, startsWith('### Sapling is spend-only'));
+  group('a page', () {
+    test('reads its order and its release from its file name', () {
+      final page = WhatsNewPage.parse('001-6.41.md', '\n### Sapling is spend-only\n\n')!;
+      expect(page.seq, 1);
+      expect(page.release, '6.41');
+      expect(page.body, '### Sapling is spend-only');
+      expect(WhatsNewPage.parse('012-6.41.1.md', 'x')!.release, '6.41.1');
     });
 
-    test('is refused without a release', () {
-      expect(WhatsNew.parse('### Sapling is spend-only\n'), isNull);
-      expect(WhatsNew.parse('---\nversion: 6.41\n---\nbody\n'), isNull);
+    test('is refused with another file name', () {
+      for (final name in ['6.41.md', '1-6.41.md', '001-6.41.txt', '001-v6.41.md', '001_6.41.md']) {
+        expect(WhatsNewPage.parse(name, 'x'), isNull, reason: name);
+      }
     });
 
-    test('bundled with the app is readable', () async {
-      final news = WhatsNew.parse(await rootBundle.loadString(whatsNewAsset));
-      expect(news, isNotNull);
-      expect(news!.release, matches(RegExp(r'^\d+\.\d+$')));
-      expect(news.body, isNotEmpty);
+    test('releases compare as numbers', () {
+      expect(compareReleases('6.9', '6.41'), lessThan(0));
+      expect(compareReleases('6.41', '6.41.1'), lessThan(0));
+      expect(compareReleases('7.0', '6.41'), greaterThan(0));
+      expect(compareReleases('6.41', '6.41.0'), 0);
+    });
+
+    test('the history bundled with the app is readable and in release order', () async {
+      final pages = await loadWhatsNewPages(rootBundle);
+      expect(pages, isNotEmpty);
+      for (final page in pages) {
+        expect(page.release, matches(RegExp(r'^\d+\.\d+(\.\d+)?$')));
+        expect(page.body, isNotEmpty, reason: page.release);
+      }
+      for (var i = 1; i < pages.length; i++) {
+        expect(pages[i - 1].seq, greaterThan(pages[i].seq), reason: 'one number per page');
+        expect(compareReleases(pages[i - 1].release, pages[i].release), greaterThan(0), reason: 'numbered in release order');
+      }
+    });
+
+    test('the history is read newest first, without the files that are not pages', () async {
+      final pages = await loadWhatsNewPages(_Bundle({'001-6.41.md': 'a', '002-6.42.md': 'b', 'notes.md': 'c'}));
+      expect(pages.map((p) => p.release), ['6.42', '6.41']);
     });
   });
 
   group('what is offered when the wallet opens', () {
-    test('nothing when the wallet has no account', () async {
-      expect(await whatsNewToOffer(hasAccounts: false, bundle: _Bundle(_summary('6.41'))), isNull);
+    Future<List<String>?> offered(_Bundle bundle, {bool hasAccounts = true}) async =>
+        (await whatsNewToOffer(hasAccounts: hasAccounts, bundle: bundle))?.pages.map((p) => p.release).toList();
+
+    test('nothing on a first install, and the newest release counts as read', () async {
+      expect(await offered(_history(['6.41', '6.42']), hasAccounts: false), isNull);
+      expect(await dismissed(), '6.42');
+      resetWhatsNewOffer(); // an account was made, and the wallet opens again
+      expect(await offered(_history(['6.41', '6.42'])), isNull);
     });
 
-    test('the summary, once per launch', () async {
-      final bundle = _Bundle(_summary('6.41'));
-      expect((await whatsNewToOffer(hasAccounts: true, bundle: bundle))?.release, '6.41');
-      expect(await whatsNewToOffer(hasAccounts: true, bundle: bundle), isNull, reason: 'another wallet opened');
-    });
-
-    test('nothing once this release was dismissed for good', () async {
+    test('nothing when the wallet has no account, and what was read stays', () async {
       useInMemoryPrefs({whatsNewDismissedPref: '6.41'});
-      expect(await whatsNewToOffer(hasAccounts: true, bundle: _Bundle(_summary('6.41'))), isNull);
+      expect(await offered(_history(['6.41', '6.42']), hasAccounts: false), isNull);
+      expect(await dismissed(), '6.41');
     });
 
-    test("the next release's summary after an older one was dismissed", () async {
+    test('the newest page only, when nothing was read on a wallet with accounts', () async {
+      expect(await offered(_history(['6.41', '6.42', '6.43'])), ['6.43']);
+      expect(await dismissed(), isNull, reason: 'read only once the box is ticked');
+    });
+
+    test('every page since the release last read, newest first', () async {
       useInMemoryPrefs({whatsNewDismissedPref: '6.41'});
-      expect((await whatsNewToOffer(hasAccounts: true, bundle: _Bundle(_summary('6.42'))))?.release, '6.42');
+      expect(await offered(_history(['6.40', '6.41', '6.42', '6.43'])), ['6.43', '6.42']);
     });
 
-    test('nothing, without failing, when the summary cannot be read', () async {
-      expect(await whatsNewToOffer(hasAccounts: true, bundle: _Bundle(null)), isNull);
-      resetWhatsNewOffer();
-      expect(await whatsNewToOffer(hasAccounts: true, bundle: _Bundle('no release')), isNull);
+    test('every page, when the release last read is older than the history', () async {
+      useInMemoryPrefs({whatsNewDismissedPref: '6.39'});
+      expect(await offered(_history(['6.41', '6.42'])), ['6.42', '6.41']);
+    });
+
+    test('nothing once the newest release was read', () async {
+      useInMemoryPrefs({whatsNewDismissedPref: '6.42'});
+      expect(await offered(_history(['6.41', '6.42'])), isNull);
+    });
+
+    test('once per launch', () async {
+      final bundle = _history(['6.41']);
+      expect(await offered(bundle), ['6.41']);
+      expect(await offered(bundle), isNull, reason: 'another wallet opened');
+    });
+
+    test('nothing, without failing, when the history cannot be read', () async {
+      expect(await offered(_Bundle(null)), isNull);
+      expect(await offered(_Bundle({'notes.md': 'c'})), isNull);
     });
   });
 
   group('the first page', () {
     late ProviderContainer container;
 
-    /// [location] with the summary of [release] offered, as the splash
-    /// does when it opens the wallet.
-    Future<void> open(WidgetTester tester, String location, {String? release = '6.41', bool locked = false}) async {
+    /// [location] with the pages of [releases] offered, newest first, as
+    /// the splash does when it opens the wallet.
+    Future<void> open(WidgetTester tester, String location, {List<String> releases = const ['6.41'], bool locked = false}) async {
       final router = GoRouter(navigatorKey: navigatorKey, initialLocation: location, routes: [
         GoRoute(path: '/', builder: (context, state) => AccountViewPage(account: state.accountIdOrNull!)),
         GoRoute(path: '/accounts', builder: (context, state) => const AccountListPage()),
@@ -198,7 +262,11 @@ void main() {
         fullAccountPageDataProvider(1).overrideWith((ref) => Completer<FullAccountPageData>().future),
       ]);
       addTearDown(container.dispose);
-      if (release != null) container.read(whatsNewOfferProvider.notifier).set(WhatsNew.parse(_summary(release)));
+      if (releases.isNotEmpty) {
+        container.read(whatsNewOfferProvider.notifier).set(WhatsNew([
+              for (final (i, r) in releases.indexed) _page(releases.length - i, r),
+            ]));
+      }
       await tester.pumpWidget(UncontrolledProviderScope(
         container: container,
         child: MaterialApp.router(routerConfig: router),
@@ -213,19 +281,29 @@ void main() {
       await settle(tester);
     }
 
-    testWidgets('the account list shows what is offered', (tester) async {
+    testWidgets('the account list shows what is offered: one page, without a heading', (tester) async {
       await open(tester, '/accounts');
-      expect(find.text("What's new in 6.41"), findsOneWidget);
-      expect(find.text('Sapling is spend-only'), findsOneWidget);
+      expect(find.text("What's new"), findsOneWidget);
+      expect(find.text('News of 6.41'), findsOneWidget);
+      expect(find.text('6.41'), findsNothing);
+    });
+
+    testWidgets('several pages show under their releases, newest first', (tester) async {
+      await open(tester, '/accounts', releases: ['6.43', '6.42']);
+      expect(find.text("What's new"), findsOneWidget);
+      final top = [
+        for (final text in ['6.43', 'News of 6.43', '6.42', 'News of 6.42']) tester.getTopLeft(find.text(text)).dy
+      ];
+      expect(top, orderedEquals([...top]..sort()));
     });
 
     testWidgets('the account page shows it, when the wallet opens on an account', (tester) async {
       await open(tester, accountRoute('/', 1));
-      expect(find.text("What's new in 6.41"), findsOneWidget);
+      expect(find.text("What's new"), findsOneWidget);
     });
 
     testWidgets('nothing shows when nothing is offered', (tester) async {
-      await open(tester, '/accounts', release: null);
+      await open(tester, '/accounts', releases: []);
       expect(find.textContaining("What's new"), findsNothing);
     });
 
@@ -236,14 +314,14 @@ void main() {
 
       container.read(lifecycleProvider.notifier).unlock();
       await settle(tester);
-      expect(find.text("What's new in 6.41"), findsOneWidget);
+      expect(find.text("What's new"), findsOneWidget);
     });
 
-    testWidgets('"Do not show again" keeps this release from showing again', (tester) async {
-      await open(tester, '/accounts');
+    testWidgets('"Do not show again" keeps these releases from showing again', (tester) async {
+      await open(tester, '/accounts', releases: ['6.42', '6.41']);
       await close(tester, hide: true);
       expect(find.textContaining("What's new"), findsNothing);
-      expect(await tester.runAsync(dismissed), '6.41');
+      expect(await tester.runAsync(dismissed), '6.42', reason: 'the newest release shown');
 
       // Once per launch: the pages do not offer it again.
       unawaited(GoRouter.of(navigatorKey.currentContext!).push(accountRoute('/', 1)));
@@ -251,7 +329,7 @@ void main() {
       expect(find.textContaining("What's new"), findsNothing);
 
       resetWhatsNewOffer(); // the next launch
-      final next = await tester.runAsync(() => whatsNewToOffer(hasAccounts: true, bundle: _Bundle(_summary('6.41'))));
+      final next = await tester.runAsync(() => whatsNewToOffer(hasAccounts: true, bundle: _history(['6.41', '6.42'])));
       expect(next, isNull);
     });
 
@@ -262,7 +340,7 @@ void main() {
       expect(await tester.runAsync(dismissed), isNull);
 
       resetWhatsNewOffer(); // the next launch
-      final next = await tester.runAsync(() => whatsNewToOffer(hasAccounts: true, bundle: _Bundle(_summary('6.41'))));
+      final next = await tester.runAsync(() => whatsNewToOffer(hasAccounts: true, bundle: _history(['6.41'])));
       expect(next?.release, '6.41');
     });
   });

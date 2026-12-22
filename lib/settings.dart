@@ -24,6 +24,7 @@ import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/vault_account_picker.dart';
+import 'package:zkool/widgets/whats_new.dart';
 import 'package:zkool/vault.dart';
 import 'package:zkool/main.dart';
 
@@ -441,6 +442,14 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                   child: Row(children: [
                     Expanded(child: Text("Plugin Manager")),
                     SizedBox(width: 40, child: IconButton(onPressed: () => GoRouter.of(context).push("/settings/plugins"), icon: Icon(Icons.extension))),
+                  ]),
+                ),
+                Gap(8),
+                Tooltip(
+                  message: "Show the latest news again the next time the wallet opens",
+                  child: Row(children: [
+                    Expanded(child: Text("What's New")),
+                    TextButton(onPressed: onResetWhatsNew, child: Text("Reset")),
                   ]),
                 ),
                 Gap(16),
@@ -1230,6 +1239,12 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
       await prefs.setBool("recovery", true);
       await showMessage(context, "Restart the app to enter the database manager");
     }
+  }
+
+  Future<void> onResetWhatsNew() async {
+    await resetWhatsNew();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("What's new will show at the next launch")));
   }
 
   Future<void> onDownloadSaplingParams() async {
