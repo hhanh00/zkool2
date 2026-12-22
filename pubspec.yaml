@@ -113,4 +113,4 @@ flutter:
   assets:
     - misc/icon.png
     - assets/tor.svg
-    - assets/whats_new.md
+    - assets/whats_new/
