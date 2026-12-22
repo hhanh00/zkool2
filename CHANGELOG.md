@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [6.42.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.41.0...zkool-v6.42.0-rc) (2026-12-22)
+
+
+### Features
+
+* **ui:** show the news of every release since the last one read ([#1776](https://github.com/hhanh00/zkool2/issues/1776)) ([0387827](https://github.com/hhanh00/zkool2/commit/03878276aebf0ce135876ec4dd1856cd31535c8c))
+
 ## [6.41.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.1...zkool-v6.41.0) (2026-12-22)
 
 
