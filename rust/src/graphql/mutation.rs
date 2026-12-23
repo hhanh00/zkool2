@@ -867,7 +867,7 @@ mod input_tests {
         );
         assert_eq!(
             mutate(&context, &explicit).await.unwrap_err(),
-            "Use Internal Change must be off for this type of key"
+            "Cannot create the account: Use Internal Change must be off for this type of key"
         );
         assert_eq!(accounts(&context).await.len(), 2);
     }

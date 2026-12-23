@@ -87,7 +87,7 @@ pub fn check_sapling_params() -> SaplingParamsStatus {
 /// and this is a no-op.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn download_sapling_params(c: &Coin) -> Result<()> {
-    download_sapling_params_over(&c.route(std::time::Duration::from_secs(300))?).await
+    download_sapling_params_over(&c.route(std::time::Duration::from_secs(300))?).await.context("Cannot download the Sapling parameters")
 }
 
 /// Downloads the parameters over `route`. The wallet passes its selected

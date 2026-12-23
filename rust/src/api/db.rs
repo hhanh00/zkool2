@@ -3,6 +3,7 @@ use std::fs;
 use sqlx::Row;
 
 use crate::api::coin::Coin;
+use crate::with_context;
 use anyhow::{ensure, Result};
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
@@ -15,50 +16,53 @@ pub struct DbAccountPreview {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_db_accounts(db_filepath: &str) -> Result<Vec<DbAccountPreview>> {
-    if !std::path::Path::new(db_filepath).exists() {
-        return Ok(vec![]);
-    }
+    with_context("Cannot list the accounts of the wallet", async {
+        if !std::path::Path::new(db_filepath).exists() {
+            return Ok(vec![]);
+        }
 
-    // Try to connect without a password — encrypted DBs will fail here
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(db_filepath)
-        .create_if_missing(false);
+        // Try to connect without a password — encrypted DBs will fail here
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(db_filepath)
+            .create_if_missing(false);
 
-    let pool = match sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
-        .await
-    {
-        Ok(pool) => pool,
-        Err(_) => return Ok(vec![]),
-    };
+        let pool = match sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+        {
+            Ok(pool) => pool,
+            Err(_) => return Ok(vec![]),
+        };
 
-    let mut connection = match pool.acquire().await {
-        Ok(c) => c,
-        Err(_) => return Ok(vec![]),
-    };
+        let mut connection = match pool.acquire().await {
+            Ok(c) => c,
+            Err(_) => return Ok(vec![]),
+        };
 
-    let rows = match sqlx::query("SELECT id_account, name FROM accounts ORDER BY position")
-        .fetch_all(&mut *connection)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(_) => return Ok(vec![]),
-    };
+        let rows = match sqlx::query("SELECT id_account, name FROM accounts ORDER BY position")
+            .fetch_all(&mut *connection)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(_) => return Ok(vec![]),
+        };
 
-    let accounts = rows
-        .iter()
-        .map(|row| {
-            let id: i64 = row.get(0);
-            let name: String = row.get(1);
-            DbAccountPreview {
-                id: id as u32,
-                name,
-            }
-        })
-        .collect();
+        let accounts = rows
+            .iter()
+            .map(|row| {
+                let id: i64 = row.get(0);
+                let name: String = row.get(1);
+                DbAccountPreview {
+                    id: id as u32,
+                    name,
+                }
+            })
+            .collect();
 
-    Ok(accounts)
+        Ok(accounts)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -68,20 +72,29 @@ pub async fn change_db_password(
     new_password: &str,
     c: &Coin,
 ) -> Result<()> {
-    c.close_pool_for(db_filepath).await;
-    crate::db::change_db_password(db_filepath, old_password, new_password).await
+    with_context("Cannot change the wallet password", async {
+        c.close_pool_for(db_filepath).await;
+        crate::db::change_db_password(db_filepath, old_password, new_password).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_prop(key: &str, c: &Coin) -> Result<Option<String>> {
-    let mut connection = c.get_connection().await?;
-    crate::db::get_prop(&mut connection, key).await
+    with_context("Cannot read the setting", async {
+        let mut connection = c.get_connection().await?;
+        crate::db::get_prop(&mut connection, key).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn put_prop(key: &str, value: &str, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    crate::db::put_prop(&mut connection, key, value).await
+    with_context("Cannot save the setting", async {
+        let mut connection = c.get_connection().await?;
+        crate::db::put_prop(&mut connection, key, value).await
+    })
+    .await
 }
 
 /// Creates the wallet file at `db_filepath` for network `coin` (0 mainnet,
@@ -94,14 +107,17 @@ pub async fn put_prop(key: &str, value: &str, c: &Coin) -> Result<()> {
 /// pool is closed on return; the caller opens the wallet the ordinary way.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn create_db(db_filepath: &str, password: Option<String>, coin: u8) -> Result<()> {
-    ensure!(
-        !std::path::Path::new(db_filepath).exists(),
-        "a wallet file already exists at {db_filepath}"
-    );
-    ensure!(coin <= 3, "unknown network {coin}");
-    let pool = crate::api::coin::try_open(db_filepath, &password, Some(coin)).await?;
-    pool.close().await;
-    Ok(())
+    with_context("Cannot create the wallet", async {
+        ensure!(
+            !std::path::Path::new(db_filepath).exists(),
+            "a wallet file already exists at {db_filepath}"
+        );
+        ensure!(coin <= 3, "unknown network {coin}");
+        let pool = crate::api::coin::try_open(db_filepath, &password, Some(coin)).await?;
+        pool.close().await;
+        Ok(())
+    })
+    .await
 }
 
 /// Deletes a wallet database and every file that belongs to it.
@@ -114,15 +130,18 @@ pub async fn create_db(db_filepath: &str, password: Option<String>, coin: u8) ->
 /// unclean shutdown and are removed with it.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_db(db_filepath: &str, c: &Coin) -> Result<()> {
-    // Closing the pool first: on Windows an open handle blocks the delete,
-    // and elsewhere it would leave the pool serving a file that is gone.
-    c.close_pool_for(db_filepath).await;
+    with_context("Cannot delete the wallet", async {
+        // Closing the pool first: on Windows an open handle blocks the delete,
+        // and elsewhere it would leave the pool serving a file that is gone.
+        c.close_pool_for(db_filepath).await;
 
-    let wallet = std::path::Path::new(db_filepath);
-    fs::remove_file(wallet)?;
-    remove_companions(wallet);
+        let wallet = std::path::Path::new(db_filepath);
+        fs::remove_file(wallet)?;
+        remove_companions(wallet);
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Replaces a wallet database with `data`, the bytes of a saved database.
@@ -134,18 +153,21 @@ pub async fn delete_db(db_filepath: &str, c: &Coin) -> Result<()> {
 /// write leaves the old wallet in place rather than a truncated one.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn restore_db(db_filepath: &str, data: Vec<u8>, c: &Coin) -> Result<()> {
-    c.close_pool_for(db_filepath).await;
+    with_context("Cannot restore the wallet", async {
+        c.close_pool_for(db_filepath).await;
 
-    let wallet = std::path::Path::new(db_filepath);
-    let mut staged = wallet.as_os_str().to_os_string();
-    staged.push(".restore");
-    let staged = std::path::PathBuf::from(staged);
+        let wallet = std::path::Path::new(db_filepath);
+        let mut staged = wallet.as_os_str().to_os_string();
+        staged.push(".restore");
+        let staged = std::path::PathBuf::from(staged);
 
-    fs::write(&staged, &data)?;
-    remove_companions(wallet);
-    fs::rename(&staged, wallet)?;
+        fs::write(&staged, &data)?;
+        remove_companions(wallet);
+        fs::rename(&staged, wallet)?;
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Removes the files that belong to a wallet besides the wallet itself: the
@@ -169,58 +191,64 @@ fn remove_companions(wallet: &std::path::Path) {
 /// would no longer see.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn rename_db(db_filepath: &str, new_db_filepath: &str, c: &Coin) -> Result<()> {
-    c.close_pool_for(db_filepath).await;
+    with_context("Cannot rename the wallet", async {
+        c.close_pool_for(db_filepath).await;
 
-    let old = std::path::Path::new(db_filepath);
-    let new = std::path::Path::new(new_db_filepath);
-    ensure!(!new.exists(), "a database already exists at {new_db_filepath}");
+        let old = std::path::Path::new(db_filepath);
+        let new = std::path::Path::new(new_db_filepath);
+        ensure!(!new.exists(), "a database already exists at {new_db_filepath}");
 
-    fs::rename(old, new)?;
+        fs::rename(old, new)?;
 
-    let old_sidecar = crate::voting::sidecar::voting_db_path(old);
-    let new_sidecar = crate::voting::sidecar::voting_db_path(new);
-    if old_sidecar.exists() {
-        fs::rename(&old_sidecar, &new_sidecar)?;
-    }
-    for (from, to) in [
-        (old.to_path_buf(), new.to_path_buf()),
-        (old_sidecar, new_sidecar),
-    ] {
-        for suffix in ["-wal", "-shm"] {
-            let mut from_companion = from.clone().into_os_string();
-            from_companion.push(suffix);
-            let from_companion = std::path::PathBuf::from(from_companion);
-            if from_companion.exists() {
-                let mut to_companion = to.clone().into_os_string();
-                to_companion.push(suffix);
-                let _ = fs::rename(from_companion, std::path::PathBuf::from(to_companion));
+        let old_sidecar = crate::voting::sidecar::voting_db_path(old);
+        let new_sidecar = crate::voting::sidecar::voting_db_path(new);
+        if old_sidecar.exists() {
+            fs::rename(&old_sidecar, &new_sidecar)?;
+        }
+        for (from, to) in [
+            (old.to_path_buf(), new.to_path_buf()),
+            (old_sidecar, new_sidecar),
+        ] {
+            for suffix in ["-wal", "-shm"] {
+                let mut from_companion = from.clone().into_os_string();
+                from_companion.push(suffix);
+                let from_companion = std::path::PathBuf::from(from_companion);
+                if from_companion.exists() {
+                    let mut to_companion = to.clone().into_os_string();
+                    to_companion.push(suffix);
+                    let _ = fs::rename(from_companion, std::path::PathBuf::from(to_companion));
+                }
             }
         }
-    }
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_db_names(dir: &str) -> Result<Vec<String>> {
-    let entries = fs::read_dir(dir)?;
-    let mut db_names = vec![];
+    with_context("Cannot list the wallets", async {
+        let entries = fs::read_dir(dir)?;
+        let mut db_names = vec![];
 
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
 
-        if path.is_file() {
-            if let Some(ext) = path.extension() {
-                let name = path.file_stem().unwrap().display().to_string();
-                if ext == "db" {
-                    db_names.push(name);
+            if path.is_file() {
+                if let Some(ext) = path.extension() {
+                    let name = path.file_stem().unwrap().display().to_string();
+                    if ext == "db" {
+                        db_names.push(name);
+                    }
                 }
             }
         }
-    }
 
-    Ok(db_names)
+        Ok(db_names)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -275,7 +303,10 @@ mod tests {
         create_db(path, None, 1).await.unwrap();
 
         let err = create_db(path, None, 2).await.unwrap_err();
-        assert!(err.to_string().contains("already exists"), "{err}");
+        // The API names what failed in front of the reason.
+        let message = format!("{err:#}");
+        assert!(message.starts_with("Cannot create the wallet: "), "{message}");
+        assert!(message.contains("already exists"), "{message}");
 
         let opened = Coin::new(None)
             .open_database(path.to_string(), None)

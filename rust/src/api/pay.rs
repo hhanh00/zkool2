@@ -1,4 +1,5 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+use crate::{with_context, with_context_sync};
 use bincode::{
     config::{Configuration, Limit, LittleEndian, Varint},
     Decode, Encode,
@@ -31,14 +32,17 @@ pub struct PaymentOptions {
 /// `height`, the current chain tip. One ZEC note below this is dust.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn fee_per_action(height: u32, c: &Coin) -> Result<u64> {
-    let mut connection = c.get_connection().await?;
-    crate::pay::fee::resolve_cost_per_action(&c.network(), &mut connection, height.saturating_add(1))
-        .await
+    with_context("Cannot get the fee", async {
+        let mut connection = c.get_connection().await?;
+        crate::pay::fee::resolve_cost_per_action(&c.network(), &mut connection, height.saturating_add(1))
+            .await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn build_puri(recipients: &[Recipient]) -> Result<String> {
-    crate::pay::plan::build_puri(recipients).await
+    crate::pay::plan::build_puri(recipients).await.context("Cannot build the payment URI")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -48,32 +52,38 @@ pub async fn prepare(
     account: u32,
     c: &Coin,
 ) -> Result<PcztPackage> {
-    let network = &c.network();
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
+    with_context("Cannot prepare the payment", async {
+        let network = &c.network();
+        let mut connection = c.get_connection().await?;
+        let mut client = c.client().await?;
 
-    let request = PaymentRequest {
-        recipients: recipients.to_vec(),
-        src_pools: options.src_pools,
-        recipient_pays_fee: options.recipient_pays_fee,
-        confirmations: 0,
-        category: options.category,
-        use_v7: false,
-    };
-    let mode = if options.smart_transparent {
-        PlanMode::ShieldOneAddress
-    } else {
-        PlanMode::Standard
-    };
-    plan_transaction(network, &mut *connection, &mut client, account, &request, &mode).await
+        let request = PaymentRequest {
+            recipients: recipients.to_vec(),
+            src_pools: options.src_pools,
+            recipient_pays_fee: options.recipient_pays_fee,
+            confirmations: 0,
+            category: options.category,
+            use_v7: false,
+        };
+        let mode = if options.smart_transparent {
+            PlanMode::ShieldOneAddress
+        } else {
+            PlanMode::Standard
+        };
+        plan_transaction(network, &mut *connection, &mut client, account, &request, &mode).await
+    })
+    .await
 }
 
 /// Sign with whichever signer the account uses (wallet keys or its Ledger
 /// app), without progress reports.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn sign_transaction(pczt: &PcztPackage, account: u32, c: &Coin) -> Result<PcztPackage> {
-    let mut connection = c.get_connection().await?;
-    crate::pay::sign::sign(&c.network(), &mut connection, account, pczt.clone(), &()).await
+    with_context("Cannot sign the transaction", async {
+        let mut connection = c.get_connection().await?;
+        crate::pay::sign::sign(&c.network(), &mut connection, account, pczt.clone(), &()).await
+    })
+    .await
 }
 
 /// Sign with whichever signer the account uses, streaming `Progress` events
@@ -95,7 +105,7 @@ pub async fn sign_transaction_with_progress(
         .await;
         match signed {
             Ok(package) => sink.send(SigningEvent::Result(package)).await,
-            Err(e) => sink.send_error(e).await,
+            Err(e) => sink.send_error(e.context("Cannot sign the transaction")).await,
         }
     });
     Ok(())
@@ -110,7 +120,7 @@ pub enum SigningEvent {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn extract_transaction(package: &PcztPackage) -> Result<Vec<u8>> {
-    crate::pay::plan::extract_transaction(package).await
+    crate::pay::plan::extract_transaction(package).await.context("Cannot extract the transaction")
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -148,16 +158,20 @@ pub fn pczt_config() -> Configuration<LittleEndian, Varint, Limit<PCZT_MAX_BYTES
 #[cfg_attr(feature = "flutter", frb)]
 /// Serialize a PCZT for transport between participants.
 pub fn pack_transaction(pczt: &PcztPackage) -> Result<Vec<u8>> {
-    let pkg = bincode::encode_to_vec(pczt, pczt_config())?;
-    Ok(pkg)
+    with_context_sync("Cannot encode the transaction", || {
+        let pkg = bincode::encode_to_vec(pczt, pczt_config())?;
+        Ok(pkg)
+    })
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 /// Deserialize a PCZT package received from outside. A length prefix above
 /// [`PCZT_MAX_BYTES`] is an error before anything is allocated.
 pub fn unpack_transaction(bytes: &[u8]) -> Result<PcztPackage> {
-    let (pkg, _) = bincode::decode_from_slice(bytes, pczt_config())?;
-    Ok(pkg)
+    with_context_sync("Cannot decode the transaction", || {
+        let (pkg, _) = bincode::decode_from_slice(bytes, pczt_config())?;
+        Ok(pkg)
+    })
 }
 
 /// Broadcast a signed package: extract, post, lock the spent notes and
@@ -165,14 +179,17 @@ pub fn unpack_transaction(bytes: &[u8]) -> Result<PcztPackage> {
 /// is an error.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn broadcast(package: &PcztPackage, account: u32, c: &Coin) -> Result<String> {
-    let tx_bytes = crate::pay::plan::extract_transaction(package).await?;
-    send(&tx_bytes, Some(crate::pay::pending_of(package)), account, c).await
+    with_context("Cannot send the transaction", async {
+        let tx_bytes = crate::pay::plan::extract_transaction(package).await?;
+        send(&tx_bytes, Some(crate::pay::pending_of(package)), account, c).await
+    })
+    .await
 }
 
 /// Broadcast an already extracted transaction (an issuance, for instance).
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn broadcast_bytes(tx_bytes: &[u8], account: u32, c: &Coin) -> Result<String> {
-    send(tx_bytes, None, account, c).await
+    send(tx_bytes, None, account, c).await.context("Cannot send the transaction")
 }
 
 /// Post outside the sync session, then queue the writes that follow an
@@ -210,7 +227,7 @@ async fn send(
 
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn to_plan(package: &PcztPackage, c: &Coin) -> Result<TxPlan> {
-    TxPlan::from_package(&c.network(), package)
+    TxPlan::from_package(&c.network(), package).context("Cannot read the transaction")
 }
 
 #[cfg_attr(feature = "flutter", frb(sync))]
@@ -254,8 +271,8 @@ mod tests {
         bytes.push(0);
         let err = unpack_transaction(&bytes).unwrap_err();
         assert!(
-            err.to_string().to_lowercase().contains("limit"),
-            "expected a limit error, got: {err}"
+            format!("{err:#}").to_lowercase().contains("limit"),
+            "expected a limit error, got: {err:#}"
         );
     }
 }

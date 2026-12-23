@@ -27,6 +27,7 @@ use crate::api::voting::{voting_network, voting_route, wallet_id};
 use crate::frb_generated::StreamSink;
 use crate::voting::{drive, hotkey, net as voting_net, note_source, sidecar::VotingSidecar};
 use crate::Sink;
+use crate::with_context;
 
 /// The ZIP-32 seed bytes for an account, derived from its stored mnemonic.
 async fn account_seed(connection: &mut SqliteConnection, account: u32) -> Result<Vec<u8>> {
@@ -403,10 +404,13 @@ pub async fn voting_prepare_round(
     account: u32,
     c: &Coin,
 ) -> Result<VotingEligibilityPreview> {
-    ensure_nonempty(round_id, "round id")?;
-    ensure_nonempty(lightwalletd_url, "lightwalletd URL")?;
-    let gathered = gather_round_inputs(round_id, lightwalletd_url, round_name, account, c).await?;
-    prepare_bundles(gathered, c).await
+    with_context("Cannot prepare the voting round", async {
+        ensure_nonempty(round_id, "round id")?;
+        ensure_nonempty(lightwalletd_url, "lightwalletd URL")?;
+        let gathered = gather_round_inputs(round_id, lightwalletd_url, round_name, account, c).await?;
+        prepare_bundles(gathered, c).await
+    })
+    .await
 }
 
 /// Gathers one round's inputs and starts its run, with status to `sink`.
@@ -495,8 +499,11 @@ impl VotingDrive {
         c: &Coin,
         status: StreamSink<VotingDriveStatus>,
     ) -> Result<()> {
-        self.start_with(round_id, lightwalletd_url, round_name, account, c, status)
-            .await
+        with_context("Cannot start voting", async {
+            self.start_with(round_id, lightwalletd_url, round_name, account, c, status)
+                .await
+        })
+        .await
     }
 
     /// Starts the run for a host that polls `status()`.
@@ -509,8 +516,11 @@ impl VotingDrive {
         account: u32,
         c: &Coin,
     ) -> Result<()> {
-        self.start_with(round_id, lightwalletd_url, round_name, account, c, ())
-            .await
+        with_context("Cannot start voting", async {
+            self.start_with(round_id, lightwalletd_url, round_name, account, c, ())
+                .await
+        })
+        .await
     }
 
     async fn start_with<S>(
@@ -568,14 +578,17 @@ pub async fn voting_drive_status(
     account: u32,
     c: &Coin,
 ) -> Result<VotingDriveStatus> {
-    let wallet = wallet_id(account, c).await?;
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
-    let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
-    Ok(VotingDriveStatus {
-        shares_confirmed,
-        shares_total,
-        ..drive::DriveRunStatus::idle(round_id).into()
+    with_context("Cannot read the voting status", async {
+        let wallet = wallet_id(account, c).await?;
+        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
+        let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
+        Ok(VotingDriveStatus {
+            shares_confirmed,
+            shares_total,
+            ..drive::DriveRunStatus::idle(round_id).into()
+        })
     })
+    .await
 }
 
 /// Where a round stands in the sidecar, for a page that opens it: whether a
@@ -607,21 +620,24 @@ pub async fn voting_round_standing(
     account: u32,
     c: &Coin,
 ) -> Result<VotingRoundStanding> {
-    let wallet = wallet_id(account, c).await?;
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
-    let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
-    let round = round_id.to_owned();
-    let plan = sidecar
-        .run(move |db| resume_plan(db, &round, &proposal_ids))
-        .await?;
-    let settled = plan.completed_for_display && !plan.has_unconfirmed_shares;
-    Ok(VotingRoundStanding {
-        submission_started: plan.hotkey_bound,
-        votes_cast: plan.completed_vote_artifact,
-        shares_confirmed,
-        shares_total,
-        work_pending: plan.hotkey_bound && !settled,
+    with_context("Cannot read the voting round", async {
+        let wallet = wallet_id(account, c).await?;
+        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
+        let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
+        let round = round_id.to_owned();
+        let plan = sidecar
+            .run(move |db| resume_plan(db, &round, &proposal_ids))
+            .await?;
+        let settled = plan.completed_for_display && !plan.has_unconfirmed_shares;
+        Ok(VotingRoundStanding {
+            submission_started: plan.hotkey_bound,
+            votes_cast: plan.completed_vote_artifact,
+            shares_confirmed,
+            shares_total,
+            work_pending: plan.hotkey_bound && !settled,
+        })
     })
+    .await
 }
 
 fn ensure_nonempty(value: &str, name: &str) -> Result<()> {

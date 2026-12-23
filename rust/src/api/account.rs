@@ -1,8 +1,9 @@
 
 use crate::pay::pool::{POOL_IRONWOOD, POOL_ORCHARD, POOL_SAPLING, POOL_TRANSPARENT};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context as _, Result};
 
 use crate::sync::chain_log::LockOp;
+use crate::{with_context, with_context_sync};
 use csv_async::AsyncWriter;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
@@ -28,26 +29,29 @@ use crate::{
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_pools(account: u32, c: &Coin) -> Result<u8> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot read the account's pools", async {
+        let mut connection = c.get_connection().await?;
 
-    let dindex = get_account_dindex(&mut connection, account).await?;
-    let tkeys = crate::db::select_account_transparent(&mut connection, account, dindex).await?;
-    let skeys = crate::db::select_account_sapling(&c.network(), &mut connection, account).await?;
-    let okeys = crate::db::select_account_orchard(&mut connection, account).await?;
+        let dindex = get_account_dindex(&mut connection, account).await?;
+        let tkeys = crate::db::select_account_transparent(&mut connection, account, dindex).await?;
+        let skeys = crate::db::select_account_sapling(&c.network(), &mut connection, account).await?;
+        let okeys = crate::db::select_account_orchard(&mut connection, account).await?;
 
-    let mut pools = 0;
-    if tkeys.xvk.is_some() || tkeys.address.is_some() {
-        pools |= POOL_TRANSPARENT;
-    }
-    if skeys.xvk.is_some() {
-        pools |= POOL_SAPLING;
-    }
-    if okeys.xvk.is_some() {
-        pools |= POOL_ORCHARD;
-        // Ironwood uses the same keys as Orchard
-        pools |= POOL_IRONWOOD;
-    }
-    Ok(pools)
+        let mut pools = 0;
+        if tkeys.xvk.is_some() || tkeys.address.is_some() {
+            pools |= POOL_TRANSPARENT;
+        }
+        if skeys.xvk.is_some() {
+            pools |= POOL_SAPLING;
+        }
+        if okeys.xvk.is_some() {
+            pools |= POOL_ORCHARD;
+            // Ironwood uses the same keys as Orchard
+            pools |= POOL_IRONWOOD;
+        }
+        Ok(pools)
+    })
+    .await
 }
 
 /// The shielded pools whose spending key `account` holds, as a pool mask
@@ -55,44 +59,56 @@ pub async fn get_account_pools(account: u32, c: &Coin) -> Result<u8> {
 /// Orchard's key). Empty for an account that holds viewing keys only.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_spend_pools(account: u32, c: &Coin) -> Result<u8> {
-    let mut connection = c.get_connection().await?;
-    let mut pools = 0;
-    if crate::account::get_sapling_sk(&mut connection, account)
-        .await?
-        .is_some()
-    {
-        pools |= POOL_SAPLING;
-    }
-    if crate::account::get_orchard_sk(&mut connection, account)
-        .await?
-        .is_some()
-    {
-        pools |= POOL_ORCHARD | POOL_IRONWOOD;
-    }
-    Ok(pools)
+    with_context("Cannot read the account's spendable pools", async {
+        let mut connection = c.get_connection().await?;
+        let mut pools = 0;
+        if crate::account::get_sapling_sk(&mut connection, account)
+            .await?
+            .is_some()
+        {
+            pools |= POOL_SAPLING;
+        }
+        if crate::account::get_orchard_sk(&mut connection, account)
+            .await?
+            .is_some()
+        {
+            pools |= POOL_ORCHARD | POOL_IRONWOOD;
+        }
+        Ok(pools)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_ufvk(account: u32, pools: u8, c: &Coin) -> Result<String> {
-    let network = c.network();
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot get the account's viewing key", async {
+        let network = c.network();
+        let mut connection = c.get_connection().await?;
 
-    let ufvk = crate::key::get_account_ufvk(&network, &mut connection, account, pools).await?;
-    Ok(ufvk)
+        let ufvk = crate::key::get_account_ufvk(&network, &mut connection, account, pools).await?;
+        Ok(ufvk)
+    })
+    .await
 }
 
 /// The account's incoming viewing key for the selected pools: it shows
 /// payments received and nothing else. See `key::get_account_uivk`.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_uivk(account: u32, pools: u8, c: &Coin) -> Result<String> {
-    let network = c.network();
-    let mut connection = c.get_connection().await?;
-    crate::key::get_account_uivk(&network, &mut connection, account, pools).await
+    with_context("Cannot get the account's incoming viewing key", async {
+        let network = c.network();
+        let mut connection = c.get_connection().await?;
+        crate::key::get_account_uivk(&network, &mut connection, account, pools).await
+    })
+    .await
 }
 
 pub async fn get_account_seed(account: u32, c: &Coin) -> Result<Option<Seed>> {
-    let mut connection = c.get_connection().await?;
-    crate::account::get_account_seed(&mut connection, account).await
+    with_context("Cannot read the account's seed phrase", async {
+        let mut connection = c.get_connection().await?;
+        crate::account::get_account_seed(&mut connection, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -108,8 +124,11 @@ pub struct Seed {
 /// keys never leave the device. See `key_tree::get_account_key_tree`.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_key_tree(account: u32, c: &Coin) -> Result<Option<KeyNode>> {
-    let mut connection = c.get_connection().await?;
-    crate::key_tree::get_account_key_tree(&c.network(), &mut connection, account).await
+    with_context("Cannot read the account's keys", async {
+        let mut connection = c.get_connection().await?;
+        crate::key_tree::get_account_key_tree(&c.network(), &mut connection, account).await
+    })
+    .await
 }
 
 /// One face of a [`KeyNode`]: what the node shows in secret or in viewing
@@ -142,66 +161,73 @@ pub struct KeyNode {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_fingerprint(account: u32, c: &Coin) -> Result<Option<String>> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot read the account's seed fingerprint", async {
+        let mut connection = c.get_connection().await?;
 
-    let fingerprint = crate::db::get_account_fingerprint(&mut connection, account).await?;
-    let fingerprint = fingerprint.as_ref().map(|fp| hex::encode(&fp[..4]));
-    Ok(fingerprint)
+        let fingerprint = crate::db::get_account_fingerprint(&mut connection, account).await?;
+        let fingerprint = fingerprint.as_ref().map(|fp| hex::encode(&fp[..4]));
+        Ok(fingerprint)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn ua_from_ufvk(ufvk: &str, di: Option<u32>, c: &Coin) -> Result<String> {
-    let network = c.network();
+    with_context_sync("Cannot derive an address from the viewing key", || {
+        let network = c.network();
 
-    let ufvk = UnifiedFullViewingKey::decode(&network, ufvk).map_err(|_| anyhow!("Invalid Key"))?;
-    let ua = match di {
-        Some(di) => ufvk.address(di.into(), UnifiedAddressRequest::AllAvailableKeys)?,
-        None => {
-            ufvk.default_address(UnifiedAddressRequest::AllAvailableKeys)?
-                .0
-        }
-    };
+        let ufvk = UnifiedFullViewingKey::decode(&network, ufvk).map_err(|_| anyhow!("Invalid Key"))?;
+        let ua = match di {
+            Some(di) => ufvk.address(di.into(), UnifiedAddressRequest::AllAvailableKeys)?,
+            None => {
+                ufvk.default_address(UnifiedAddressRequest::AllAvailableKeys)?
+                    .0
+            }
+        };
 
-    Ok(ua.encode(&network))
+        Ok(ua.encode(&network))
+    })
 }
 
 #[cfg_attr(feature = "flutter", frb(sync))]
 pub fn receivers_from_ua(ua: &str, c: &Coin) -> Result<Receivers> {
-    let network = c.network();
+    with_context_sync("Cannot read the address", || {
+        let network = c.network();
 
-    let (net, _revision, ua) = zcash_address::unified::Address::decode(ua)?;
-    if net != network.network_type() {
-        anyhow::bail!("Invalid Network");
-    }
-
-    let mut receivers = Receivers::default();
-    for item in ua.items() {
-        match item {
-            zcash_address::unified::Receiver::P2pkh(pkh) => {
-                let taddr = TransparentAddress::PublicKeyHash(pkh);
-                receivers.taddr = Some(taddr.encode(&network));
-            }
-            zcash_address::unified::Receiver::P2sh(sh) => {
-                let taddr = TransparentAddress::ScriptHash(sh);
-                receivers.taddr = Some(taddr.encode(&network));
-            }
-            zcash_address::unified::Receiver::Sapling(s) => {
-                let saddr = PaymentAddress::from_bytes(&s).unwrap();
-                receivers.saddr = Some(saddr.encode(&network));
-            }
-            zcash_address::unified::Receiver::Orchard(o) => {
-                let oaddr = orchard::Address::from_raw_address_bytes(&o)
-                    .into_option()
-                    .unwrap();
-                let oaddr =
-                    UnifiedAddress::from_receivers(Some(oaddr), None, None, None, None).unwrap();
-                receivers.oaddr = Some(oaddr.encode(&network));
-            }
-            _ => {}
+        let (net, _revision, ua) = zcash_address::unified::Address::decode(ua)?;
+        if net != network.network_type() {
+            anyhow::bail!("Invalid Network");
         }
-    }
 
-    Ok(receivers)
+        let mut receivers = Receivers::default();
+        for item in ua.items() {
+            match item {
+                zcash_address::unified::Receiver::P2pkh(pkh) => {
+                    let taddr = TransparentAddress::PublicKeyHash(pkh);
+                    receivers.taddr = Some(taddr.encode(&network));
+                }
+                zcash_address::unified::Receiver::P2sh(sh) => {
+                    let taddr = TransparentAddress::ScriptHash(sh);
+                    receivers.taddr = Some(taddr.encode(&network));
+                }
+                zcash_address::unified::Receiver::Sapling(s) => {
+                    let saddr = PaymentAddress::from_bytes(&s).unwrap();
+                    receivers.saddr = Some(saddr.encode(&network));
+                }
+                zcash_address::unified::Receiver::Orchard(o) => {
+                    let oaddr = orchard::Address::from_raw_address_bytes(&o)
+                        .into_option()
+                        .unwrap();
+                    let oaddr =
+                        UnifiedAddress::from_receivers(Some(oaddr), None, None, None, None).unwrap();
+                    receivers.oaddr = Some(oaddr.encode(&network));
+                }
+                _ => {}
+            }
+        }
+
+        Ok(receivers)
+    })
 }
 
 #[derive(Default)]
@@ -213,114 +239,138 @@ pub struct Receivers {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_accounts(c: &Coin) -> Result<Vec<Account>> {
-    let mut connection = c.get_connection().await?;
-    let accounts = crate::db::list_accounts(&mut connection, c.coin).await?;
+    with_context("Cannot list the accounts", async {
+        let mut connection = c.get_connection().await?;
+        let accounts = crate::db::list_accounts(&mut connection, c.coin).await?;
 
-    Ok(accounts)
+        Ok(accounts)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn update_account(update: &AccountUpdate, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot update the account", async {
+        let mut connection = c.get_connection().await?;
 
-    if let Some(ref name) = update.name {
-        sqlx::query("UPDATE accounts SET name = ? WHERE id_account = ?")
-            .bind(name)
-            .bind(update.id)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(icon) = update.icon.as_ref() {
-        let icon = if icon.is_empty() { None } else { Some(icon) };
-        sqlx::query("UPDATE accounts SET icon = ? WHERE id_account = ?")
-            .bind(icon)
-            .bind(update.id)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(ref birth) = update.birth {
-        sqlx::query("UPDATE accounts SET birth = ? WHERE id_account = ?")
-            .bind(birth)
-            .bind(update.id)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(ref enabled) = update.enabled {
-        sqlx::query("UPDATE accounts SET enabled = ? WHERE id_account = ?")
-            .bind(enabled)
-            .bind(update.id)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(ref hidden) = update.hidden {
-        sqlx::query("UPDATE accounts SET hidden = ? WHERE id_account = ?")
-            .bind(hidden)
-            .bind(update.id)
-            .execute(&mut *connection)
-            .await?;
-    }
-    if let Some(use_internal) = update.use_internal {
-        crate::account::set_use_internal(&c.network(), &mut connection, update.id, use_internal)
-            .await?;
-    }
-    match update.folder {
-        0 => {
-            sqlx::query("UPDATE accounts SET folder = NULL WHERE id_account = ?")
+        if let Some(ref name) = update.name {
+            sqlx::query("UPDATE accounts SET name = ? WHERE id_account = ?")
+                .bind(name)
                 .bind(update.id)
                 .execute(&mut *connection)
                 .await?;
         }
-        folder => {
-            sqlx::query("UPDATE accounts SET folder = ? WHERE id_account = ?")
-                .bind(folder)
+        if let Some(icon) = update.icon.as_ref() {
+            let icon = if icon.is_empty() { None } else { Some(icon) };
+            sqlx::query("UPDATE accounts SET icon = ? WHERE id_account = ?")
+                .bind(icon)
                 .bind(update.id)
                 .execute(&mut *connection)
                 .await?;
         }
-    }
+        if let Some(ref birth) = update.birth {
+            sqlx::query("UPDATE accounts SET birth = ? WHERE id_account = ?")
+                .bind(birth)
+                .bind(update.id)
+                .execute(&mut *connection)
+                .await?;
+        }
+        if let Some(ref enabled) = update.enabled {
+            sqlx::query("UPDATE accounts SET enabled = ? WHERE id_account = ?")
+                .bind(enabled)
+                .bind(update.id)
+                .execute(&mut *connection)
+                .await?;
+        }
+        if let Some(ref hidden) = update.hidden {
+            sqlx::query("UPDATE accounts SET hidden = ? WHERE id_account = ?")
+                .bind(hidden)
+                .bind(update.id)
+                .execute(&mut *connection)
+                .await?;
+        }
+        if let Some(use_internal) = update.use_internal {
+            crate::account::set_use_internal(&c.network(), &mut connection, update.id, use_internal)
+                .await?;
+        }
+        match update.folder {
+            0 => {
+                sqlx::query("UPDATE accounts SET folder = NULL WHERE id_account = ?")
+                    .bind(update.id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
+            folder => {
+                sqlx::query("UPDATE accounts SET folder = ? WHERE id_account = ?")
+                    .bind(folder)
+                    .bind(update.id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_account(account: u32, c: &Coin) -> Result<()> {
-    // Through the sync driver: a sync scanning the account is cancelled
-    // first, so it cannot write the account's rows back after the delete.
-    c.driver()?.delete(c, account).await
+    with_context("Cannot delete the account", async {
+        // Through the sync driver: a sync scanning the account is cancelled
+        // first, so it cannot write the account's rows back after the delete.
+        c.driver()?.delete(c, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn reorder_account(old_position: u32, new_position: u32, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot reorder the accounts", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::db::reorder_account(&mut connection, old_position, new_position).await
+        crate::db::reorder_account(&mut connection, old_position, new_position).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn new_account(na: &NewAccount, c: &Coin) -> Result<u32> {
-    let mut connection = c.get_connection().await?;
-    crate::account::new_account(&c.network(), &mut connection, na).await
+    with_context("Cannot create the account", async {
+        let mut connection = c.get_connection().await?;
+        crate::account::new_account(&c.network(), &mut connection, na).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn has_transparent_pub_key(account: u32, c: &Coin) -> Result<bool> {
-    let mut connection = c.get_connection().await?;
-    let r = crate::account::has_transparent_pub_key(&mut connection, account).await?;
-    Ok(r)
+    with_context("Cannot read the account's transparent key", async {
+        let mut connection = c.get_connection().await?;
+        let r = crate::account::has_transparent_pub_key(&mut connection, account).await?;
+        Ok(r)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn generate_next_dindex(account: u32, c: &Coin) -> Result<u32> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot generate a new address", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::generate_next_dindex(&c.network(), &mut connection, account).await
+        crate::account::generate_next_dindex(&c.network(), &mut connection, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn reset_sync(id: u32, c: &Coin) -> Result<()> {
-    c.driver()?
-        .rewind(c, id, crate::sync::driver::Rewind::Reset)
-        .await
+    with_context("Cannot reset the account's sync", async {
+        c.driver()?
+            .rewind(c, id, crate::sync::driver::Rewind::Reset)
+            .await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -417,11 +467,14 @@ pub struct TAddressTxCount {
 }
 
 pub async fn list_tx_history(account: u32, c: &Coin) -> Result<Vec<Tx>> {
-    tracing::debug!("list_tx_history: start for account {}", account);
-    let mut connection = c.get_connection().await?;
-    let txs = crate::db::fetch_txs(&mut connection, account).await?;
-    tracing::debug!("list_tx_history: got {} transactions", txs.len());
-    Ok(txs)
+    with_context("Cannot list the transactions", async {
+        tracing::debug!("list_tx_history: start for account {}", account);
+        let mut connection = c.get_connection().await?;
+        let txs = crate::db::fetch_txs(&mut connection, account).await?;
+        tracing::debug!("list_tx_history: got {} transactions", txs.len());
+        Ok(txs)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -442,21 +495,30 @@ pub struct Memo {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_memos(account: u32, c: &Coin) -> Result<Vec<Memo>> {
-    let mut connection = c.get_connection().await?;
-    let memos = crate::db::get_memos(&mut connection, account).await?;
-    Ok(memos)
+    with_context("Cannot list the memos", async {
+        let mut connection = c.get_connection().await?;
+        let memos = crate::db::get_memos(&mut connection, account).await?;
+        Ok(memos)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_addresses(ua_pools: u8, account: u32, c: &Coin) -> Result<Addresses> {
-    let mut connection = c.get_connection().await?;
-    crate::account::get_addresses(&c.network(), &mut connection, account, ua_pools).await
+    with_context("Cannot get the addresses", async {
+        let mut connection = c.get_connection().await?;
+        crate::account::get_addresses(&c.network(), &mut connection, account, ua_pools).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_addresses(account: u32, ua_pools: u8, c: &Coin) -> Result<Addresses> {
-    let mut connection = c.get_connection().await?;
-    crate::account::get_addresses(&c.network(), &mut connection, account, ua_pools).await
+    with_context("Cannot get the account's addresses", async {
+        let mut connection = c.get_connection().await?;
+        crate::account::get_addresses(&c.network(), &mut connection, account, ua_pools).await
+    })
+    .await
 }
 
 pub struct Addresses {
@@ -475,21 +537,27 @@ pub struct Addresses {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_tx_details(id_tx: u32, account: u32, c: &Coin) -> Result<TxAccount> {
-    let mut connection = c.get_connection().await?;
-    let tx = crate::account::get_tx_details(&mut connection, account, id_tx).await?;
-    Ok(tx)
+    with_context("Cannot read the transaction", async {
+        let mut connection = c.get_connection().await?;
+        let tx = crate::account::get_tx_details(&mut connection, account, id_tx).await?;
+        Ok(tx)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_notes(account: u32, c: &Coin) -> Result<Vec<TxNote>> {
-    let mut connection = c.get_connection().await?;
-    let notes = crate::db::get_notes(&mut connection, account).await?;
-    Ok(notes)
+    with_context("Cannot list the notes", async {
+        let mut connection = c.get_connection().await?;
+        let notes = crate::db::get_notes(&mut connection, account).await?;
+        Ok(notes)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn lock_note(id: u32, locked: bool, account: u32, c: &Coin) -> Result<()> {
-    lock(account, LockOp::Note { id_note: id, locked }, c).await
+    lock(account, LockOp::Note { id_note: id, locked }, c).await.context("Cannot lock or unlock the note")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -497,8 +565,11 @@ pub async fn fetch_transparent_address_tx_count(
     account: u32,
     c: &Coin,
 ) -> Result<Vec<TAddressTxCount>> {
-    let mut connection = c.get_connection().await?;
-    crate::db::fetch_transparent_address_tx_count(&mut connection, account).await
+    with_context("Cannot count the transactions of the transparent addresses", async {
+        let mut connection = c.get_connection().await?;
+        crate::db::fetch_transparent_address_tx_count(&mut connection, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -508,34 +579,46 @@ pub async fn fetch_address_tx_count(
     account: u32,
     c: &Coin,
 ) -> Result<Vec<TAddressTxCount>> {
-    let mut connection = c.get_connection().await?;
-    crate::account::fetch_address_tx_count(&c.network(), &mut connection, account, aggregate, pool_filter)
-        .await
+    with_context("Cannot count the transactions of the addresses", async {
+        let mut connection = c.get_connection().await?;
+        crate::account::fetch_address_tx_count(&c.network(), &mut connection, account, aggregate, pool_filter)
+            .await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn export_account(id: u32, passphrase: &str, c: &Coin) -> Result<Vec<u8>> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot export the account", async {
+        let mut connection = c.get_connection().await?;
 
-    let data = crate::io::export_account(&mut connection, id).await?;
-    let encrypted = encrypt(passphrase, &data)?;
-    Ok(encrypted)
+        let data = crate::io::export_account(&mut connection, id).await?;
+        let encrypted = encrypt(passphrase, &data)?;
+        Ok(encrypted)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn import_account(passphrase: &str, data: &[u8], c: &Coin) -> Result<()> {
-    // Decrypted here; only the write goes through the sync driver.
-    let decrypted = decrypt(passphrase, data)?;
-    c.driver()?
-        .apply(c, crate::sync::driver::Apply::ImportAccount { data: decrypted })
-        .await
+    with_context("Cannot import the account", async {
+        // Decrypted here; only the write goes through the sync driver.
+        let decrypted = decrypt(passphrase, data)?;
+        c.driver()?
+            .apply(c, crate::sync::driver::Apply::ImportAccount { data: decrypted })
+            .await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_account_frost_params(account: u32, c: &Coin) -> Result<Option<FrostParams>> {
-    let mut connection = c.get_connection().await?;
-    let dust = dust_threshold(c, &mut connection, account).await?;
-    crate::account::get_account_frost_params(&mut connection, account, dust).await
+    with_context("Cannot read the account's FROST parameters", async {
+        let mut connection = c.get_connection().await?;
+        let dust = dust_threshold(c, &mut connection, account).await?;
+        crate::account::get_account_frost_params(&mut connection, account, dust).await
+    })
+    .await
 }
 
 /// The fee of one logical action for `account`'s next transaction, read at
@@ -582,30 +665,42 @@ pub struct FrostParams {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_folders(c: &Coin) -> Result<Vec<Folder>> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot list the folders", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::list_folders(&mut connection).await
+        crate::account::list_folders(&mut connection).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn create_new_folder(name: &str, c: &Coin) -> Result<Folder> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot create the folder", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::create_new_folder(&mut connection, name).await
+        crate::account::create_new_folder(&mut connection, name).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn rename_folder(id: u32, name: &str, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot rename the folder", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::rename_folder(&mut connection, id, name).await
+        crate::account::rename_folder(&mut connection, id, name).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_folders(ids: &[u32], c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot delete the folders", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::delete_folders(&mut connection, ids).await
+        crate::account::delete_folders(&mut connection, ids).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -616,30 +711,42 @@ pub struct Folder {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_categories(c: &Coin) -> Result<Vec<Category>> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot list the categories", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::list_categories(&mut connection).await
+        crate::account::list_categories(&mut connection).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn create_new_category(category: &Category, c: &Coin) -> Result<u32> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot create the category", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::create_new_category(&mut connection, category).await
+        crate::account::create_new_category(&mut connection, category).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn rename_category(category: &Category, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot rename the category", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::rename_category(&mut connection, category).await
+        crate::account::rename_category(&mut connection, category).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_categories(ids: &[u32], c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot delete the categories", async {
+        let mut connection = c.get_connection().await?;
 
-    crate::account::delete_categories(&mut connection, ids).await
+        crate::account::delete_categories(&mut connection, ids).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -651,29 +758,32 @@ pub struct Category {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_exported_data(r#type: u8, account: u32, c: &Coin) -> Result<String> {
-    let buffer = vec![];
-    let mut writer = AsyncWriter::from_writer(buffer);
+    with_context("Cannot export the data", async {
+        let buffer = vec![];
+        let mut writer = AsyncWriter::from_writer(buffer);
 
-    let mut connection = c.get_connection().await?;
-    crate::db::export_data(&mut connection, account, r#type, &mut writer).await?;
-    let buffer = writer.into_inner().await?;
-    let res = String::from_utf8(buffer).unwrap();
-    Ok(res)
+        let mut connection = c.get_connection().await?;
+        crate::db::export_data(&mut connection, account, r#type, &mut writer).await?;
+        let buffer = writer.into_inner().await?;
+        let res = String::from_utf8(buffer).unwrap();
+        Ok(res)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn lock_recent_notes(height: u32, threshold: u32, account: u32, c: &Coin) -> Result<()> {
-    lock(account, LockOp::Above(height.saturating_sub(threshold)), c).await
+    lock(account, LockOp::Above(height.saturating_sub(threshold)), c).await.context("Cannot lock the recent notes")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn unlock_all_notes(account: u32, c: &Coin) -> Result<()> {
-    lock(account, LockOp::UnlockAll, c).await
+    lock(account, LockOp::UnlockAll, c).await.context("Cannot unlock the notes")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn toggle_all_notes(account: u32, c: &Coin) -> Result<()> {
-    lock(account, LockOp::ToggleAll, c).await
+    lock(account, LockOp::ToggleAll, c).await.context("Cannot lock or unlock the notes")
 }
 
 /// A lock change goes through the sync driver, so it never lands beside a
@@ -686,9 +796,12 @@ async fn lock(account: u32, op: LockOp, c: &Coin) -> Result<()> {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn max_spendable(pools: u8, account: u32, c: &Coin) -> Result<u64> {
-    let mut connection = c.get_connection().await?;
-    let (dust, pq_dust) = dust_thresholds(c, &mut connection, account).await?;
-    crate::db::max_spendable(&mut connection, account, pools, dust, pq_dust).await
+    with_context("Cannot compute the spendable amount", async {
+        let mut connection = c.get_connection().await?;
+        let (dust, pq_dust) = dust_thresholds(c, &mut connection, account).await?;
+        crate::db::max_spendable(&mut connection, account, pools, dust, pq_dust).await
+    })
+    .await
 }
 
 #[derive(Default, Debug)]

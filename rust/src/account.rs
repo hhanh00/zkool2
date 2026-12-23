@@ -3296,7 +3296,7 @@ mod ledger_account_tests {
         let coin = temp_coin("zondax_orchard").await;
         let r = new_account(&na("zondax", SEED_PHRASE, ZONDAX_SEED_HW, Some(7)), &coin).await;
         let err = r.err().expect("orchard pools must be rejected for Zondax");
-        assert!(err.to_string().contains("transparent and sapling"), "unexpected error: {err:#}");
+        assert!(format!("{err:#}").contains("transparent and sapling"), "unexpected error: {err:#}");
     }
 
     #[tokio::test]
@@ -3304,7 +3304,7 @@ mod ledger_account_tests {
         let coin = temp_coin("zondax_device").await;
         let r = new_account(&na("zondax", "", ZONDAX_SEED_HW, None), &coin).await;
         let err = r.err().expect("a keyless Zondax account must be refused");
-        assert!(err.to_string().contains("no longer supported"), "unexpected error: {err:#}");
+        assert!(format!("{err:#}").contains("no longer supported"), "unexpected error: {err:#}");
         assert!(list_accounts(&coin).await.unwrap().is_empty());
     }
 
@@ -3313,7 +3313,7 @@ mod ledger_account_tests {
         let coin = temp_coin("official_sapling").await;
         let r = new_account(&na("official", SEED_PHRASE, HwKind::Official as u8, Some(7)), &coin).await;
         let err = r.err().expect("sapling pools must be rejected for Official");
-        assert!(err.to_string().contains("transparent and ironwood"), "unexpected error: {err:#}");
+        assert!(format!("{err:#}").contains("transparent and ironwood"), "unexpected error: {err:#}");
     }
 }
 

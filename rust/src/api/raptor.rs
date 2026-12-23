@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::Result;
+use crate::with_context;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 use qrcode::{bits::Bits, EcLevel};
@@ -18,27 +19,30 @@ pub struct RaptorQParams {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn encode(path: &str, params: RaptorQParams) -> Result<Vec<Vec<u8>>> {
-    let mut file = File::open(path)?;
-    let mut data = vec![];
-    file.read_to_end(&mut data)?;
-    let ecl = ec_level_of(params.ec_level);
-    let version = qrcode::Version::Normal(params.version as i16);
-    let bits = Bits::new(version);
-    let max_length = bits.max_len(ecl)? / 8;
-    let max_length = max_length - 20; // header size = raptor params 12 + qr header 4 + packet header 4
-    let encoder = Encoder::with_defaults(&data, max_length as u16);
-    let header = encoder.get_config().serialize();
-    let packets = encoder.get_encoded_packets(params.repair);
-    let ser_packets = packets
-        .iter()
-        .map(|p| {
-            let mut packet = header.to_vec();
-            packet.extend(p.serialize());
-            packet
-        })
-        .collect::<Vec<_>>();
+    with_context("Cannot encode the file as QR codes", async {
+        let mut file = File::open(path)?;
+        let mut data = vec![];
+        file.read_to_end(&mut data)?;
+        let ecl = ec_level_of(params.ec_level);
+        let version = qrcode::Version::Normal(params.version as i16);
+        let bits = Bits::new(version);
+        let max_length = bits.max_len(ecl)? / 8;
+        let max_length = max_length - 20; // header size = raptor params 12 + qr header 4 + packet header 4
+        let encoder = Encoder::with_defaults(&data, max_length as u16);
+        let header = encoder.get_config().serialize();
+        let packets = encoder.get_encoded_packets(params.repair);
+        let ser_packets = packets
+            .iter()
+            .map(|p| {
+                let mut packet = header.to_vec();
+                packet.extend(p.serialize());
+                packet
+            })
+            .collect::<Vec<_>>();
 
-    Ok(ser_packets)
+        Ok(ser_packets)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb(sync))]
@@ -72,33 +76,36 @@ const FRAME_MIN_BYTES: usize = 16;
 /// largest PCZT the wallet accepts, is refused before any decoder exists.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn decode(packet: &[u8]) -> Result<Option<Vec<u8>>> {
-    if packet.len() < FRAME_MIN_BYTES {
-        anyhow::bail!(
-            "QR frame is {} bytes, at least {FRAME_MIN_BYTES} expected",
-            packet.len()
-        );
-    }
-    let header: [u8; 12] = packet[0..12].try_into().unwrap();
-    let oti = ObjectTransmissionInformation::deserialize(&header);
-    if oti.transfer_length() > crate::api::pay::PCZT_MAX_BYTES as u64 {
-        anyhow::bail!(
-            "QR transfer claims {} bytes, more than the {} the wallet accepts",
-            oti.transfer_length(),
-            crate::api::pay::PCZT_MAX_BYTES
-        );
-    }
+    with_context("Cannot decode the QR code", async {
+        if packet.len() < FRAME_MIN_BYTES {
+            anyhow::bail!(
+                "QR frame is {} bytes, at least {FRAME_MIN_BYTES} expected",
+                packet.len()
+            );
+        }
+        let header: [u8; 12] = packet[0..12].try_into().unwrap();
+        let oti = ObjectTransmissionInformation::deserialize(&header);
+        if oti.transfer_length() > crate::api::pay::PCZT_MAX_BYTES as u64 {
+            anyhow::bail!(
+                "QR transfer claims {} bytes, more than the {} the wallet accepts",
+                oti.transfer_length(),
+                crate::api::pay::PCZT_MAX_BYTES
+            );
+        }
 
-    let mut dec = DECODER.lock().unwrap();
-    let (stored, decoder) = dec.get_or_insert_with(|| (header, Decoder::new(oti)));
-    if *stored != header {
-        anyhow::bail!("QR frame belongs to a different transfer");
-    }
-    let packet = EncodingPacket::deserialize(&packet[12..]);
-    let result = decoder.decode(packet);
-    if result.is_some() {
-        *dec = None;
-    }
-    Ok(result)
+        let mut dec = DECODER.lock().unwrap();
+        let (stored, decoder) = dec.get_or_insert_with(|| (header, Decoder::new(oti)));
+        if *stored != header {
+            anyhow::bail!("QR frame belongs to a different transfer");
+        }
+        let packet = EncodingPacket::deserialize(&packet[12..]);
+        let result = decoder.decode(packet);
+        if result.is_some() {
+            *dec = None;
+        }
+        Ok(result)
+    })
+    .await
 }
 
 /// Forget the transfer in progress: the scanner page calls it when a scan
@@ -165,7 +172,7 @@ mod tests {
 
         assert_eq!(feed(&frames_a[0]).unwrap(), None);
         let err = feed(&frames_b[0]).unwrap_err();
-        assert!(err.to_string().contains("different transfer"), "{err}");
+        assert!(format!("{err:#}").contains("different transfer"), "{err:#}");
 
         let mut done = None;
         for frame in &frames_a[1..] {
@@ -190,7 +197,7 @@ mod tests {
     #[test]
     fn a_short_frame_is_refused() {
         let err = feed(&[0u8; 10]).unwrap_err();
-        assert!(err.to_string().contains("10 bytes"), "{err}");
+        assert!(format!("{err:#}").contains("10 bytes"), "{err:#}");
     }
 
     #[test]
@@ -205,6 +212,6 @@ mod tests {
         let mut frame = oti.serialize().to_vec();
         frame.extend_from_slice(&[0u8; 8]);
         let err = feed(&frame).unwrap_err();
-        assert!(err.to_string().contains("more than"), "{err}");
+        assert!(format!("{err:#}").contains("more than"), "{err:#}");
     }
 }

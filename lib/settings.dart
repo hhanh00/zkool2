@@ -1106,7 +1106,9 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     } catch (e) {
       compressLoading.dismiss();
       if (mounted) {
-        await showException(context, "Failed to decrypt vault: $e");
+        // A Rust error already says what failed ("Cannot recover the accounts
+        // from the vault: ..."); the download's errors do not.
+        await showException(context, e is AnyhowException ? errorRawText(e) : "Failed to decrypt vault: $e");
       }
       return;
     }

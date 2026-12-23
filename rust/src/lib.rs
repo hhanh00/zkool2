@@ -73,6 +73,28 @@ where
     }
 }
 
+/// Run an API function's body and put `what` in front of its error: the
+/// first link of the context chain the app shows ("Cannot prepare the
+/// payment: Not enough spendable funds: ..."). The body is a block, so every
+/// `?` in it gets the context, not only its last call.
+pub(crate) async fn with_context<T, C>(
+    what: C,
+    body: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T>
+where
+    C: std::fmt::Display + Send + Sync + 'static,
+{
+    anyhow::Context::context(body.await, what)
+}
+
+/// [`with_context`] for a synchronous body.
+pub(crate) fn with_context_sync<T, C>(what: C, body: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T>
+where
+    C: std::fmt::Display + Send + Sync + 'static,
+{
+    anyhow::Context::context(body(), what)
+}
+
 pub trait Sink<V>: Clone {
     fn send(&self, value: V) -> impl std::future::Future<Output = ()> + Send;
     fn send_error(&self, e: Error) -> impl std::future::Future<Output = ()> + Send;
