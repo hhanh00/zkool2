@@ -24,6 +24,12 @@ runs:
         done
         docker image prune --all --force > /dev/null
         df -h /
+    # Android lint in AGP 9 needs JDK 21; the Ubuntu image defaults to 17.
+    - name: Set up JDK
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
     - name: Install android codesign
       shell: bash
       run: |
