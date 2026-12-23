@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use juniper::{FieldError, FieldResult, GraphQLInputObject, GraphQLObject};
+use juniper::{GraphQLInputObject, GraphQLObject};
+use crate::graphql::{GqlError, GqlResult};
 
 use crate::api::voting::{Decision, VotingRoundListItem};
 use crate::api::voting_drive::{VotingDrive, VotingDriveStatus};
@@ -52,7 +53,7 @@ fn graphql_int(value: u32) -> i32 {
 }
 
 impl TryFrom<VotingRoundListItem> for VotingRound {
-    type Error = FieldError;
+    type Error = GqlError;
 
     fn try_from(round: VotingRoundListItem) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -60,10 +61,7 @@ impl TryFrom<VotingRoundListItem> for VotingRound {
             title: round.title,
             status: round.status,
             snapshot_height: i32::try_from(round.snapshot_height).map_err(|_| {
-                FieldError::new(
-                    "Voting round snapshot height is out of range",
-                    juniper::Value::Null,
-                )
+                GqlError::new("Voting round snapshot height is out of range")
             })?,
             bundle_count: graphql_int(round.bundle_count),
             action: round.action,
@@ -98,12 +96,12 @@ impl From<VotingDriveStatus> for VotingSubmissionStatus {
     }
 }
 
-fn authorized_account(id_account: i32, context: &Context, write: bool) -> FieldResult<u32> {
+fn authorized_account(id_account: i32, context: &Context, write: bool) -> GqlResult<u32> {
     check_auth(context, id_account, write)?;
     u32::try_from(id_account)
-        .map_err(|_| FieldError::new("Account id must be non-negative", juniper::Value::Null))
+        .map_err(|_| GqlError::new("Account id must be non-negative"))
 }
-pub async fn rounds(id_account: i32, context: &Context) -> FieldResult<Vec<VotingRound>> {
+pub async fn rounds(id_account: i32, context: &Context) -> GqlResult<Vec<VotingRound>> {
     let account = authorized_account(id_account, context, false)?;
     crate::api::voting::voting_round_list(account, &context.coin)
         .await?
@@ -116,13 +114,13 @@ pub async fn round(
     id_account: i32,
     round_id: String,
     context: &Context,
-) -> FieldResult<VotingRound> {
+) -> GqlResult<VotingRound> {
     let account = authorized_account(id_account, context, false)?;
     crate::api::voting::voting_round_list(account, &context.coin)
         .await?
         .into_iter()
         .find(|round| round.round_id == round_id)
-        .ok_or_else(|| FieldError::new("Unknown voting round", juniper::Value::Null))?
+        .ok_or_else(|| GqlError::new("Unknown voting round"))?
         .try_into()
 }
 
@@ -130,7 +128,7 @@ pub async fn submission_status(
     id_account: i32,
     round_id: String,
     context: &Context,
-) -> FieldResult<VotingSubmissionStatus> {
+) -> GqlResult<VotingSubmissionStatus> {
     let account = authorized_account(id_account, context, false)?;
     let live = context
         .voting_drives
@@ -159,7 +157,7 @@ pub async fn submit_vote(
     round_id: String,
     selections: Vec<VotingSelectionInput>,
     context: &Context,
-) -> FieldResult<VotingSubmissionStatus> {
+) -> GqlResult<VotingSubmissionStatus> {
     let account = authorized_account(id_account, context, true)?;
     let coin = &context.coin;
     if selections.is_empty() {
@@ -172,7 +170,7 @@ pub async fn submit_vote(
         .await?
         .into_iter()
         .find(|round| round.round_id == round_id)
-        .ok_or_else(|| FieldError::new("Unknown voting round", juniper::Value::Null))?;
+        .ok_or_else(|| GqlError::new("Unknown voting round"))?;
 
     let mut seen = HashSet::new();
     let mut validated = Vec::with_capacity(selections.len());

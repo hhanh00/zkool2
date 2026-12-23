@@ -21,7 +21,8 @@ use crate::pay::{
 use bigdecimal::num_bigint::BigInt;
 use bigdecimal::{BigDecimal, FromPrimitive, ToPrimitive};
 use chrono::NaiveDateTime;
-use juniper::{graphql_object, FieldError, FieldResult, GraphQLInputObject};
+use juniper::{graphql_object, GraphQLInputObject};
+use crate::graphql::{GqlError, GqlResult};
 
 pub struct Query {}
 
@@ -39,12 +40,9 @@ impl Query {
         id_account: i32,
         pending_only: Option<bool>,
         context: &Context,
-    ) -> FieldResult<Vec<crate::near_intents::SavedSwap>> {
+    ) -> GqlResult<Vec<crate::near_intents::SavedSwap>> {
         if id_account <= 0 {
-            return Err(juniper::FieldError::new(
-                "Invalid account ID",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("Invalid account ID"));
         }
         check_auth(context, id_account, false)?;
         Ok(crate::api::near_intents::near_intents_list_swaps(
@@ -57,7 +55,7 @@ impl Query {
 
     async fn near_intents_assets(
         context: &Context,
-    ) -> FieldResult<Vec<crate::near_intents::SwapAsset>> {
+    ) -> GqlResult<Vec<crate::near_intents::SwapAsset>> {
         check_admin_auth(context)?;
         Ok(crate::api::near_intents::near_intents_assets(&context.coin).await?)
     }
@@ -66,7 +64,7 @@ impl Query {
         deposit_address: String,
         deposit_memo: Option<String>,
         context: &Context,
-    ) -> FieldResult<crate::near_intents::SwapStatus> {
+    ) -> GqlResult<crate::near_intents::SwapStatus> {
         check_admin_auth(context)?;
         Ok(crate::api::near_intents::near_intents_status(
             deposit_address,
@@ -84,7 +82,7 @@ impl Query {
     async fn voting_rounds(
         id_account: i32,
         context: &Context,
-    ) -> FieldResult<Vec<crate::graphql::voting::VotingRound>> {
+    ) -> GqlResult<Vec<crate::graphql::voting::VotingRound>> {
         crate::graphql::voting::rounds(id_account, context).await
     }
 
@@ -93,7 +91,7 @@ impl Query {
         id_account: i32,
         round_id: String,
         context: &Context,
-    ) -> FieldResult<crate::graphql::voting::VotingRound> {
+    ) -> GqlResult<crate::graphql::voting::VotingRound> {
         crate::graphql::voting::round(id_account, round_id, context).await
     }
 
@@ -102,14 +100,14 @@ impl Query {
         id_account: i32,
         round_id: String,
         context: &Context,
-    ) -> FieldResult<crate::graphql::voting::VotingSubmissionStatus> {
+    ) -> GqlResult<crate::graphql::voting::VotingSubmissionStatus> {
         crate::graphql::voting::submission_status(id_account, round_id, context).await
     }
 
     async fn accounts(
         account_filter: Option<AccountFilter>,
         context: &Context,
-    ) -> FieldResult<Vec<Account>> {
+    ) -> GqlResult<Vec<Account>> {
         check_admin_auth(context)?;
         let mut conn = context.coin.get_connection().await?;
         let accounts = crate::db::list_accounts(&mut conn, context.coin.coin).await?;
@@ -144,7 +142,7 @@ impl Query {
         id_account: i32,
         height: Option<i32>,
         context: &Context,
-    ) -> FieldResult<Vec<Transaction>> {
+    ) -> GqlResult<Vec<Transaction>> {
         check_auth(context, id_account, false)?;
         let min_height = u32::try_from(height.unwrap_or_default()).unwrap_or_default();
         let mut conn = context.coin.get_connection().await?;
@@ -157,14 +155,14 @@ impl Query {
         id_account: i32,
         txid: String,
         context: &Context,
-    ) -> FieldResult<Transaction> {
+    ) -> GqlResult<Transaction> {
         check_auth(context, id_account, false)?;
         let mut txid = hex::decode(&txid)?;
         txid.reverse();
         let mut conn = context.coin.get_connection().await?;
         let transaction = crate::db::fetch_tx_by_txid(&mut conn, id_account as u32, &txid)
             .await?
-            .ok_or(FieldError::new("Unknown txid", juniper::Value::Null))?;
+            .ok_or(GqlError::new("Unknown txid"))?;
         Ok(transaction.into())
     }
 
@@ -172,7 +170,7 @@ impl Query {
         id_account: i32,
         id_transaction: i32,
         context: &Context,
-    ) -> FieldResult<Vec<String>> {
+    ) -> GqlResult<Vec<String>> {
         check_auth(context, id_account, false)?;
         let mut conn = context.coin.get_connection().await?;
         let memos =
@@ -184,7 +182,7 @@ impl Query {
         id_account: i32,
         height: Option<i32>,
         context: &Context,
-    ) -> FieldResult<Balance> {
+    ) -> GqlResult<Balance> {
         check_auth(context, id_account, false)?;
         let height = height.map(|h| h as u32);
         let mut conn = context.coin.get_connection().await?;
@@ -209,7 +207,7 @@ impl Query {
     async fn frost_params(
         id_account: i32,
         context: &Context,
-    ) -> FieldResult<Option<FrostParamsResult>> {
+    ) -> GqlResult<Option<FrostParamsResult>> {
         check_auth(context, id_account, false)?;
         crate::graphql::frost::frost_params(id_account, context).await
     }
@@ -224,23 +222,17 @@ impl Query {
         pools: Option<i32>,
         incoming: Option<bool>,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         check_auth(context, id_account, false)?;
         let account = u32::try_from(id_account)?;
         let available = crate::api::account::get_account_pools(account, &context.coin).await?;
         let pools = pools.unwrap_or(i32::from(available));
         if pools <= 0 || pools & !i32::from(ALL_POOLS) != 0 {
-            return Err(FieldError::new(
-                "Invalid pool mask: expected 1 through 15",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("Invalid pool mask: expected 1 through 15"));
         }
         let pools = pools as u8;
         if pools & !available != 0 {
-            return Err(FieldError::new(
-                "Selected pools are unavailable for this account",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("Selected pools are unavailable for this account"));
         }
         if incoming.unwrap_or(false) {
             Ok(crate::api::account::get_account_uivk(account, pools, &context.coin).await?)
@@ -253,7 +245,7 @@ impl Query {
         id_account: i32,
         pools: Option<i32>,
         context: &Context,
-    ) -> FieldResult<Addresses> {
+    ) -> GqlResult<Addresses> {
         check_auth(context, id_account, false)?;
         let mut conn = context.coin.get_connection().await?;
         let ua_pools = pools.unwrap_or(6) as u8;
@@ -270,7 +262,7 @@ impl Query {
     async fn unconfirmed_by_account(
         id_account: i32,
         context: &Context,
-    ) -> FieldResult<Vec<UnconfirmedTx>> {
+    ) -> GqlResult<Vec<UnconfirmedTx>> {
         check_auth(context, id_account, false)?;
         let mempool = MEMPOOL.lock().await;
         if let Some(unconfirmed_txs) = mempool.unconfirmed.get(&(id_account as u32)) {
@@ -291,7 +283,7 @@ impl Query {
         id_account: i32,
         diversifier_indices: Option<Vec<BigDecimal>>,
         context: &Context,
-    ) -> FieldResult<Vec<Note>> {
+    ) -> GqlResult<Vec<Note>> {
         check_auth(context, id_account, false)?;
         let network = context.coin.network();
         let mut conn = context.coin.get_connection().await?;
@@ -317,7 +309,7 @@ impl Query {
     }
 
     /// List all known assets with per-account unspent balances.
-    async fn assets(id_account: i32, context: &Context) -> FieldResult<Vec<AssetInfo>> {
+    async fn assets(id_account: i32, context: &Context) -> GqlResult<Vec<AssetInfo>> {
         check_auth(context, id_account, false)?;
         let mut conn = context.coin.get_connection().await?;
         let rows = crate::db::get_zsa_holdings(&mut conn, id_account as u32)
@@ -348,7 +340,7 @@ impl Query {
         Ok(assets)
     }
 
-    async fn current_height(context: &Context) -> FieldResult<i32> {
+    async fn current_height(context: &Context) -> GqlResult<i32> {
         let height = crate::api::network::get_current_height(&context.coin).await?;
         Ok(height as i32)
     }
@@ -357,7 +349,7 @@ impl Query {
         id_account: i32,
         payment: Payment,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         check_auth(context, id_account, false)?;
         let tx = prepare_tx(id_account, payment, &context.coin).await?;
         let txbin = bincode::encode_to_vec(&tx, bincode::config::standard())?;
@@ -365,7 +357,7 @@ impl Query {
         Ok(txhex)
     }
 
-    async fn decode_pczt(pczt: String, context: &Context) -> FieldResult<UnsignedTx> {
+    async fn decode_pczt(pczt: String, context: &Context) -> GqlResult<UnsignedTx> {
         let pczt = hex::decode(&pczt)?;
         let (pczt, _) =
             bincode::decode_from_slice::<PcztPackage, _>(&pczt, crate::api::pay::pczt_config())?;
@@ -377,7 +369,7 @@ impl Query {
         Ok(unsigned)
     }
 
-    async fn sign_tx(id_account: i32, pczt: String, context: &Context) -> FieldResult<String> {
+    async fn sign_tx(id_account: i32, pczt: String, context: &Context) -> GqlResult<String> {
         check_auth(context, id_account, true)?;
         let mut connection = context.coin.get_connection().await?;
         let pczt = hex::decode(&pczt)?;
@@ -401,7 +393,7 @@ impl Query {
         tx_bytes: String,
         id_account: Option<i32>,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         let tx = hex::decode(&tx_bytes)?;
         match id_account {
             Some(id_account) => {
@@ -444,7 +436,7 @@ pub async fn prepare_tx(
     id_account: i32,
     payment: Payment,
     coin: &Coin,
-) -> FieldResult<crate::api::pay::PcztPackage> {
+) -> GqlResult<crate::api::pay::PcztPackage> {
     let mut connection = coin.get_connection().await?;
     let mut client = coin.client().await?;
 
@@ -569,7 +561,7 @@ impl Account {
         self.incoming_only
     }
 
-    pub async fn transactions(&self, context: &Context) -> FieldResult<Vec<Transaction>> {
+    pub async fn transactions(&self, context: &Context) -> GqlResult<Vec<Transaction>> {
         let txs = Query::transactions_by_account(self.id, None, context).await?;
         Ok(txs)
     }
@@ -601,14 +593,14 @@ impl Transaction {
 
     /// Why the memos, recipients and fee of the transaction are missing;
     /// null when they are not.
-    pub async fn missing_details(&self, context: &Context) -> FieldResult<Option<String>> {
+    pub async fn missing_details(&self, context: &Context) -> GqlResult<Option<String>> {
         let reason =
             crate::details::missing_reason(&context.coin, self.account as u32, self.id as u32)
                 .await?;
         Ok(reason.map(|reason| reason.to_string()))
     }
 
-    pub async fn notes(&self, context: &Context) -> FieldResult<Vec<Note>> {
+    pub async fn notes(&self, context: &Context) -> GqlResult<Vec<Note>> {
         let network = context.coin.network();
         let mut conn = context.coin.get_connection().await?;
         let keys = crate::db::account_viewing_keys(&mut conn, self.account as u32).await?;
@@ -621,7 +613,7 @@ impl Transaction {
         Ok(notes)
     }
 
-    pub async fn outputs(&self, context: &Context) -> FieldResult<Vec<Output>> {
+    pub async fn outputs(&self, context: &Context) -> GqlResult<Vec<Output>> {
         let mut conn = context.coin.get_connection().await?;
         let outputs =
             crate::account::tx_outputs(&mut conn, self.account as u32, self.id as u32).await?;
@@ -638,7 +630,7 @@ impl Transaction {
             .collect())
     }
 
-    pub async fn spends(&self, context: &Context) -> FieldResult<Vec<Note>> {
+    pub async fn spends(&self, context: &Context) -> GqlResult<Vec<Note>> {
         let network = context.coin.network();
         let mut conn = context.coin.get_connection().await?;
         let keys = crate::db::account_viewing_keys(&mut conn, self.account as u32).await?;
@@ -682,13 +674,13 @@ impl Note {
     pub fn memo(&self) -> Option<String> {
         self.memo.clone()
     }
-    pub async fn tx(&self, context: &Context) -> FieldResult<Transaction> {
+    pub async fn tx(&self, context: &Context) -> GqlResult<Transaction> {
         context
             .tx_loader
             .try_load(self.tx)
             .await
             .map_err(|_| anyhow::anyhow!("No tx exists for ID {}", self.tx))?
-            .map_err(|err| FieldError::new(err.to_string(), juniper::Value::Null))
+            .map_err(|err| GqlError::new(err.to_string()))
     }
 }
 
@@ -697,7 +689,7 @@ pub fn zats_to_zec(zats: i64) -> bigdecimal::BigDecimal {
     BigDecimal::from_bigint(digits, 8)
 }
 
-pub fn zec_to_zats(zec: bigdecimal::BigDecimal) -> FieldResult<i64> {
+pub fn zec_to_zats(zec: bigdecimal::BigDecimal) -> GqlResult<i64> {
     let (digit, _) = zec.with_scale(8).into_bigint_and_scale();
     let digits = digit.to_u64_digits().1;
     if digits.len() > 1 {
