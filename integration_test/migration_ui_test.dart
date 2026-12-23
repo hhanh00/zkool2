@@ -137,7 +137,7 @@ void main() {
         await pumpFor(tester, const Duration(seconds: 2));
       }
       // The status card says so first; the dialog opens a frame or more later.
-      await pumpUntil(tester, () => find.text("All notes have been migrated to Ironwood.").evaluate().isNotEmpty,
+      await pumpUntil(tester, () => find.text("All unlocked notes have been migrated to Ironwood.").evaluate().isNotEmpty,
           timeout: shortTimeout, what: "the completion dialog",);
 
       // Complete only once the hop confirmed, so Ironwood already holds it.

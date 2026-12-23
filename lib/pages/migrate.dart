@@ -310,7 +310,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
             content: Text(
               splitOnly
                   ? "Your $from notes are split into standard denominations, ready for a later migration."
-                  : "All notes have been migrated to ${_poolName(status.destinationPool)}.",
+                  : "All unlocked notes have been migrated to ${_poolName(status.destinationPool)}.",
             ),
             actions: [
               TextButton(
@@ -346,6 +346,9 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
       final unlocked = source == null
           ? BigInt.zero
           : notes.where((n) => n.pool == source && !n.locked && n.idAsset == null).fold(BigInt.zero, (total, n) => total + n.value);
+      // Locked notes stay where they are: the run plans nothing with them.
+      final lockedNotes = source == null ? const <TxNote>[] : notes.where((n) => n.pool == source && n.locked && n.idAsset == null).toList();
+      final lockedValue = lockedNotes.fold(BigInt.zero, (total, n) => total + n.value);
       final canStart = source != null && destination != null && unlocked > BigInt.zero;
       final splitOnly = source != null && source == destination;
       final heading = source != null && destination != null
@@ -359,7 +362,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
               : null
           : source != null && unlocked == BigInt.zero
               ? "No unlocked ${_poolName(source)} notes to migrate. Notes awaiting confirmation, "
-                  "or locked by a pending transaction, count once they clear."
+                  "locked by you, or locked by a pending transaction, count once they clear."
               : null;
       int? poolOf(int bit) => bit == 0 ? null : bit.bitLength - 1;
 
@@ -476,6 +479,8 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                                 from: _poolName(source),
                                 to: _poolName(destination),
                                 splitOnly: splitOnly,
+                                lockedCount: lockedNotes.length,
+                                lockedValue: lockedValue,
                               ),
                             ],
                             const Gap(16),
@@ -675,7 +680,7 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
                                       : phase == 'complete'
                                           ? splitOnly
                                               ? "$from notes are in standard denominations"
-                                              : "All notes have been migrated"
+                                              : "All unlocked notes have been migrated"
                                           : "Start the migration to move your funds",
                       style: tt.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
                     ),
@@ -808,6 +813,8 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
     required String from,
     required String to,
     required bool splitOnly,
+    required int lockedCount,
+    required BigInt lockedValue,
   }) {
     final tt = Theme.of(context).textTheme;
     final muted = tt.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
@@ -829,6 +836,17 @@ class _MigratePageState extends ConsumerState<MigratePage> with WidgetsBindingOb
         _feeRow("Fees ($steps)", e.splitFees + e.hopFees, bold: true),
         if (!splitOnly) _feeRow("To $to", e.moved),
         if (e.leftBehind > BigInt.zero) _feeRow("Left in $from", e.leftBehind),
+        // With this row the block adds up to the pool's balance.
+        if (lockedCount > 0) ...[
+          _feeRow("Locked in $from (${plural(lockedCount, "note")})", lockedValue),
+          const Gap(4),
+          Text(
+            "Locked notes are not ${splitOnly ? "split" : "migrated"}. Unlock them in the Notes tab to include them; "
+            "a note locked by a pending transaction unlocks once it confirms.",
+            key: const Key("migrate_locked_warning"),
+            style: tt.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
         const Gap(4),
         Text("At today's fee, from the notes the wallet holds now.", style: muted),
       ],
