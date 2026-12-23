@@ -1,6 +1,23 @@
 # Changelog
 
 
+## [6.42.0-rc.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc...zkool-v6.42.0-rc.1) (2026-12-23)
+
+
+### Features
+
+* **ui:** show the locked notes a migration leaves behind ([#1779](https://github.com/hhanh00/zkool2/issues/1779)) ([bae5fff](https://github.com/hhanh00/zkool2/commit/bae5fff5b395e511fc0acacda5bc6128efd9cc91))
+
+
+### Bug Fixes
+
+* **pay:** say why a payment cannot be built ([#1780](https://github.com/hhanh00/zkool2/issues/1780)) ([#1781](https://github.com/hhanh00/zkool2/issues/1781)) ([bae5fff](https://github.com/hhanh00/zkool2/commit/bae5fff5b395e511fc0acacda5bc6128efd9cc91))
+
+
+### Miscellaneous Chores
+
+* release 6.42.0-rc.1 ([bae5fff](https://github.com/hhanh00/zkool2/commit/bae5fff5b395e511fc0acacda5bc6128efd9cc91))
+
 ## [6.42.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.41.0...zkool-v6.42.0-rc) (2026-12-22)
 
 
