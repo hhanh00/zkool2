@@ -689,6 +689,7 @@ mod tests {
             taddress: None,
             uncompressed: false,
             post_quantum: false,
+            locked: false,
         };
         let mut input_pools = vec![vec![]; NUM_POOLS];
         input_pools[2].push(note(5, 2, 0));
