@@ -20,7 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # x86_64: the NDK has no Linux arm64 host. The Android action
+          # frees disk space first; the stock image runs out.
+          - os: ubuntu-24.04
             target: android
           # Pinned: the runner's glibc sets the minimum for the AppImage and
           # the .deb, so a moving label raises it without any change here.
