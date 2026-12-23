@@ -237,6 +237,27 @@ void main() {
     expect(find.text('To Sapling'), findsNothing);
   });
 
+  testWidgets('no locked row when nothing is locked', (tester) async {
+    await open(tester, notes: [_note(1, 1), _note(2, 2, locked: true)]);
+    await choose(tester, 'migrate_source', 'Sap');
+    await choose(tester, 'migrate_destination', 'Iwd');
+    expect(find.byKey(const Key('migrate_estimate')), findsOneWidget);
+    expect(find.byKey(const Key('migrate_locked_warning')), findsNothing);
+  });
+
+  testWidgets('locked notes are shown as staying behind', (tester) async {
+    // Two locked Sapling notes; the locked Orchard note is not the source's.
+    await open(tester, notes: [_note(1, 1), _note(2, 1, value: 100000, locked: true), _note(3, 1, value: 25000, locked: true), _note(4, 2, locked: true)]);
+    await choose(tester, 'migrate_source', 'Sap');
+    await choose(tester, 'migrate_destination', 'Iwd');
+    expect(find.text('Locked in Sapling (2 notes)'), findsOneWidget);
+    expect(find.text('0.00125000'), findsOneWidget);
+    expect(find.textContaining('Locked notes are not migrated.'), findsOneWidget);
+
+    await choose(tester, 'migrate_destination', 'Sap');
+    expect(find.textContaining('Locked notes are not split.'), findsOneWidget);
+  });
+
   testWidgets('no estimate without an unlocked note to move', (tester) async {
     await open(tester, notes: [_note(1, 1, locked: true)]);
     await choose(tester, 'migrate_source', 'Sap');
