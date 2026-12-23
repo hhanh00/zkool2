@@ -100,6 +100,9 @@ pub struct InputNote {
     /// Transparent only: the coin is post-quantum (ZIP 273). Its spend is
     /// about 7.9 KB, so it is spent only when nothing else pays.
     pub post_quantum: bool,
+    /// Locked by the user or by a transaction not yet mined: never spent,
+    /// only counted when a payment falls short.
+    pub locked: bool,
 }
 
 impl InputNote {

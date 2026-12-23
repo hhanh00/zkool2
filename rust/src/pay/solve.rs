@@ -628,6 +628,117 @@ impl Ord for QueueItem {
     }
 }
 
+/// The fixed context of one selection run over `notes`, already filtered
+/// and sorted.
+#[allow(clippy::too_many_arguments)]
+fn build_context<'a>(
+    notes: &'a [Note],
+    outputs: &[Output],
+    f_unit: u64,
+    pricing: InputPricing,
+    migration: bool,
+    recipient_pays_fee: bool,
+    first_recipient_amount: u64,
+    change_pools: u8,
+    sapling_closed: bool,
+) -> Context<'a> {
+    let mut output_amounts = [0u64; N_POOLS];
+    let mut n_outputs = [0u32; N_POOLS];
+    let mut t_out_size = 0u64;
+    let mut output_sum = 0u64;
+
+    // Derive n_assets and per-asset output amounts from outputs
+    let n_assets = outputs.iter().map(|o| o.asset_index).max().unwrap_or(0) + 1;
+    let mut asset_output_amounts = vec![0u64; n_assets as usize];
+    let mut orchard_asset_outputs = vec![0u32; n_assets as usize];
+
+    for o in outputs {
+        let p = o.pool as usize;
+        if p < N_POOLS {
+            output_amounts[p] = output_amounts[p].saturating_add(o.amount);
+            n_outputs[p] = n_outputs[p].saturating_add(1);
+            if p == 0 {
+                t_out_size = t_out_size.saturating_add(o.t_size);
+            }
+            if p == 2 {
+                orchard_asset_outputs[o.asset_index as usize] =
+                    orchard_asset_outputs[o.asset_index as usize].saturating_add(1);
+            }
+        }
+        output_sum = output_sum.saturating_add(o.amount);
+        asset_output_amounts[o.asset_index as usize] += o.amount;
+    }
+    info!(
+        "solve: output_sum={} zats, n_assets={}, asset_output_amounts={:?}, n_outputs={:?}, output_amounts={:?}",
+        output_sum, n_assets, asset_output_amounts, n_outputs, output_amounts
+    );
+
+    Context {
+        notes,
+        n_assets,
+        asset_output_amounts,
+        output_amounts,
+        n_outputs,
+        t_out_size,
+        orchard_asset_outputs,
+        f_unit,
+        pricing,
+        migration,
+        recipient_pays_fee,
+        first_recipient_amount,
+        change_pools,
+        sapling_closed,
+        first_recipient_in_sapling: outputs.first().is_some_and(|o| o.pool == 1),
+    }
+}
+
+/// What spending every one of `notes` (less the ZEC dust [`select_notes`]
+/// drops) would bring in and cost, to explain a selection that failed.
+pub(super) struct SpendAll {
+    /// Value of the notes per asset: index 0 is ZEC, 1+ the outputs' assets.
+    pub spendable: Vec<u64>,
+    /// The lowest ZIP 317 fee over the allowed change pools.
+    pub fee: u64,
+}
+
+/// [`SpendAll`] for `notes` paying `outputs`, priced as [`select_notes`]
+/// prices them.
+pub(super) fn spend_all(
+    notes: &[Note],
+    outputs: &[Output],
+    f_unit: u64,
+    pricing: InputPricing,
+    migration: bool,
+    change_pools: u8,
+) -> SpendAll {
+    let notes: Vec<Note> = notes
+        .iter()
+        .filter(|n| n.asset_index != 0 || n.amount >= f_unit)
+        .cloned()
+        .collect();
+    let ctx = build_context(
+        &notes,
+        outputs,
+        f_unit,
+        pricing,
+        migration,
+        false,
+        0,
+        change_pools,
+        false,
+    );
+    let state = (0..notes.len()).fold(initial_state(&ctx), |s, i| apply(&s, i, &notes[i]));
+    let fee = (0..N_POOLS as u8)
+        .filter(|cp| change_pools & (1 << cp) != 0)
+        .map(|cp| fee_for_change_pool(&state, &ctx, cp))
+        .min()
+        .unwrap_or(0);
+    SpendAll {
+        spendable: state.asset_sums,
+        fee,
+    }
+}
+
 // ---------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------
@@ -679,39 +790,7 @@ pub(super) fn select_notes(
         return None;
     }
 
-    // ---- 2. Build output aggregates ---------------------------------------
-    let mut output_amounts = [0u64; N_POOLS];
-    let mut n_outputs = [0u32; N_POOLS];
-    let mut t_out_size = 0u64;
-    let mut output_sum = 0u64;
-
-    // Derive n_assets and per-asset output amounts from outputs
-    let n_assets = outputs.iter().map(|o| o.asset_index).max().unwrap_or(0) + 1;
-    let mut asset_output_amounts = vec![0u64; n_assets as usize];
-    let mut orchard_asset_outputs = vec![0u32; n_assets as usize];
-
-    for o in outputs {
-        let p = o.pool as usize;
-        if p < N_POOLS {
-            output_amounts[p] = output_amounts[p].saturating_add(o.amount);
-            n_outputs[p] = n_outputs[p].saturating_add(1);
-            if p == 0 {
-                t_out_size = t_out_size.saturating_add(o.t_size);
-            }
-            if p == 2 {
-                orchard_asset_outputs[o.asset_index as usize] =
-                    orchard_asset_outputs[o.asset_index as usize].saturating_add(1);
-            }
-        }
-        output_sum = output_sum.saturating_add(o.amount);
-        asset_output_amounts[o.asset_index as usize] += o.amount;
-    }
-    info!(
-        "select_notes: output_sum={} zats, n_assets={}, asset_output_amounts={:?}, n_outputs={:?}, output_amounts={:?}",
-        output_sum, n_assets, asset_output_amounts, n_outputs, output_amounts
-    );
-
-    // ---- 3. Sort notes: shielded pools first, then transparent; within each
+    // ---- 2. Sort notes: shielded pools first, then transparent; within each
     //         pool descending by amount (best notes for greedy + heuristic) --
     let mut sorted: Vec<Note> = filtered;
     sorted.sort_by(|a, b| {
@@ -720,15 +799,10 @@ pub(super) fn select_notes(
         a_shielded.cmp(&b_shielded).then(b.amount.cmp(&a.amount))
     });
 
-    // ---- 4. Build context -------------------------------------------------
-    let ctx = Context {
-        notes: &sorted,
-        n_assets,
-        asset_output_amounts,
-        output_amounts,
-        n_outputs,
-        t_out_size,
-        orchard_asset_outputs,
+    // ---- 3. Build context -------------------------------------------------
+    let ctx = build_context(
+        &sorted,
+        outputs,
         f_unit,
         pricing,
         migration,
@@ -736,10 +810,9 @@ pub(super) fn select_notes(
         first_recipient_amount,
         change_pools,
         sapling_closed,
-        first_recipient_in_sapling: outputs.first().is_some_and(|o| o.pool == 1),
-    };
+    );
 
-    // ---- 5. Greedy baseline -----------------------------------------------
+    // ---- 4. Greedy baseline -----------------------------------------------
     info!("select_notes: running greedy baseline...");
     let (mut best_state, mut best_cost, mut best_pool) = match greedy_solution(&ctx) {
         Some((state, cost, pool)) => {
@@ -766,8 +839,8 @@ pub(super) fn select_notes(
             let (cost, pool) = evaluate(&state, &ctx);
             if cost == u64::MAX {
                 info!(
-                    "select_notes: FAIL — all notes (asset_sums[0]={}) still infeasible. output_sum={}, recipient_pays_fee={}, first_recipient={}",
-                    state.asset_sums[0], output_sum, recipient_pays_fee, first_recipient_amount
+                    "select_notes: FAIL — all notes (asset_sums[0]={}) still infeasible. asset_output_amounts={:?}, recipient_pays_fee={}, first_recipient={}",
+                    state.asset_sums[0], ctx.asset_output_amounts, recipient_pays_fee, first_recipient_amount
                 );
                 return None;
             }
@@ -786,7 +859,7 @@ pub(super) fn select_notes(
     let mut seen: HashMap<StateKey, u64> = HashMap::new();
     let mut seq: u64 = 0;
 
-    // ---- 6. Initialize search ---------------------------------------------
+    // ---- 5. Initialize search ---------------------------------------------
     let start = initial_state(&ctx);
     let start_bound = lower_bound(&start, &ctx);
     if bound_can_beat(start_bound, best_cost) {
@@ -797,7 +870,7 @@ pub(super) fn select_notes(
         }));
     }
 
-    // ---- 7. Best-first branch-and-bound -----------------------------------
+    // ---- 6. Best-first branch-and-bound -----------------------------------
     while let Some(Reverse(item)) = heap.pop() {
         if tracker.exceeded() {
             break; // anytime cutoff
@@ -860,7 +933,7 @@ pub(super) fn select_notes(
         }
     }
 
-    // ---- 8. Build Selection ------------------------------------------------
+    // ---- 7. Build Selection ------------------------------------------------
     // `best_fee` is the fee for `best_pool`. Recomputing
     // the globally cheapest change pool here could silently replace the
     // privacy-optimal pool with a less-private one.

@@ -56,6 +56,7 @@ use crate::{
     api::{coin::Network, issuance::IssuanceInfo, pay::PcztPackage},
     keys::SaplingFullViewingKey,
     pay::{
+        error::{LeftOut, LeftOutReason, Shortfall, ShortfallLead},
         fee::{fee_rule, pq_dust, resolve_cost_per_action, InputPricing, MAX_PQ_INPUTS},
         material::{SpendMaterial, TreeEdges},
         pool::{PoolMask, NUM_POOLS},
@@ -258,7 +259,7 @@ pub fn is_no_feasible_selection(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
         matches!(
             c.downcast_ref::<crate::pay::error::Error>(),
-            Some(crate::pay::error::Error::NoFeasibleSelection)
+            Some(crate::pay::error::Error::NoFeasibleSelection(_))
         )
     })
 }
@@ -425,6 +426,40 @@ pub fn is_sapling_closed(network: &Network, height: u32) -> bool {
     network.is_nu_active(NetworkUpgrade::Nu8, BlockHeight::from_u32(height))
 }
 
+/// The funds left out of a plan, per asset and reason, for a [`Shortfall`].
+#[derive(Default)]
+struct LeftOutTally(HashMap<[u8; 32], Vec<LeftOut>>);
+
+impl LeftOutTally {
+    /// Counts `amount` of the asset `asset_base` (empty or zero for ZEC) as
+    /// left out for `reason`. Unconfirmed funds keep the longest wait.
+    fn add(&mut self, asset_base: &[u8], reason: LeftOutReason, amount: u64) {
+        let asset: [u8; 32] = asset_base.try_into().unwrap_or([0u8; 32]);
+        let entries = self.0.entry(asset).or_default();
+        match entries.iter_mut().find(|e| e.reason.rank() == reason.rank()) {
+            Some(e) => {
+                e.amount += amount;
+                if let (
+                    LeftOutReason::Unconfirmed { blocks },
+                    LeftOutReason::Unconfirmed { blocks: more },
+                ) = (&mut e.reason, reason)
+                {
+                    *blocks = (*blocks).max(more);
+                }
+            }
+            None => entries.push(LeftOut { reason, amount }),
+        }
+    }
+
+    /// What was left out of `asset`, in the order the filters run.
+    fn take(&mut self, asset: &[u8; 32]) -> Vec<LeftOut> {
+        let mut entries = self.0.remove(asset).unwrap_or_default();
+        entries.retain(|e| e.amount > 0);
+        entries.sort_by_key(|e| e.reason.rank());
+        entries
+    }
+}
+
 pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     let PlanInputs {
         network,
@@ -450,27 +485,49 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
     }
     let preselected = mode.preselected();
 
-    let max_height = height.saturating_sub(confirmations);
-    for pool in 0..NUM_POOLS {
-        if src_pools & (1 << pool) == 0 {
-            input_pools[pool].clear();
-        } else {
-            input_pools[pool].retain(|n| n.height <= max_height);
-        }
-    }
-
-    // Preselected filter: restrict to specific note IDs (e.g. migration)
+    // Preselected filter: restrict to specific note IDs (e.g. migration).
+    // First, so that the notes a migration never wanted are not reported
+    // as left out.
     if let Some(ids) = preselected {
         for pool in 0..NUM_POOLS {
             input_pools[pool].retain(|n| ids.contains(&n.id));
         }
     }
 
+    // Each note left out is counted once, under the first reason that
+    // applies, to say why when the payment falls short.
+    let mut left_out = LeftOutTally::default();
+    let max_height = height.saturating_sub(confirmations);
+    for pool in 0..NUM_POOLS {
+        let allowed = src_pools & (1 << pool) != 0;
+        input_pools[pool].retain(|n| {
+            let reason = if n.locked {
+                LeftOutReason::Locked
+            } else if !allowed {
+                LeftOutReason::OtherPool
+            } else if n.height > max_height {
+                LeftOutReason::Unconfirmed {
+                    blocks: (n.height + confirmations).saturating_sub(height),
+                }
+            } else {
+                return true;
+            };
+            left_out.add(&n.asset_base, reason, n.amount);
+            false
+        });
+    }
+
     // A post-quantum coin worth less than its own spend's fee is dust.
     let pq_dust = pq_dust(network, height, cost_per_action);
     let (mut input_pools, recipients, recipient_pays_fee) = if smart_transparent {
         let mut notes = std::mem::take(&mut input_pools[0]);
-        notes.retain(|n| !n.post_quantum || n.amount >= pq_dust);
+        notes.retain(|n| {
+            let dust = n.post_quantum && n.amount < pq_dust;
+            if dust {
+                left_out.add(&n.asset_base, LeftOutReason::Dust, n.amount);
+            }
+            !dust
+        });
         // Group by taddress, pick one random address to shield
         notes.sort_by_key(|n| n.taddress);
         let groups: Vec<Vec<InputNote>> = notes
@@ -582,7 +639,11 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         pool.retain(|n| {
             let is_zec = n.asset_base.is_empty() || n.asset_base.iter().all(|&byte| byte == 0);
             let dust = if n.post_quantum { pq_dust } else { cost_per_action };
-            !is_zec || n.amount >= dust
+            let keep = !is_zec || n.amount >= dust;
+            if !keep {
+                left_out.add(&n.asset_base, LeftOutReason::Dust, n.amount);
+            }
+            keep
         });
     }
     info!(
@@ -733,7 +794,9 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         .iter()
         .any(|r| is_tex(network, &r.address).unwrap_or(false));
     if pays_tex {
-        pq_notes.clear();
+        for n in pq_notes.drain(..) {
+            left_out.add(&[], LeftOutReason::PostQuantumTex, n.amount);
+        }
     }
     pq_notes.sort_by_key(|n| std::cmp::Reverse(n.amount));
     let n_pq_offered = pq_notes.len().min(MAX_PQ_INPUTS);
@@ -778,7 +841,73 @@ pub(crate) fn plan_outputs(inp: PlanInputs) -> Result<PlanOutputs> {
         {
             crate::pay::error::Error::TooManyPostQuantumCoins(MAX_PQ_INPUTS)
         } else {
-            crate::pay::error::Error::NoFeasibleSelection
+            // Say why: price spending every note that was offered, and
+            // lead with the first of an asset short of itself, ZEC short of
+            // the amount (and fee), or a fee the amount cannot pay.
+            let candidates = other_notes.iter().chain(&pq_notes).cloned().collect::<Vec<_>>();
+            let all = solve::spend_all(
+                &candidates,
+                &select_outputs,
+                cost_per_action,
+                pricing,
+                migration && ironwood_active,
+                change_pools,
+            );
+            let needed = |asset: u8| {
+                select_outputs
+                    .iter()
+                    .filter(|o| o.asset_index == asset)
+                    .map(|o| o.amount)
+                    .sum::<u64>()
+            };
+            let spendable = |asset: usize| all.spendable.get(asset).copied().unwrap_or(0);
+            let zec_needed = needed(0);
+            let first_amount = recipients.first().map(|r| r.amount).unwrap_or(0);
+            let short_asset = zsa_assets
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a, needed(i as u8 + 1), spendable(i + 1)))
+                .find(|(_, needed, spendable)| spendable < needed);
+            let (asset, lead) = if let Some((asset, needed, spendable)) = short_asset {
+                let name = recipients
+                    .iter()
+                    .find(|r| r.asset_base == asset.to_vec())
+                    .and_then(|r| r.asset_name.clone())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("asset {}…", &hex::encode(asset)[..8]));
+                let lead = ShortfallLead::Asset {
+                    name,
+                    needed,
+                    spendable,
+                };
+                (*asset, lead)
+            } else {
+                let lead = if !recipient_pays_fee || spendable(0) < zec_needed {
+                    ShortfallLead::Zec {
+                        amount: zec_needed,
+                        fee: if recipient_pays_fee { 0 } else { all.fee },
+                        spendable: spendable(0),
+                    }
+                } else if smart_transparent {
+                    ShortfallLead::ShieldFee {
+                        amount: first_amount,
+                        fee: all.fee,
+                    }
+                } else {
+                    ShortfallLead::FeeOverAmount {
+                        amount: first_amount,
+                        fee: all.fee,
+                    }
+                };
+                (zec_key, lead)
+            };
+            // The amount a recipient pays the fee from is the user's: no
+            // funds left out would make it cover the fee.
+            let left_out = match lead {
+                ShortfallLead::FeeOverAmount { .. } => vec![],
+                _ => left_out.take(&asset),
+            };
+            crate::pay::error::Error::NoFeasibleSelection(Box::new(Shortfall { lead, left_out }))
         }
     })?;
     // A post-quantum input, like a post-quantum output, needs v7.
@@ -1678,6 +1807,7 @@ pub async fn fetch_unspent_notes_grouped_by_pool(
             taddress: taddress.map(|v| v as u32),
             uncompressed,
             post_quantum,
+            locked: false,
         }
     })
     .fetch_all(connection)
@@ -1694,13 +1824,13 @@ pub async fn fetch_unspent_notes_by_pool(
         "SELECT a.id_note, a.height, a.pool, a.value, a.id_asset, a.taddress,
                 COALESCE(ast.asset_base, X'0000000000000000000000000000000000000000000000000000000000000000') as asset_base,
                 COALESCE(t.uncompressed, FALSE) as uncompressed,
-                COALESCE(t.scope, 0) = 2 as post_quantum
+                COALESCE(t.scope, 0) = 2 as post_quantum,
+                a.locked
         FROM notes a
         LEFT JOIN spends b ON a.id_note = b.id_note
         LEFT JOIN assets ast ON a.id_asset = ast.id_asset
         LEFT JOIN transparent_address_accounts t ON a.taddress = t.id_taddress
-        WHERE b.id_note IS NULL AND a.account = ?
-        AND locked = 0",
+        WHERE b.id_note IS NULL AND a.account = ?",
     )
     .bind(account)
     .map(|row: SqliteRow| {
@@ -1713,6 +1843,7 @@ pub async fn fetch_unspent_notes_by_pool(
         let asset_base: Vec<u8> = row.get(6);
         let uncompressed: bool = row.get(7);
         let post_quantum: bool = row.get(8);
+        let locked: bool = row.get(9);
         InputNote {
             id: id_note,
             height,
@@ -1724,6 +1855,7 @@ pub async fn fetch_unspent_notes_by_pool(
             taddress: taddress.map(|v| v as u32),
             uncompressed,
             post_quantum,
+            locked,
         }
     })
     .fetch_all(connection)
@@ -1966,6 +2098,7 @@ pub(crate) mod tests {
                 taddress: Some(1),
                 uncompressed: false,
                 post_quantum: false,
+                locked: false,
             });
             let plan = plan_outputs(PlanInputs {
                 network,
@@ -2088,6 +2221,7 @@ pub(crate) mod tests {
                 taddress: Some(1),
                 uncompressed: false,
                 post_quantum: true,
+                locked: false,
             });
             let plan = plan_outputs(PlanInputs {
                 network: &n,
@@ -2140,6 +2274,7 @@ pub(crate) mod tests {
                     taddress: Some(1),
                     uncompressed: false,
                     post_quantum: false,
+                    locked: false,
                 });
                 m.transparent.push(Utxo {
                     outpoint: OutPoint::new([7u8; 32], i as u32),
@@ -2249,6 +2384,7 @@ pub(crate) mod tests {
                 taddress: Some(if post_quantum { 2 } else { 1 }),
                 uncompressed: false,
                 post_quantum,
+                locked: false,
             };
             let mut input_pools = vec![vec![]; NUM_POOLS];
             let mut m = material(&net, true);
@@ -2316,6 +2452,7 @@ pub(crate) mod tests {
                 taddress: Some(if post_quantum { 2 } else { 1 }),
                 uncompressed: false,
                 post_quantum,
+                locked: false,
             };
             let mut input_pools = vec![vec![]; NUM_POOLS];
             let mut m = material(&net, true);
@@ -2724,6 +2861,7 @@ pub(crate) mod tests {
                 taddress: (pool == 0).then_some(0),
                 uncompressed: false,
                 post_quantum: false,
+                locked: false,
             }
         }
 
@@ -3000,10 +3138,10 @@ pub(crate) mod tests {
             let dust = InputPricing::BEFORE_NU8.pq_input_actions() * LEGACY_COST_PER_ACTION - 1;
             let notes = pools(vec![note(1, 2, 100_000, 100), pq_note(2, dust, 1)]);
             let result = plan_outputs(plan_inputs(&n, notes, vec![recipient(T_ADDR, 150_000)]));
-            assert!(matches!(
-                result.err().and_then(|e| e.downcast::<crate::pay::error::Error>().ok()),
-                Some(crate::pay::error::Error::NoFeasibleSelection)
-            ));
+            assert_eq!(
+                shortfall(result).left_out,
+                vec![LeftOut { reason: LeftOutReason::Dust, amount: dust }]
+            );
         }
 
         /// A TEX address takes only funds from P2PKH coins (ZIP 320).
@@ -3011,8 +3149,12 @@ pub(crate) mod tests {
         fn post_quantum_coins_never_pay_a_tex_address() {
             let n = net();
             let notes = pools(vec![pq_note(1, 5_000_000, 1)]);
-            assert!(plan_outputs(plan_inputs(&n, notes, vec![recipient(TEX_ADDR, 100_000)]))
-                .is_err());
+            let s = shortfall(plan_outputs(plan_inputs(&n, notes, vec![recipient(TEX_ADDR, 100_000)])));
+            assert!(matches!(s.lead, ShortfallLead::Zec { spendable: 0, .. }), "{s:?}");
+            assert_eq!(
+                s.left_out,
+                vec![LeftOut { reason: LeftOutReason::PostQuantumTex, amount: 5_000_000 }]
+            );
         }
 
         /// A payment that needs more post-quantum coins than a transaction
@@ -3173,7 +3315,13 @@ pub(crate) mod tests {
             );
             input.height = 1_000_000;
             input.request.confirmations = 10; // max_height = 999_990 < note height
-            assert!(plan_outputs(input).is_err());
+            assert_eq!(
+                shortfall(plan_outputs(input)).left_out,
+                vec![LeftOut {
+                    reason: LeftOutReason::Unconfirmed { blocks: 9 },
+                    amount: 1_000_000
+                }]
+            );
         }
 
         #[test]
@@ -3463,6 +3611,235 @@ pub(crate) mod tests {
 
         // ---- Failure path ----
 
+        /// The [`Shortfall`] a plan that cannot be funded fails with.
+        fn shortfall(result: Result<PlanOutputs>) -> Shortfall {
+            match result.err().expect("the plan must fail").downcast::<crate::pay::error::Error>() {
+                Ok(crate::pay::error::Error::NoFeasibleSelection(s)) => *s,
+                other => panic!("expected NoFeasibleSelection, got {other:?}"),
+            }
+        }
+
+        fn locked(n: InputNote) -> InputNote {
+            InputNote { locked: true, ..n }
+        }
+
+        /// Locked notes are never spent, even when they would pay.
+        #[test]
+        fn locked_notes_are_not_spent() {
+            let n = net();
+            let input = plan_inputs(
+                &n,
+                pools(vec![locked(note(1, 2, 5_000_000, 100)), note(2, 2, 1_000_000, 100)]),
+                vec![recipient(S_ADDR, 100_000)],
+            );
+            let out = plan_outputs(input).unwrap();
+            assert_eq!(selected_ids(&out), vec![2]);
+            assert!(out.input_pools.iter().flatten().all(|n| !n.locked));
+        }
+
+        /// Short of ZEC: the amount, the fee of spending every spendable
+        /// note, what is spendable, and the locked funds.
+        #[test]
+        fn short_of_funds_names_amounts_and_locked_funds() {
+            let n = net();
+            let input = plan_inputs(
+                &n,
+                pools(vec![note(1, 2, 300_000, 100), locked(note(2, 2, 400_000, 100))]),
+                vec![recipient(S_ADDR, 1_000_000)],
+            );
+            let s = shortfall(plan_outputs(input));
+            // One Orchard spend, a Sapling output and the change: 2 + 2 actions.
+            assert_eq!(
+                s.lead,
+                ShortfallLead::Zec {
+                    amount: 1_000_000,
+                    fee: 4 * LEGACY_COST_PER_ACTION,
+                    spendable: 300_000
+                }
+            );
+            assert_eq!(s.left_out, vec![LeftOut { reason: LeftOutReason::Locked, amount: 400_000 }]);
+        }
+
+        /// Notes worth less than the fee of spending them are all reported
+        /// as dust, and nothing is spendable.
+        #[test]
+        fn a_wallet_of_dust_says_so() {
+            let n = net();
+            let dust = LEGACY_COST_PER_ACTION - 1;
+            let input = plan_inputs(
+                &n,
+                pools(vec![note(1, 2, dust, 100), note(2, 2, dust, 100), note(3, 1, dust, 100)]),
+                vec![recipient(S_ADDR, 1_000)],
+            );
+            let s = shortfall(plan_outputs(input));
+            assert!(matches!(s.lead, ShortfallLead::Zec { amount: 1_000, spendable: 0, .. }), "{s:?}");
+            assert_eq!(s.left_out, vec![LeftOut { reason: LeftOutReason::Dust, amount: 3 * dust }]);
+        }
+
+        /// Each left-out note is counted once, under the first reason that
+        /// applies, and the reasons come in the order the filters run.
+        #[test]
+        fn left_out_funds_are_counted_once_in_filter_order() {
+            let n = net();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![
+                    note(1, 2, 100_000, 100),                     // spendable
+                    locked(note(2, 2, 200_000, 100)),             // locked
+                    locked(note(3, 1, 300_000, 999_999)),         // locked, though also the rest
+                    note(4, 1, 400_000, 100),                     // other pool
+                    note(5, 2, 500_000, 999_995),                 // 5 blocks to go
+                    note(6, 2, 600_000, 999_999),                 // 9 blocks to go
+                    note(7, 2, LEGACY_COST_PER_ACTION - 1, 100),  // dust
+                ]),
+                vec![recipient(S_ADDR, 10_000_000)],
+            );
+            input.request.src_pools = 0b0100; // Orchard only
+            input.request.confirmations = 10;
+            let s = shortfall(plan_outputs(input));
+            assert!(matches!(s.lead, ShortfallLead::Zec { spendable: 100_000, .. }), "{s:?}");
+            assert_eq!(
+                s.left_out,
+                vec![
+                    LeftOut { reason: LeftOutReason::Locked, amount: 500_000 },
+                    LeftOut { reason: LeftOutReason::OtherPool, amount: 400_000 },
+                    LeftOut { reason: LeftOutReason::Unconfirmed { blocks: 9 }, amount: 1_100_000 },
+                    LeftOut { reason: LeftOutReason::Dust, amount: LEGACY_COST_PER_ACTION - 1 },
+                ]
+            );
+        }
+
+        /// A migration does not report the notes it never meant to spend.
+        #[test]
+        fn a_migration_leaves_out_only_its_own_notes() {
+            let n = net();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 2, 6_000, 100), locked(note(2, 2, 5_000_000, 100))]),
+                vec![recipient(S_ADDR, 6_000)],
+            );
+            input.mode = PlanMode::Migration {
+                notes: vec![1],
+                anchor: None,
+            };
+            assert_eq!(shortfall(plan_outputs(input)).left_out, vec![]);
+        }
+
+        /// The recipient pays the fee, and it is more than they are sent.
+        /// No funds left out would help, so none are listed.
+        #[test]
+        fn a_fee_over_the_amount_cannot_come_out_of_it() {
+            let n = net();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 2, 1_000_000, 100), locked(note(2, 2, 1_000_000, 100))]),
+                vec![recipient(S_ADDR, 1_000)],
+            );
+            input.request.recipient_pays_fee = true;
+            let s = shortfall(plan_outputs(input));
+            assert_eq!(
+                s.lead,
+                ShortfallLead::FeeOverAmount {
+                    amount: 1_000,
+                    fee: 4 * LEGACY_COST_PER_ACTION
+                }
+            );
+            assert_eq!(s.left_out, vec![]);
+        }
+
+        /// The recipient pays the fee, and the funds do not cover the amount:
+        /// the amount alone is needed.
+        #[test]
+        fn short_of_the_amount_when_the_recipient_pays_the_fee() {
+            let n = net();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 2, 100_000, 100)]),
+                vec![recipient(S_ADDR, 1_000_000)],
+            );
+            input.request.recipient_pays_fee = true;
+            assert_eq!(
+                shortfall(plan_outputs(input)).lead,
+                ShortfallLead::Zec {
+                    amount: 1_000_000,
+                    fee: 0,
+                    spendable: 100_000
+                }
+            );
+        }
+
+        /// Shielding a transparent balance smaller than the shielding fee.
+        #[test]
+        fn shielding_less_than_the_fee_says_so() {
+            let n = net();
+            let mut input = plan_inputs(
+                &n,
+                pools(vec![note(1, 0, 6_000, 100)]),
+                vec![recipient(&ua_orchard(), 0)],
+            );
+            input.mode = PlanMode::ShieldOneAddress;
+            // A transparent spend and an Orchard output with the change.
+            assert_eq!(
+                shortfall(plan_outputs(input)).lead,
+                ShortfallLead::ShieldFee {
+                    amount: 6_000,
+                    fee: 3 * LEGACY_COST_PER_ACTION
+                }
+            );
+        }
+
+        /// An asset payment short of the asset: amounts and left-out funds
+        /// in the asset's units, named by the recipient, or by its base.
+        #[test]
+        fn an_asset_payment_short_of_the_asset_names_it() {
+            let n = net();
+            let plan = |name: Option<&str>| {
+                let asset = |nt: InputNote| InputNote {
+                    id_asset: Some(1),
+                    asset_base: vec![1u8; 32],
+                    ..nt
+                };
+                let mut r = recipient(&ua_orchard(), 10);
+                r.asset_base = vec![1u8; 32];
+                r.asset_name = name.map(str::to_string);
+                shortfall(plan_outputs(plan_inputs(
+                    &n,
+                    pools(vec![
+                        note(1, 2, 100_000_000, 100),
+                        locked(note(2, 2, 1_000_000, 100)),
+                        asset(note(3, 2, 5, 100)),
+                        locked(asset(note(4, 2, 3, 100))),
+                    ]),
+                    vec![r],
+                )))
+            };
+            let s = plan(Some("USDZ"));
+            assert_eq!(
+                s.lead,
+                ShortfallLead::Asset {
+                    name: "USDZ".to_string(),
+                    needed: 10,
+                    spendable: 5
+                }
+            );
+            assert_eq!(s.left_out, vec![LeftOut { reason: LeftOutReason::Locked, amount: 3 }]);
+            assert!(matches!(plan(None).lead, ShortfallLead::Asset { name, .. } if name == "asset 01010101…"));
+        }
+
+        /// An asset payment with the asset, but not the ZEC for its fee.
+        #[test]
+        fn an_asset_payment_short_of_zec_for_the_fee() {
+            let n = net();
+            let mut asset_note = note(1, 2, 10, 100);
+            asset_note.id_asset = Some(1);
+            asset_note.asset_base = vec![1u8; 32];
+            let mut r = recipient(&ua_orchard(), 10);
+            r.asset_base = vec![1u8; 32];
+            let s = shortfall(plan_outputs(plan_inputs(&n, pools(vec![asset_note]), vec![r])));
+            assert!(matches!(s.lead, ShortfallLead::Zec { amount: 0, spendable: 0, fee } if fee > 0), "{s:?}");
+            assert!(s.to_string().starts_with("Not enough ZEC for the fee"), "{s}");
+        }
+
         #[test]
         fn insufficient_funds_returns_no_feasible_selection() {
             let n = net();
@@ -3523,9 +3900,9 @@ pub(crate) mod tests {
     }
 
     // ------------------------------------------------------------------
-    // DB-backed test: the `locked = 0` / unspent filter in
-    // `fetch_unspent_notes_by_pool` — the one place the locked-note guard is
-    // actually exercised. Uses an in-memory SQLite so it stays fast.
+    // DB-backed test: the unspent filter in `fetch_unspent_notes_by_pool`,
+    // and the lock flag it reads for `plan_outputs`, which leaves locked
+    // notes out. Uses an in-memory SQLite so it stays fast.
     // ------------------------------------------------------------------
     mod db {
         use super::super::fetch_unspent_notes_by_pool;
@@ -3557,7 +3934,7 @@ pub(crate) mod tests {
         }
 
         #[tokio::test]
-        async fn fetch_excludes_locked_spent_and_other_accounts() {
+        async fn fetch_excludes_spent_and_other_accounts_and_flags_locked() {
             let mut conn = SqliteConnection::connect(":memory:").await.unwrap();
             crate::db::create_schema(&mut conn).await.unwrap();
 
@@ -3573,7 +3950,7 @@ pub(crate) mod tests {
             .unwrap();
 
             insert_note(&mut conn, 1, 1, 1, 100_000, false, None).await; // included (Sapling)
-            insert_note(&mut conn, 2, 1, 2, 100_000, true, None).await; // excluded: locked
+            insert_note(&mut conn, 2, 1, 2, 100_000, true, None).await; // included, locked
             insert_note(&mut conn, 3, 1, 2, 100_000, false, None).await; // excluded: spent
             insert_note(&mut conn, 4, 1, 0, 100_000, false, None).await; // included (transparent)
             insert_note(&mut conn, 5, 2, 1, 100_000, false, None).await; // excluded: other account
@@ -3591,21 +3968,19 @@ pub(crate) mod tests {
             let pools = fetch_unspent_notes_by_pool(&mut conn, 1).await.unwrap();
 
             let ids: Vec<u32> = pools.iter().flatten().map(|n| n.id).collect();
-            assert_eq!(
-                ids,
-                vec![4, 1, 6],
-                "only unspent, unlocked, own-account notes"
-            );
+            assert_eq!(ids, vec![4, 1, 2, 6], "only unspent, own-account notes");
+            let locked: Vec<u32> = pools.iter().flatten().filter(|n| n.locked).map(|n| n.id).collect();
+            assert_eq!(locked, vec![2], "the lock flag is read");
 
             // Grouped by pool.
             assert_eq!(pools[0].iter().map(|n| n.id).collect::<Vec<_>>(), vec![4]);
             assert_eq!(pools[1].iter().map(|n| n.id).collect::<Vec<_>>(), vec![1]);
-            assert_eq!(pools[2].iter().map(|n| n.id).collect::<Vec<_>>(), vec![6]);
+            assert_eq!(pools[2].iter().map(|n| n.id).collect::<Vec<_>>(), vec![2, 6]);
 
             // asset_base COALESCE: no id_asset → 32-zero ZEC sentinel; id_asset → real base.
             let zec = &pools[1][0];
             assert_eq!(zec.asset_base, vec![0u8; 32]);
-            let zsa = &pools[2][0];
+            let zsa = &pools[2][1];
             assert_eq!(zsa.asset_base, vec![0xABu8; 32]);
         }
     }
