@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use crate::api::coin::Coin;
-use anyhow::Result;
+use anyhow::{Context, Result};
 #[cfg(not(feature = "bundled-sapling-params"))]
-use anyhow::{anyhow, Context};
+use anyhow::anyhow;
 
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
