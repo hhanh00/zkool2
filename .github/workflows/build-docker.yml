@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - "zkool-v*"
+      - "!zkool-v*-rc*"
 
 env:
   TAGGED: ${{ startsWith(github.ref, 'refs/tags/') }}
