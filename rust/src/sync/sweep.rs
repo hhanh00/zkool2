@@ -1,16 +1,21 @@
 //! Transparent address discovery: derive addresses past the ones the
 //! wallet knows and keep the used ones, within a gap limit.
 
-use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use anyhow::{Context as _, Result};
 use sqlx::SqliteConnection;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
+use tracing::info;
 
 use crate::account::{get_birth_height, get_sapling_vk, is_receiving_index};
-use crate::api::coin::Network;
+use crate::api::coin::{Coin, Network};
 use crate::db::{get_account_dindex, store_account_transparent_addr};
+use crate::net::pir::PirMode;
 use crate::transparent_keys::{
-    ensure_pq_addresses_of, ensure_transparent_address, post_quantum_start, TransparentKeySource, PQ_SCOPE,
+    ensure_pq_addresses_of, ensure_transparent_address, post_quantum_start, DerivedTransparentAddr,
+    TransparentKeySource, PQ_SCOPE,
 };
 use crate::net::pq_support::PqLookups;
 use crate::Client;
@@ -19,18 +24,22 @@ use crate::Client;
 /// through `progress_fn` as it is tried, and return how many were added.
 /// Runs to the end, or to the cancel, in the caller's task: its error is
 /// the caller's to report, where a detached task dropped it (#1502).
+///
+/// With the Private details setting on, the addresses are looked up
+/// through Transparent PIR (#1788); When possible falls back to asking the
+/// server about each one, Always fails instead.
 #[allow(clippy::too_many_arguments)]
 pub async fn transparent_sweep(
-    network: &Network,
+    c: &Coin,
     connection: &mut SqliteConnection,
     client: &mut Client,
-    server: &str,
     account: u32,
     end_height: u32,
     gap_limit: u32,
     progress_fn: impl Fn(String),
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
+    let network = &c.network();
     let source = TransparentKeySource::load(network, &mut *connection, account).await?;
     let (use_internal,): (bool,) =
         sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
@@ -39,11 +48,35 @@ pub async fn transparent_sweep(
             .await?
             .ok_or_else(|| anyhow::anyhow!("account {account} not found"))?;
     let start_height = get_birth_height(&mut *connection, account).await?;
+    let mode = PirMode::load(network, connection).await?;
+    if mode != PirMode::Off {
+        let private = private_scan(
+            c,
+            connection,
+            client,
+            account,
+            &source,
+            start_height,
+            end_height,
+            gap_limit,
+            use_internal,
+            &progress_fn,
+            cancellation_token.clone(),
+        )
+        .await;
+        match private {
+            Ok(added) => return Ok(added),
+            Err(e) if mode == PirMode::Always => {
+                return Err(e.context("Cannot look up transparent addresses privately"))
+            }
+            Err(e) => info!("transparent PIR sweep failed, asking the server: {e:#}"),
+        }
+    }
     scan_transparent_addresses(
         network,
         connection,
         client,
-        server,
+        &c.url,
         account,
         &source,
         start_height,
@@ -152,36 +185,13 @@ pub(crate) async fn scan_transparent_addresses(
                         // A used address resets the gap count: only
                         // consecutive unused addresses end the scan.
                         gap = 0;
-                        let added = store_account_transparent_addr(
-                            connection,
-                            account,
-                            scope,
-                            dindex,
-                            addr.sk,
-                            &addr.pk,
-                            &addr.address,
-                            false,
-                        )
-                        .await?;
-                        if added {
+                        if keep_used(network, connection, source, account, scope, dindex, addr, use_internal)
+                            .await?
+                        {
                             n_added += 1;
                         }
-
                         if scope == PQ_SCOPE {
-                            // Post-quantum key indexes are their own
-                            // (ZIP 333): a used one says nothing of the
-                            // other chains at its index, nor they of it
-                            // (#1751).
                             pq_used = Some(dindex);
-                        } else {
-                            for (other, wanted) in [(0, true), (1, use_internal)] {
-                                if other != scope && wanted {
-                                    ensure_transparent_address(
-                                        connection, network, source, account, other, dindex,
-                                    )
-                                    .await?;
-                                }
-                            }
                         }
                     } else {
                         gap += 1;
@@ -194,6 +204,212 @@ pub(crate) async fn scan_transparent_addresses(
             }
         }
     }
+    Ok(n_added + finish(network, connection, source, account, use_internal, pq_used).await?)
+}
+
+/// [`scan_transparent_addresses`] through Transparent PIR. Each chain's
+/// window, from index 0 to `gap_limit` + 1 addresses past its highest used
+/// one, is looked up at once, and widened until it ends that way; the same
+/// addresses are then stored. A cancel keeps what the lookups done so far
+/// found, as the public scan does (#1491).
+#[allow(clippy::too_many_arguments)]
+async fn private_scan(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    client: &mut Client,
+    account: u32,
+    source: &TransparentKeySource,
+    start_height: u32,
+    end_height: u32,
+    gap_limit: u32,
+    use_internal: bool,
+    progress_fn: &impl Fn(String),
+    cancellation_token: CancellationToken,
+) -> Result<usize> {
+    let network = &c.network();
+    let end = super::continuity::ServerHeaders::default()
+        .get(&mut **client, network, end_height)
+        .await?;
+    let mut lookup = PirLookup {
+        c,
+        account,
+        from: start_height,
+        end,
+        cancel: cancellation_token.clone(),
+    };
+    windowed_scan(
+        network,
+        connection,
+        &mut lookup,
+        account,
+        source,
+        end_height,
+        gap_limit,
+        use_internal,
+        progress_fn,
+        cancellation_token,
+    )
+    .await
+}
+
+/// Which of a window's addresses have a history.
+trait UsedLookup {
+    async fn used(
+        &mut self,
+        connection: &mut SqliteConnection,
+        addresses: &[String],
+    ) -> Result<HashSet<String>>;
+}
+
+/// Through Transparent PIR, from the account's birth through `end`.
+struct PirLookup<'a> {
+    c: &'a Coin,
+    account: u32,
+    from: u32,
+    end: super::BlockHeader,
+    cancel: CancellationToken,
+}
+
+impl UsedLookup for PirLookup<'_> {
+    async fn used(
+        &mut self,
+        connection: &mut SqliteConnection,
+        addresses: &[String],
+    ) -> Result<HashSet<String>> {
+        let (c, account, from) = (self.c, self.account, self.from);
+        super::transparent_pir::used_addresses(c, connection, account, addresses, from, &self.end, self.cancel.clone())
+            .await
+    }
+}
+
+/// The window walk of [`private_scan`], over any lookup.
+#[allow(clippy::too_many_arguments)]
+async fn windowed_scan(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    lookup: &mut impl UsedLookup,
+    account: u32,
+    source: &TransparentKeySource,
+    end_height: u32,
+    gap_limit: u32,
+    use_internal: bool,
+    progress_fn: &impl Fn(String),
+    cancellation_token: CancellationToken,
+) -> Result<usize> {
+    let mut scopes = vec![0, 1];
+    if source.has_post_quantum() && post_quantum_start(network).is_some_and(|nu8| nu8 <= end_height) {
+        scopes.push(PQ_SCOPE);
+    }
+    let mut derived: BTreeMap<u32, Vec<DerivedTransparentAddr>> = BTreeMap::new();
+    let mut used: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    loop {
+        let mut widened = false;
+        for &scope in &scopes {
+            let want = used
+                .get(&scope)
+                .and_then(|indexes| indexes.last())
+                .map_or(0, |last| last + 1)
+                + gap_limit
+                + 1;
+            let window = derived.entry(scope).or_default();
+            while (window.len() as u32) < want {
+                let addr = source.derive(network, scope, window.len() as u32).await?;
+                progress_fn(addr.address.clone());
+                window.push(addr);
+                widened = true;
+            }
+        }
+        if !widened || cancellation_token.is_cancelled() {
+            break;
+        }
+        let addresses: Vec<String> = derived
+            .values()
+            .flatten()
+            .map(|addr| addr.address.clone())
+            .collect();
+        let found = lookup.used(connection, &addresses).await;
+        let found = match found {
+            Ok(found) => found,
+            Err(_) if cancellation_token.is_cancelled() => break,
+            Err(e) => return Err(e),
+        };
+        for (&scope, window) in &derived {
+            for (dindex, addr) in window.iter().enumerate() {
+                if found.contains(&addr.address) {
+                    used.entry(scope).or_default().insert(dindex as u32);
+                }
+            }
+        }
+    }
+    let mut n_added = 0;
+    let mut pq_used = None;
+    for (scope, indexes) in used {
+        let window = &derived[&scope];
+        for dindex in indexes {
+            let addr = window[dindex as usize].clone();
+            if keep_used(network, connection, source, account, scope, dindex, addr, use_internal).await? {
+                n_added += 1;
+            }
+            if scope == PQ_SCOPE {
+                pq_used = Some(dindex);
+            }
+        }
+    }
+    let finished = finish(network, connection, source, account, use_internal, pq_used)
+        .await
+        .context("Cannot store the addresses found")?;
+    Ok(n_added + finished)
+}
+
+/// Store the used address at `dindex` of `scope`, and its counterpart on
+/// the other of the external and change chains (the change one only when
+/// the account uses internal change). Post-quantum key indexes are their
+/// own (ZIP 333): a used one says nothing of the other chains at its
+/// index, nor they of it (#1751). Whether the address was new.
+#[allow(clippy::too_many_arguments)]
+async fn keep_used(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    source: &TransparentKeySource,
+    account: u32,
+    scope: u32,
+    dindex: u32,
+    addr: DerivedTransparentAddr,
+    use_internal: bool,
+) -> Result<bool> {
+    let added = store_account_transparent_addr(
+        connection,
+        account,
+        scope,
+        dindex,
+        addr.sk,
+        &addr.pk,
+        &addr.address,
+        false,
+    )
+    .await?;
+    if scope != PQ_SCOPE {
+        for (other, wanted) in [(0, true), (1, use_internal)] {
+            if other != scope && wanted {
+                ensure_transparent_address(connection, network, source, account, other, dindex).await?;
+            }
+        }
+    }
+    Ok(added)
+}
+
+/// After a scan: the receiving and post-quantum indexes move up, and the
+/// addresses the wallet can have handed out below them are stored. How
+/// many were added.
+async fn finish(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    source: &TransparentKeySource,
+    account: u32,
+    use_internal: bool,
+    pq_used: Option<u32>,
+) -> Result<usize> {
+    let mut n_added = 0;
     // Advance the account dindex to the greatest stored external (scope 0)
     // index, never backwards. The scan above stores a used address with its
     // counterpart, and address generation keeps accounts.dindex at the
@@ -391,6 +607,91 @@ mod tests {
         .await?;
         let tried = tried.lock().unwrap().clone();
         Ok((added, tried))
+    }
+
+    /// Transparent PIR that knows which addresses have history, and counts
+    /// its lookups.
+    struct KnownHistory(HashSet<String>, usize);
+
+    impl UsedLookup for KnownHistory {
+        async fn used(
+            &mut self,
+            _: &mut SqliteConnection,
+            addresses: &[String],
+        ) -> Result<HashSet<String>> {
+            self.1 += 1;
+            Ok(addresses.iter().filter(|a| self.0.contains(*a)).cloned().collect())
+        }
+    }
+
+    /// The private sweep, with `used` as the addresses with history: how
+    /// many it added and how many lookups it made.
+    async fn run_private(
+        db: &mut SqliteConnection,
+        used: &[(u32, u32)],
+        gap_limit: u32,
+        use_internal: bool,
+    ) -> Result<(usize, usize)> {
+        let (xvk, xsk) = software_keys();
+        let source = TransparentKeySource::software(xvk, Some(xsk));
+        let mut addresses = HashSet::new();
+        for &(scope, dindex) in used {
+            addresses.insert(source.derive(&Network::Main, scope, dindex).await?.address);
+        }
+        let mut lookup = KnownHistory(addresses, 0);
+        let added = windowed_scan(
+            &Network::Main,
+            db,
+            &mut lookup,
+            1,
+            &source,
+            1000,
+            gap_limit,
+            use_internal,
+            &|_| {},
+            CancellationToken::new(),
+        )
+        .await?;
+        Ok((added, lookup.1))
+    }
+
+    /// Through Transparent PIR, the sweep keeps the addresses the public
+    /// one keeps (#1788): a window per chain, widened while a used address
+    /// sits within the gap limit of its end.
+    #[tokio::test]
+    async fn the_private_sweep_keeps_what_the_public_one_keeps() -> Result<()> {
+        // The used addresses, the gap limit, whether change is internal.
+        type Case = (&'static [(u32, u32)], u32, bool);
+        let cases: [Case; 5] = [
+            (&[], 2, false),
+            (&[(0, 0), (0, 3)], 2, false),
+            (&[(0, 1)], 1, true),
+            (&[(1, 4)], 5, false),
+            (&[(0, 2), (0, 5), (0, 8), (1, 11)], 3, true),
+        ];
+        for (used, gap_limit, use_internal) in cases {
+            let mut public = test_db(use_internal).await?;
+            let (public_added, _) = run(&mut public, used, gap_limit, use_internal).await?;
+            let mut private = test_db(use_internal).await?;
+            let (private_added, _) = run_private(&mut private, used, gap_limit, use_internal).await?;
+            assert_eq!(private_added, public_added, "{used:?}");
+            assert_eq!(stored(&mut private).await?, stored(&mut public).await?, "{used:?}");
+        }
+        Ok(())
+    }
+
+    /// A chain of used addresses each within the gap of the last takes a
+    /// lookup per widening, and one more to see the window end unused.
+    #[tokio::test]
+    async fn the_private_sweep_widens_its_window_while_it_finds_history() -> Result<()> {
+        let mut db = test_db(false).await?;
+        let (_, lookups) = run_private(&mut db, &[], 2, false).await?;
+        assert_eq!(lookups, 1);
+        let mut db = test_db(false).await?;
+        let (_, lookups) = run_private(&mut db, &[(0, 2), (0, 5), (0, 8)], 2, false).await?;
+        assert_eq!(lookups, 4);
+        assert_eq!(stored(&mut db).await?, (0..=8).map(|i| (0, i)).collect::<Vec<_>>());
+        Ok(())
     }
 
     /// A server whose history stream fails before its first item.

@@ -7,7 +7,7 @@
 //! events are written again on every pass, which the chain log takes as
 //! repeats.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
@@ -69,16 +69,9 @@ impl Scripts {
             .fetch_all(&mut *connection)
             .await?;
             for (id_taddress, address) in rows {
-                let (key, from) = match get_transparent_receiver(network, &address)? {
-                    TransparentReceiver::Legacy(address) => {
-                        (LookupKey::legacy(address.script().to_bytes()), birth)
-                    }
-                    TransparentReceiver::PqP2sh(receiver) => {
-                        let Some(nu8) = nu8 else { continue };
-                        (pq_lookup_key(&receiver), birth.max(nu8))
-                    }
+                let Some((key, from)) = key_of(network, &address, birth, nu8)? else {
+                    continue;
                 };
-                let key = TableKey::try_from(key).map_err(|error| anyhow::anyhow!("{error}"))?;
                 let bytes = key.as_slice().to_vec();
                 scripts.owners.entry(bytes.clone()).or_default().push((account, id_taddress));
                 // A script two accounts share is required from the earlier birth.
@@ -96,6 +89,64 @@ impl Scripts {
             .collect();
         Ok(scripts)
     }
+}
+
+/// The table key `address` is looked up under, and the height its history
+/// is needed from: `from`, or NU8 for a post-quantum address. `None` for a
+/// post-quantum address before NU8 is known: nothing can have paid it.
+fn key_of(
+    network: &Network,
+    address: &str,
+    from: u64,
+    nu8: Option<u64>,
+) -> Result<Option<(TableKey, u64)>> {
+    let (key, from) = match get_transparent_receiver(network, address)? {
+        TransparentReceiver::Legacy(address) => (LookupKey::legacy(address.script().to_bytes()), from),
+        TransparentReceiver::PqP2sh(receiver) => {
+            let Some(nu8) = nu8 else { return Ok(None) };
+            (pq_lookup_key(&receiver), from.max(nu8))
+        }
+    };
+    let key = TableKey::try_from(key).map_err(|error| anyhow!("{error}"))?;
+    Ok(Some((key, from)))
+}
+
+/// Which of `addresses` have a history from `from` through `end`, looked
+/// up through Transparent PIR for the sweep of `account`. They join the
+/// store's scripts, which later passes keep covering.
+pub(crate) async fn used_addresses(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    account: u32,
+    addresses: &[String],
+    from: u32,
+    end: &BlockHeader,
+    cancel: CancellationToken,
+) -> Result<HashSet<String>> {
+    let network = c.network();
+    let nu8 = post_quantum_start(&network).map(u64::from);
+    let mut by_key = HashMap::new();
+    let mut entries = vec![];
+    for address in addresses {
+        let Some((key, required_from)) = key_of(&network, address, u64::from(from), nu8)? else {
+            continue;
+        };
+        by_key.insert(key.as_slice().to_vec(), address.clone());
+        entries.push(ScriptEntry {
+            script: key,
+            origin: ScriptOrigin::Derived,
+            required_from,
+        });
+    }
+    if entries.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let events = retrieve(c, connection, &[account], &entries, end, end, cancel).await?;
+    Ok(events
+        .iter()
+        .filter(|stored| stored.event.height() <= end.height)
+        .filter_map(|stored| by_key.get(&stored.script).cloned())
+        .collect())
 }
 
 /// The key a post-quantum receiver is looked up under: output format 0,
@@ -121,7 +172,8 @@ pub(crate) async fn transparent_pir_sync(
     let network = c.network();
     let scripts = Scripts::load(&network, connection, accounts).await?;
     if !scripts.entries.is_empty() {
-        let events = retrieve(c, connection, accounts, &scripts, range_end, tip, cancel).await?;
+        let events =
+            retrieve(c, connection, accounts, &scripts.entries, range_end, tip, cancel).await?;
         debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
         record_events(connection, &scripts, &events, range_end.height).await?;
     }
@@ -140,7 +192,7 @@ async fn retrieve(
     c: &Coin,
     connection: &mut SqliteConnection,
     accounts: &[u32],
-    scripts: &Scripts,
+    entries: &[ScriptEntry],
     range_end: &BlockHeader,
     tip: &BlockHeader,
     cancel: CancellationToken,
@@ -178,7 +230,7 @@ async fn retrieve(
         hash: display_hash(&range_end.hash),
     };
     let db_path = PathBuf::from(&c.db_filepath);
-    let entries = scripts.entries.clone();
+    let entries = entries.to_vec();
     tokio::task::spawn_blocking(move || {
         let mut store = open_store(&db_path, &key)?;
         loop {

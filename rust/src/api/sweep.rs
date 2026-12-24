@@ -39,10 +39,9 @@ impl TransparentScanner {
             let mut connection = c.get_connection().await?;
             let mut client = c.client().await?;
             transparent_sweep(
-                &c.network(),
+                c,
                 &mut connection,
                 &mut client,
-                &c.url,
                 account,
                 end_height,
                 gap_limit,
