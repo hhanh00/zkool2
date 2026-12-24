@@ -484,13 +484,14 @@ void main() {
       expect(api.stored.mode, PirMode.off);
     });
 
-    testWidgets('is greyed out with Nym, by transport or by server address', (tester) async {
+    testWidgets('applies with Nym, by transport or by server address (#1790)', (tester) async {
       const details = PrivateDetails(mode: PirMode.always, server: '');
       for (final draft in [_draft(transport: 2, details: details), _draft(lwd: 'nym://a.b@c', details: details)]) {
         await open(tester, container(draft), '/settings');
-        expect(modes(tester).onSelectionChanged, isNull);
-        expect(modes(tester).selected, {PirMode.always}, reason: 'it applies again without Nym');
-        expect(find.textContaining('Not used with Nym', skipOffstage: false), findsOneWidget);
+        expect(modes(tester).onSelectionChanged, isNotNull);
+        expect(modes(tester).selected, {PirMode.always});
+        expect(find.textContaining('until you fetch them yourself', skipOffstage: false), findsOneWidget);
+        expect(find.textContaining('Not used with Nym', skipOffstage: false), findsNothing);
         await tester.pumpWidget(const SizedBox());
       }
     });

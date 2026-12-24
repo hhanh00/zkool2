@@ -238,8 +238,9 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                         const Gap(8),
                         Expanded(
                           child: Text(
-                            "Nym service address: traffic is routed natively through the "
-                            "Nym mixnet. Transport selection is disabled.",
+                            "Nym service address: the server is reached natively through the "
+                            "Nym mixnet, and the wallet's other requests go through the mixnet too. "
+                            "Transport selection is disabled.",
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -562,16 +563,13 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
 
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
-    final nym = isNymServer || settings.transport == 2;
-    final explanation = nym
-        ? "Not used with Nym: your server is asked for each transaction by its id, through the mixnet."
-        : switch (details.mode) {
-            PirMode.off => "Your server is asked for each transaction by its id, so it can tell which ones are yours.",
-            PirMode.whenPossible => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-                "Those that can't be, such as Sapling and Orchard payments, are requested from your server by id.",
-            PirMode.always => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-                "Those that can't be, such as Sapling and Orchard payments, stay without details until you fetch them yourself.",
-          };
+    final explanation = switch (details.mode) {
+      PirMode.off => "Your server is asked for each transaction by its id, so it can tell which ones are yours.",
+      PirMode.whenPossible => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
+          "Those that can't be, such as Sapling and Orchard payments, are requested from your server by id.",
+      PirMode.always => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
+          "Those that can't be, such as Sapling and Orchard payments, stay without details until you fetch them yourself.",
+    };
     return [
       Tooltip(
         key: _detailsKey,
@@ -593,7 +591,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     ButtonSegment(value: PirMode.always, label: Text("Always")),
                   ],
                   selected: {details.mode},
-                  onSelectionChanged: nym ? null : onChangedDetailsMode,
+                  onSelectionChanged: onChangedDetailsMode,
                 ),
               ),
               const Gap(8),
@@ -617,7 +615,6 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
               floatingLabelBehavior: FloatingLabelBehavior.always,
             ),
             initialValue: details.server,
-            enabled: !nym,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (v) => privateDetailsServerError(server: v ?? ""),
             onChanged: onChangedDetailsServer,

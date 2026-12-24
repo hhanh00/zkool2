@@ -411,12 +411,9 @@ impl MissingTx {
     }
 }
 
-/// The setting as it applies now. Nym has no route to the private details
-/// server, and hides who asks.
+/// The setting as it applies now. It applies on every transport, the Nym
+/// mixnet included, whose route reaches the private details server (#1790).
 async fn mode(c: &Coin, connection: &mut SqliteConnection) -> Result<PirMode> {
-    if c.is_mixnet() {
-        return Ok(PirMode::Off);
-    }
     PirMode::load(&c.network(), connection).await
 }
 
@@ -854,6 +851,19 @@ mod tests {
 
     const ACCOUNT: u32 = 1;
     const HEIGHT: u32 = 3_700_000;
+
+    /// The saved setting applies over the mixnet as on any other transport.
+    #[tokio::test]
+    async fn the_setting_applies_under_nym() -> Result<()> {
+        use sqlx::Connection as _;
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        crate::db::put_prop(&mut db, pir::MODE_PROP, "always").await?;
+        let nym = Coin::new(Some(0)).set_transport(2)?;
+        assert!(nym.is_mixnet() || cfg!(not(feature = "nym")));
+        assert_eq!(mode(&nym, &mut db).await?, PirMode::Always);
+        Ok(())
+    }
 
     /// A Mainnet wallet with one account, whose server does not exist.
     async fn wallet() -> (Coin, FullViewingKey) {
