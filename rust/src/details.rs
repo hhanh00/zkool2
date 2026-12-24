@@ -264,9 +264,16 @@ impl MissingTx {
             self.notes.iter().any(|n| pools.contains(&n.pool))
                 || self.spends.iter().any(|(pool, _)| pools.contains(pool))
         };
-        // The server knows of it already: it was asked about the address.
-        if mode == PirMode::Off || in_pool(&[0]) {
+        // With the setting off, the server was asked about the addresses,
+        // and so knows the transactions of their coins already.
+        if mode == PirMode::Off {
             return Plan::Public;
+        }
+        // With it on, the addresses were looked up privately (#1788): a
+        // request by id would tell the server which transaction is ours.
+        // Its fee came with the lookup.
+        if in_pool(&[0]) {
+            return Plan::AskUser;
         }
         // Waits for the user whatever the setting: going public because a
         // private lookup made no sense would let its server cause that.
@@ -1344,12 +1351,13 @@ mod tests {
             );
         }
 
-        // The server was asked about the address already.
+        // A transparent part was looked up privately, or the server was
+        // asked about its address with the setting off (#1788).
         let (shielding, _) = scanned(&mut db, 4, &[(0, 80_000), (3, 1)], &[(&note, true)]).await;
-        assert_eq!(
-            plan(&mut db, PirMode::Always, shielding).await,
-            Plan::Public
-        );
+        assert_eq!(plan(&mut db, PirMode::Off, shielding).await, Plan::Public);
+        for mode in [PirMode::WhenPossible, PirMode::Always] {
+            assert_eq!(plan(&mut db, mode, shielding).await, Plan::AskUser, "{mode:?}");
+        }
     }
 
     /// A pass that can't reach anything asks nothing publicly in place of a
@@ -1480,7 +1488,8 @@ mod tests {
     /// #1520: a transaction whose details cannot be fetched no longer stops
     /// the pass; every pending transaction is asked for, and the error is
     /// returned only because none of them succeeded. One to be looked up
-    /// privately is not asked for (#1769).
+    /// privately is not asked for (#1769), nor one with a transparent part
+    /// once transparent addresses are looked up privately (#1788).
     #[tokio::test]
     async fn the_pass_of_a_sync_asks_for_every_public_transaction_and_no_other() {
         let (coin, ours) = wallet().await;
@@ -1488,11 +1497,12 @@ mod tests {
         let note = seal(1, &ours, 70_000, None, "", Shape::default());
         scanned(&mut db, 6, &[], &[(&note, true)]).await;
         for id in [7, 8] {
-            scanned(&mut db, id, &[(0, 1)], &[]).await;
+            scanned(&mut db, id, &[(2, 1)], &[]).await;
         }
+        scanned(&mut db, 9, &[(0, 1)], &[]).await;
         for (mode, expected) in [
-            (PirMode::Off, vec![6u8, 7, 8]),
-            (PirMode::Always, vec![7, 8]),
+            (PirMode::Off, vec![6u8, 7, 8, 9]),
+            (PirMode::WhenPossible, vec![7, 8]),
         ] {
             set_private_details(&coin, mode, "").await.unwrap();
             let asked = std::sync::Arc::new(Mutex::new(vec![]));

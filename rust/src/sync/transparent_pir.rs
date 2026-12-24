@@ -17,7 +17,7 @@ use tracing::debug;
 use zakura_pir_client::transparent::engine::{
     Anchor, ScriptEntry, ScriptOrigin, StoredEvent, TableKey, WalletStore as _,
 };
-use zakura_pir_protocol::transparent::events::TransparentEvent;
+use zakura_pir_protocol::transparent::events::{FeeState, TransactionMetadata, TransparentEvent};
 use zakura_pir_protocol::transparent::filter::LookupKey;
 use zcash_address::unified::PqP2shReceiver;
 use zcash_keys::address::TransparentReceiver;
@@ -227,6 +227,7 @@ pub(crate) async fn record_events(
                     )
                     .await?;
                     let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
+                    record_fee(&mut db_tx, id_tx, receive.metadata).await?;
                     let nf = chain_log::outpoint_key(&OutPoint::new(txid, receive.output_index));
                     chain_log::record_note(
                         &mut db_tx,
@@ -261,6 +262,7 @@ pub(crate) async fn record_events(
                     )
                     .await?;
                     let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
+                    record_fee(&mut db_tx, id_tx, spend.metadata).await?;
                     chain_log::record_spend(
                         &mut db_tx,
                         account,
@@ -278,6 +280,24 @@ pub(crate) async fn record_events(
         }
     }
     db_tx.commit().await?;
+    Ok(())
+}
+
+/// The fee the server published with an event. The details of a
+/// transaction found this way are not fetched by id unless the user asks,
+/// so this is where its fee comes from.
+async fn record_fee(
+    connection: &mut SqliteConnection,
+    id_tx: u32,
+    metadata: Option<TransactionMetadata>,
+) -> Result<()> {
+    if let Some(TransactionMetadata {
+        fee: FeeState::Exact(fee),
+        ..
+    }) = metadata
+    {
+        chain_log::set_transaction_fee(connection, id_tx, fee).await?;
+    }
     Ok(())
 }
 
@@ -345,6 +365,30 @@ mod tests {
             spent_output_index: 0,
             pq: false,
         })
+    }
+
+    /// The fee published with an event is the transaction's fee.
+    #[tokio::test]
+    async fn the_published_fee_is_the_transactions_fee() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let TransparentEvent::Receive(paid) = receive(310, 1, 1_000) else { unreachable!() };
+        let metadata = TransactionMetadata {
+            fee: FeeState::Exact(10_000),
+            transparent_input_count: 1,
+            has_shielded_components: false,
+        };
+        let event = TransparentEvent::Receive(ReceiveEvent {
+            metadata: Some(metadata),
+            ..paid
+        });
+        record_events(&mut db, &scripts, &[stored(&ours, event)], 370).await?;
+        let fee: i64 = sqlx::query_scalar("SELECT fee FROM transactions WHERE account = 1")
+            .fetch_one(&mut db)
+            .await?;
+        assert_eq!(fee, 10_000);
+        Ok(())
     }
 
     /// Every stored address is a script, required from its account's birth.
