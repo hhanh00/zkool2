@@ -225,3 +225,38 @@ async fn download_and_verify(
     tracing::info!("Successfully downloaded and verified {name}");
     Ok(file_path)
 }
+
+#[cfg(all(test, feature = "nym", not(feature = "bundled-sapling-params")))]
+mod tests {
+    use super::*;
+
+    /// Live: downloads and verifies the 48 MB Sapling spend parameters over
+    /// the Nym mixnet, into a temporary directory, and reports the time.
+    /// Run by hand with `--ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs the Nym mixnet; downloads 48 MB"]
+    async fn the_spend_parameters_download_over_the_mixnet() -> Result<()> {
+        // The app installs it at startup (api::init).
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let route = crate::net::http::Route::new(2, "", crate::pay::plan::SAPLING_PARAMS_TIMEOUT)?;
+        let dir = std::env::temp_dir().join(format!("zkool-sapling-nym-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let started = std::time::Instant::now();
+        let result = download_and_verify(
+            &route,
+            &dir,
+            SAPLING_SPEND_NAME,
+            SAPLING_SPEND_HASH,
+            SAPLING_SPEND_BYTES,
+        )
+        .await;
+        let elapsed = started.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+        result?;
+        eprintln!(
+            "{SAPLING_SPEND_BYTES} bytes over Nym in {elapsed:?} ({:.0} KB/s)",
+            SAPLING_SPEND_BYTES as f64 / 1024.0 / elapsed.as_secs_f64()
+        );
+        Ok(())
+    }
+}

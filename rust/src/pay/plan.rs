@@ -2245,17 +2245,21 @@ pub(crate) mod tests {
         }
 
         /// The parameters are fetched only for a payment with Sapling, and
-        /// only when they are not on disk. The Nym route fails every
-        /// request, so a payment that succeeds over it fetched nothing.
+        /// only when they are not on disk. The route goes through a proxy
+        /// on a closed local port, so every request fails without leaving
+        /// the machine, and a payment that succeeds over it fetched nothing.
         #[tokio::test]
         async fn the_sapling_parameters_are_fetched_only_when_needed() {
-            let nym = crate::net::http::Route::Nym;
+            let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let proxy = format!("http://{}", closed.local_addr().unwrap());
+            drop(closed);
+            let dead = crate::net::http::Route::new(3, &proxy, std::time::Duration::from_secs(1)).unwrap();
             let transparent = Pczt::parse(&transparent_package().pczt).unwrap();
-            ensure_sapling_params(&nym, &transparent).await.unwrap();
+            ensure_sapling_params(&dead, &transparent).await.unwrap();
 
             let sapling = Pczt::parse(&sapling_output_package().pczt).unwrap();
             let on_disk = crate::api::sapling::check_sapling_params().downloaded;
-            let fetched = ensure_sapling_params(&nym, &sapling).await;
+            let fetched = ensure_sapling_params(&dead, &sapling).await;
             assert_eq!(fetched.is_ok(), on_disk, "{fetched:?}");
         }
 

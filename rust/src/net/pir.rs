@@ -818,16 +818,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn nothing_is_sent_over_nym() {
-        let transport = Announced {
-            inner: HttpTransport::new(Route::Nym),
-            revision: Mutex::new(None),
-        };
-        let result = fetch_manifest(&transport, DEFAULT_SERVER).await;
-        assert!(matches!(result.err(), Some(PirError::Unreachable(_))));
-    }
-
-    #[tokio::test]
     async fn the_server_is_the_default_until_one_is_set() -> Result<()> {
         use sqlx::Connection as _;
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;

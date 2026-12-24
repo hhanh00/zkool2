@@ -1,6 +1,6 @@
-//! Shared HTTP plumbing: the wallet's standard reqwest client, the Tor
-//! request primitive, the [`Route`] that applies the selected transport to
-//! a GET, and one retry policy for idempotent GETs.
+//! Shared HTTP plumbing: the wallet's standard reqwest client, the Tor and
+//! Nym request primitives, the [`Route`] that applies the selected transport
+//! to a request, and one retry policy for idempotent GETs.
 
 use anyhow::{anyhow, Result};
 use http_body_util::{BodyExt, Full};
@@ -26,58 +26,56 @@ use std::{
 use tokio::time::sleep;
 use tower::service_fn;
 
-/// A bounded response returned by the Arti-backed HTTP client.
+/// A bounded response returned by the Tor and Nym HTTP clients.
 ///
-/// This is intentionally owned: the Tor stream can be released immediately
+/// This is intentionally owned: the stream can be released immediately
 /// after the complete response has been read, and callers never accidentally
 /// fall back to a direct reqwest connection while consuming its body.
-pub struct TorHttpResponse {
+pub struct StreamHttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
     pub content_type: Option<String>,
 }
 
-/// Gives Arti's async stream the connection metadata Hyper's pooled client
-/// requires. I/O is delegated unchanged to `TokioIo`.
-struct TorConnection(TokioIo<arti_client::DataStream>);
+/// Gives a stream the wallet opens itself the connection metadata Hyper's
+/// pooled client requires. I/O is delegated unchanged to `TokioIo`.
+struct StreamConnection<S>(TokioIo<S>);
 
-impl Connection for TorConnection {
+impl<S> Connection for StreamConnection<S> {
     fn connected(&self) -> Connected {
         Connected::new()
     }
 }
 
-impl Read for TorConnection {
+impl<S: tokio::io::AsyncRead + Unpin> Read for StreamConnection<S> {
     fn poll_read(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: ReadBufCursor<'_>,
     ) -> Poll<std::io::Result<()>> {
-        // `TorConnection` is a transparent newtype and never moves its inner
-        // pinned I/O object after it has been pinned.
-        unsafe { self.map_unchecked_mut(|connection| &mut connection.0) }.poll_read(cx, buf)
+        Pin::new(&mut self.0).poll_read(cx, buf)
     }
 }
 
-impl Write for TorConnection {
+impl<S: tokio::io::AsyncWrite + Unpin> Write for StreamConnection<S> {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        unsafe { self.map_unchecked_mut(|connection| &mut connection.0) }.poll_write(cx, buf)
+        Pin::new(&mut self.0).poll_write(cx, buf)
     }
 
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        unsafe { self.map_unchecked_mut(|connection| &mut connection.0) }.poll_flush(cx)
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
     }
 
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        unsafe { self.map_unchecked_mut(|connection| &mut connection.0) }.poll_shutdown(cx)
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
     }
 }
 
-/// Performs a regular HTTP(S) GET over an isolated Arti circuit.
+/// Performs a regular HTTP(S) request over an isolated Arti circuit.
 ///
 /// It is the transport primitive used when a caller has selected Tor. It
 /// keeps DNS resolution inside Tor and applies the deadline to connect,
@@ -89,7 +87,69 @@ pub async fn tor_request(
     headers: &[(String, String)],
     timeout: Duration,
     max_response_bytes: usize,
-) -> Result<TorHttpResponse> {
+) -> Result<StreamHttpResponse> {
+    let open = |host: String, port: u16| async move {
+        let tor = crate::api::coin::get_tor_client().await.lock().await;
+        let stream = tor.isolated_client().connect((host.as_str(), port)).await?;
+        Ok::<_, anyhow::Error>(stream)
+    };
+    request_over("Tor", open, method, url, body, headers, timeout, max_response_bytes).await
+}
+
+/// Performs a regular HTTP(S) request through the Nym mixnet.
+///
+/// It is the transport primitive used when a caller has selected Nym. Each
+/// request opens a fresh TCP stream, but every stream goes through the one
+/// shared mixnet tunnel: unlike Tor circuits, Nym requests are not isolated
+/// from each other or from the server connection. DNS is resolved over the
+/// mixnet, and the deadline applies as it does for Tor.
+#[cfg(feature = "nym")]
+pub async fn nym_request(
+    method: Method,
+    url: &str,
+    body: Vec<u8>,
+    headers: &[(String, String)],
+    timeout: Duration,
+    max_response_bytes: usize,
+) -> Result<StreamHttpResponse> {
+    let open = |host: String, port: u16| async move { crate::net::nym::nym_connect(&host, port).await };
+    request_over("Nym", open, method, url, body, headers, timeout, max_response_bytes).await
+}
+
+/// Without the `nym` feature, a Nym request fails before it is sent.
+#[cfg(not(feature = "nym"))]
+pub async fn nym_request(
+    _method: Method,
+    _url: &str,
+    _body: Vec<u8>,
+    _headers: &[(String, String)],
+    _timeout: Duration,
+    _max_response_bytes: usize,
+) -> Result<StreamHttpResponse> {
+    Err(anyhow!("Nym transport is not enabled in this build"))
+}
+
+/// One HTTP(S) request over streams from `open`, which connects to a host
+/// and port. TLS runs on top against the host name. `timeout` covers getting
+/// the response headers, then each body frame; a body over
+/// `max_response_bytes` is not read to its end. `network` names the
+/// transport in errors.
+#[allow(clippy::too_many_arguments)]
+async fn request_over<F, Fut, S>(
+    network: &'static str,
+    open: F,
+    method: Method,
+    url: &str,
+    body: Vec<u8>,
+    headers: &[(String, String)],
+    timeout: Duration,
+    max_response_bytes: usize,
+) -> Result<StreamHttpResponse>
+where
+    F: Fn(String, u16) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<S>> + Send + 'static,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let uri: Uri = url.parse()?;
     let host = uri
         .host()
@@ -104,10 +164,10 @@ pub async fn tor_request(
     });
     let connector = service_fn(move |_uri: Uri| {
         let host = host.clone();
+        let open = open.clone();
         async move {
-            let tor = crate::api::coin::get_tor_client().await.lock().await;
-            let stream = tor.isolated_client().connect((host.as_str(), port)).await?;
-            Ok::<_, anyhow::Error>(TorConnection(TokioIo::new(stream)))
+            let stream = open(host, port).await?;
+            Ok::<_, anyhow::Error>(StreamConnection(TokioIo::new(stream)))
         }
     });
     let https = HttpsConnectorBuilder::new()
@@ -125,7 +185,7 @@ pub async fn tor_request(
     let request = request.body(Full::new(Bytes::from(body)))?;
     let response = tokio::time::timeout(timeout, client.request(request))
         .await
-        .map_err(|_| anyhow!("Tor HTTP request timed out"))??;
+        .map_err(|_| anyhow!("{network} HTTP request timed out"))??;
     let status = response.status().as_u16();
     let content_type = response
         .headers()
@@ -139,23 +199,23 @@ pub async fn tor_request(
         .and_then(|value| value.parse::<usize>().ok())
         .is_some_and(|length| length > max_response_bytes)
     {
-        return Err(anyhow!("Tor HTTP response exceeds the body limit"));
+        return Err(anyhow!("{network} HTTP response exceeds the body limit"));
     }
     let mut response_body = response.into_body();
     let mut response_bytes = Vec::new();
     while let Some(frame) = tokio::time::timeout(timeout, response_body.frame())
         .await
-        .map_err(|_| anyhow!("Tor HTTP response body timed out"))?
+        .map_err(|_| anyhow!("{network} HTTP response body timed out"))?
     {
         let frame = frame?;
         if let Some(chunk) = frame.data_ref() {
             if response_bytes.len().saturating_add(chunk.len()) > max_response_bytes {
-                return Err(anyhow!("Tor HTTP response exceeds the body limit"));
+                return Err(anyhow!("{network} HTTP response exceeds the body limit"));
             }
             response_bytes.extend_from_slice(chunk);
         }
     }
-    Ok(TorHttpResponse {
+    Ok(StreamHttpResponse {
         status,
         body: response_bytes,
         content_type,
@@ -163,7 +223,7 @@ pub async fn tor_request(
 }
 
 /// Performs a regular HTTP(S) GET over an isolated Arti circuit.
-pub async fn tor_get(url: &str, timeout: Duration) -> Result<TorHttpResponse> {
+pub async fn tor_get(url: &str, timeout: Duration) -> Result<StreamHttpResponse> {
     tor_request(Method::GET, url, Vec::new(), &[], timeout, usize::MAX).await
 }
 
@@ -212,9 +272,7 @@ pub fn proxy_url(transport: u8, proxy: &str) -> &str {
 /// How a GET leaves the wallet: the selected transport applied to HTTP.
 ///
 /// The selectors are the wallet's: `0` direct, `1` Tor, `2` Nym, `3` the
-/// external proxy. Nym has no HTTP transport yet and fails closed, so a
-/// request never goes out in the clear under a transport the user chose
-/// for privacy. One route serves every request of an operation.
+/// external proxy. One route serves every request of an operation.
 pub enum Route {
     /// A reqwest client: direct, or through the external proxy.
     Direct(reqwest::Client),
@@ -223,8 +281,13 @@ pub enum Route {
         timeout: Duration,
         max_response_bytes: usize,
     },
-    /// Every request fails before it is sent.
-    Nym,
+    /// A fresh stream per request through the shared mixnet tunnel; see
+    /// [`nym_request`]. Redirects are not followed. In a build without the
+    /// `nym` feature, every request fails before it is sent.
+    Nym {
+        timeout: Duration,
+        max_response_bytes: usize,
+    },
 }
 
 impl Route {
@@ -237,17 +300,24 @@ impl Route {
                 timeout,
                 max_response_bytes: usize::MAX,
             }),
-            2 => Ok(Self::Nym),
+            2 => Ok(Self::Nym {
+                timeout,
+                max_response_bytes: usize::MAX,
+            }),
             3 => Ok(Self::Direct(client(proxy, timeout)?)),
             other => Err(anyhow!("unsupported transport {other}")),
         }
     }
 
-    /// Caps the body of a Tor response, which is read whole into memory.
-    /// The reqwest route reads whole bodies uncapped as it always has.
+    /// Caps the body of a Tor or Nym response, which is read whole into
+    /// memory. The reqwest route reads whole bodies uncapped as it always has.
     pub fn capped(self, max_response_bytes: usize) -> Self {
         match self {
             Self::Tor { timeout, .. } => Self::Tor {
+                timeout,
+                max_response_bytes,
+            },
+            Self::Nym { timeout, .. } => Self::Nym {
                 timeout,
                 max_response_bytes,
             },
@@ -273,12 +343,16 @@ impl Route {
             Self::Tor {
                 timeout,
                 max_response_bytes,
+            }
+            | Self::Nym {
+                timeout,
+                max_response_bytes,
             } => {
-                let response = tor_request(
+                let response = stream_request(
+                    matches!(self, Self::Tor { .. }),
                     Method::GET,
                     url,
                     Vec::new(),
-                    &[],
                     *timeout,
                     *max_response_bytes,
                 )
@@ -297,7 +371,6 @@ impl Route {
                     body: Bytes::from(response.body),
                 })
             }
-            Self::Nym => Err(anyhow!("Nym transport is unavailable")),
         }
     }
 
@@ -326,13 +399,40 @@ impl Route {
             Self::Tor {
                 timeout,
                 max_response_bytes,
+            }
+            | Self::Nym {
+                timeout,
+                max_response_bytes,
             } => {
                 let limit = max_bytes.min(*max_response_bytes);
-                let response = tor_request(method, url, body, &[], *timeout, limit).await?;
+                let response = stream_request(
+                    matches!(self, Self::Tor { .. }),
+                    method,
+                    url,
+                    body,
+                    *timeout,
+                    limit,
+                )
+                .await?;
                 Ok((response.status, response.body))
             }
-            Self::Nym => Err(anyhow!("Nym transport is unavailable")),
         }
+    }
+}
+
+/// One request of the Tor route (`tor`) or the Nym route, with no headers.
+async fn stream_request(
+    tor: bool,
+    method: Method,
+    url: &str,
+    body: Vec<u8>,
+    timeout: Duration,
+    max_response_bytes: usize,
+) -> Result<StreamHttpResponse> {
+    if tor {
+        tor_request(method, url, body, &[], timeout, max_response_bytes).await
+    } else {
+        nym_request(method, url, body, &[], timeout, max_response_bytes).await
     }
 }
 
@@ -392,7 +492,8 @@ impl HttpResponse {
 /// requests across all URLs. Each call starts at the first URL unless
 /// `policy.randomize_first` selects a random starting index. The body is
 /// read before a response is returned, so every caller's read is covered by
-/// the retries. A route that fails closed fails here without a retry.
+/// the retries. Without the `nym` feature, the Nym route fails here without
+/// a retry.
 pub async fn http_get<S: AsRef<str>>(
     route: &Route,
     urls: &[S],
@@ -401,8 +502,9 @@ pub async fn http_get<S: AsRef<str>>(
     if urls.is_empty() {
         return Err(anyhow!("GET requires at least one URL"));
     }
-    if matches!(route, Route::Nym) {
-        return route.get_once("").await;
+    #[cfg(not(feature = "nym"))]
+    if matches!(route, Route::Nym { .. }) {
+        return route.get_once(urls[0].as_ref()).await;
     }
     let start = if policy.randomize_first {
         rand::rng().random_range(0..urls.len())
@@ -666,10 +768,11 @@ mod tests {
         assert!(tor_get("not a URL", Duration::from_secs(1)).await.is_err());
     }
 
-    /// Nym fails closed before any request and without the retry delays:
-    /// the listener never sees a connection.
+    /// Without the `nym` feature, Nym fails before any request and without
+    /// the retry delays: the listener never sees a connection.
+    #[cfg(not(feature = "nym"))]
     #[tokio::test]
-    async fn nym_route_fails_closed_without_a_request() {
+    async fn nym_route_fails_before_sending_without_the_feature() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let route = Route::new(2, "", Duration::from_secs(1)).unwrap();
@@ -680,10 +783,45 @@ mod tests {
         .await
         .unwrap()
         .unwrap_err();
-        assert!(error.to_string().contains("Nym transport is unavailable"));
+        assert!(error.to_string().contains("not enabled in this build"), "{error}");
         assert!(tokio::time::timeout(Duration::from_millis(50), listener.accept())
             .await
             .is_err());
+    }
+
+    /// An invalid URL fails before the mixnet tunnel is bootstrapped.
+    #[cfg(feature = "nym")]
+    #[tokio::test]
+    async fn nym_route_rejects_an_invalid_url_before_opening_a_tunnel() {
+        let route = Route::new(2, "", Duration::from_secs(1)).unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_millis(200),
+            http_get(&route, &["not a URL"], immediate_policy(1)),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+    }
+
+    /// Live: a GET through the Nym mixnet. Run by hand with `--ignored`.
+    #[cfg(feature = "nym")]
+    #[tokio::test]
+    #[ignore = "needs the Nym mixnet"]
+    async fn nym_route_gets_a_page_over_the_mixnet() {
+        // The app installs it at startup (api::init).
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let route = Route::new(2, "", Duration::from_secs(120)).unwrap();
+        let started = std::time::Instant::now();
+        let response = http_get(&route, &["https://example.com/"], RetryPolicy::default())
+            .await
+            .unwrap();
+        eprintln!(
+            "GET over Nym: {} bytes in {:?}",
+            response.body.len(),
+            started.elapsed()
+        );
+        assert_eq!(response.status, reqwest::StatusCode::OK);
+        assert!(!response.body.is_empty());
     }
 
     #[tokio::test]
@@ -703,6 +841,13 @@ mod tests {
         assert!(matches!(
             Route::new(1, "", Duration::from_secs(1)).unwrap().capped(8),
             Route::Tor {
+                max_response_bytes: 8,
+                ..
+            }
+        ));
+        assert!(matches!(
+            Route::new(2, "", Duration::from_secs(1)).unwrap().capped(8),
+            Route::Nym {
                 max_response_bytes: 8,
                 ..
             }
