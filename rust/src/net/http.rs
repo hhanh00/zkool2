@@ -33,10 +33,8 @@ use tower::service_fn;
 /// fall back to a direct reqwest connection while consuming its body.
 pub struct StreamHttpResponse {
     pub status: u16,
+    pub headers: hyper::HeaderMap,
     pub body: Vec<u8>,
-    pub content_type: Option<String>,
-    /// The `Content-Range` of a ranged response.
-    pub content_range: Option<String>,
 }
 
 /// Gives a stream the wallet opens itself the connection metadata Hyper's
@@ -198,15 +196,6 @@ where
         .await
         .map_err(|_| anyhow!("{network} HTTP request timed out"))??;
     let status = response.status().as_u16();
-    let header = |name| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
-    };
-    let content_type = header(hyper::header::CONTENT_TYPE);
-    let content_range = header(hyper::header::CONTENT_RANGE);
     if response
         .headers()
         .get(hyper::header::CONTENT_LENGTH)
@@ -216,7 +205,7 @@ where
     {
         return Err(anyhow!("{network} HTTP response exceeds the body limit"));
     }
-    let mut response_body = response.into_body();
+    let (parts, mut response_body) = response.into_parts();
     let mut response_bytes = Vec::new();
     while let Some(frame) = tokio::time::timeout(idle, response_body.frame())
         .await
@@ -232,9 +221,8 @@ where
     }
     Ok(StreamHttpResponse {
         status,
+        headers: parts.headers,
         body: response_bytes,
-        content_type,
-        content_range,
     })
 }
 
@@ -382,24 +370,18 @@ impl Route {
                 if !status.is_success() {
                     return Err(anyhow!("HTTP status {status}"));
                 }
-                let mut response_headers = reqwest::header::HeaderMap::new();
-                if let Some(content_type) = response.content_type {
-                    response_headers.insert(reqwest::header::CONTENT_TYPE, content_type.parse()?);
-                }
-                if let Some(content_range) = response.content_range {
-                    response_headers.insert(reqwest::header::CONTENT_RANGE, content_range.parse()?);
-                }
                 Ok(HttpResponse {
                     status,
-                    headers: response_headers,
+                    headers: response.headers,
                     body: Bytes::from(response.body),
                 })
             }
         }
     }
 
-    /// One request, with no retry. Any status is an answer, returned with a
-    /// body of at most `max_bytes`; only a failure to get one is an error.
+    /// One request, with no retry. Any status is an answer, returned with
+    /// its headers and a body of at most `max_bytes`; only a failure to get
+    /// one is an error.
     pub async fn request(
         &self,
         method: Method,
@@ -407,7 +389,7 @@ impl Route {
         body: Vec<u8>,
         headers: &[(String, String)],
         max_bytes: usize,
-    ) -> Result<(u16, Vec<u8>)> {
+    ) -> Result<HttpResponse> {
         match self {
             Self::Direct(client) => {
                 let mut request = client.request(method, url).body(body);
@@ -415,7 +397,8 @@ impl Route {
                     request = request.header(name, value);
                 }
                 let mut response = request.send().await?;
-                let status = response.status().as_u16();
+                let status = response.status();
+                let headers = response.headers().clone();
                 let mut bytes = Vec::new();
                 while let Some(chunk) = response.chunk().await? {
                     if bytes.len().saturating_add(chunk.len()) > max_bytes {
@@ -423,7 +406,11 @@ impl Route {
                     }
                     bytes.extend_from_slice(&chunk);
                 }
-                Ok((status, bytes))
+                Ok(HttpResponse {
+                    status,
+                    headers,
+                    body: Bytes::from(bytes),
+                })
             }
             Self::Tor {
                 timeout,
@@ -444,7 +431,11 @@ impl Route {
                     limit,
                 )
                 .await?;
-                Ok((response.status, response.body))
+                Ok(HttpResponse {
+                    status: reqwest::StatusCode::from_u16(response.status)?,
+                    headers: response.headers,
+                    body: Bytes::from(response.body),
+                })
             }
         }
     }
@@ -490,7 +481,7 @@ pub fn client(proxy: &str, timeout: Duration) -> Result<reqwest::Client> {
     Ok(builder.build()?)
 }
 
-/// A GET response with its body already read: the read happens inside
+/// A response with its body already read. For a GET the read happens inside
 /// [`http_get`]'s loop, so a body cut short by a reset or a timeout is one
 /// failed attempt like any other, and the next URL is tried (#1434).
 #[derive(Debug)]
@@ -656,7 +647,9 @@ mod tests {
         });
         let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
         let post = |limit| route.request(hyper::Method::POST, &url, b"query".to_vec(), &[], limit);
-        assert_eq!(post(4).await.unwrap(), (410, b"body".to_vec()));
+        let response = post(4).await.unwrap();
+        assert_eq!(response.status, 410);
+        assert_eq!(&response.body[..], b"body");
         let error = post(3).await.unwrap_err();
         assert!(error.to_string().contains("body limit"), "{error}");
         server.await.unwrap();
@@ -681,12 +674,82 @@ mod tests {
         });
         let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
         let headers = [("X-API-Key".to_owned(), "key".to_owned())];
-        let (status, _) = route
+        let response = route
             .request(hyper::Method::GET, &url, Vec::new(), &headers, 16)
             .await
             .unwrap();
-        assert_eq!(status, 204);
+        assert_eq!(response.status, 204);
         assert!(server.await.unwrap().contains("\r\nx-api-key: key\r\n"));
+    }
+
+    /// Answers one request with a 429 carrying the headers Transparent PIR
+    /// reads (#1788), and returns the URL it serves.
+    async fn serve_headers() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/q", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\n\
+                      X-Txid-Map-Sha256: abcd\r\nContent-Length: 4\r\n\
+                      Connection: close\r\n\r\nbusy",
+                )
+                .await
+                .unwrap();
+        });
+        url
+    }
+
+    fn assert_pir_headers(headers: &hyper::HeaderMap) {
+        assert_eq!(headers.get("retry-after").unwrap(), "7");
+        assert_eq!(headers.get("x-txid-map-sha256").unwrap(), "abcd");
+    }
+
+    /// A request returns every response header.
+    #[tokio::test]
+    async fn a_request_returns_its_headers() {
+        let url = serve_headers().await;
+        let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
+        let response = route
+            .request(hyper::Method::GET, &url, Vec::new(), &[], 16)
+            .await
+            .unwrap();
+        assert_eq!(response.status, 429);
+        assert_pir_headers(&response.headers);
+    }
+
+    /// The Tor and Nym requests keep every response header too; plain TCP
+    /// stands in for their streams.
+    #[tokio::test]
+    async fn a_stream_request_returns_its_headers() {
+        // The app installs it at startup (api::init).
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let url = serve_headers().await;
+        let open = |host: String, port: u16| async move {
+            Ok::<_, anyhow::Error>(tokio::net::TcpStream::connect((host.as_str(), port)).await?)
+        };
+        let timeout = Duration::from_secs(5);
+        let response = super::request_over(
+            "TCP",
+            open,
+            hyper::Method::GET,
+            &url,
+            Vec::new(),
+            &[],
+            timeout,
+            timeout,
+            16,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status, 429);
+        assert_pir_headers(&response.headers);
+        assert_eq!(response.body, b"busy");
     }
 
     /// V12 F-19 (#1434): a 200 whose body is cut short is one failed attempt,

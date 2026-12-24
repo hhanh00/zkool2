@@ -135,8 +135,10 @@ async fn route_request(
             .map(|response| zcash_voting::TransportResponse {
                 status: response.status,
                 headers: response
-                    .content_type
-                    .map(|value| vec![("content-type".to_owned(), value)])
+                    .headers
+                    .get(hyper::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .map(|value| vec![("content-type".to_owned(), value.to_owned())])
                     .unwrap_or_default(),
                 body: response.body,
             })

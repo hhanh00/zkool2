@@ -185,15 +185,15 @@ impl Transport for HttpTransport {
             PirMethod::Get => Method::GET,
             PirMethod::Post => Method::POST,
         };
-        let (status, body) = self
+        let response = self
             .route
             .request(method, &request.url, request.body, &[], MAX_SESSION_BYTES)
             .await
             .map_err(|e| ClientError::Transport(format!("{e:#}")))?;
-        if !(200..300).contains(&status) {
-            return Err(ClientError::HttpStatus(status));
+        if !response.status.is_success() {
+            return Err(ClientError::HttpStatus(response.status.as_u16()));
         }
-        collector.extend(&body)?;
+        collector.extend(&response.body)?;
         Ok(collector.finish())
     }
 }

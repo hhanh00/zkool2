@@ -307,11 +307,11 @@ async fn request(
     if let Some(api_key) = api_key() {
         headers.push(("X-API-Key".to_owned(), api_key));
     }
-    let (status, bytes) = route.request(method, url, body, &headers, MAX_RESPONSE).await?;
-    if !(200..300).contains(&status) {
-        bail!("{}", response_error(status, &bytes));
+    let response = route.request(method, url, body, &headers, MAX_RESPONSE).await?;
+    if !response.status.is_success() {
+        bail!("{}", response_error(response.status.as_u16(), &response.body));
     }
-    String::from_utf8(bytes).context("Invalid 1Click response encoding")
+    response.text().context("Invalid 1Click response encoding")
 }
 
 fn response_error(status: u16, bytes: &[u8]) -> String {
