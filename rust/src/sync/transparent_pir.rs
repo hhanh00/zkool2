@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use sqlx::{Connection as _, SqliteConnection};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -30,7 +30,8 @@ use crate::account::get_birth_height;
 use crate::api::coin::{Coin, Network};
 use crate::net::pir::server_url;
 use crate::net::transparent_pir::{
-    display_hash, open_store, pass, store_key, Exchange, Pass, WalletChain,
+    display_hash, existing_store_key, open_store, pass, remove_store, rollback_store, store_key,
+    Exchange, Pass, WalletChain,
 };
 use crate::pay::plan::get_transparent_receiver;
 use crate::transparent_keys::post_quantum_start;
@@ -193,6 +194,39 @@ async fn retrieve(
     .await?
 }
 
+/// After the user rewound `account` to `point`, or reset it when `None`:
+/// the store forgets what it found above the point, or all of it, so the
+/// addresses are read from the server again rather than from the store.
+pub(crate) async fn forget_above(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    account: u32,
+    point: Option<u32>,
+) -> Result<()> {
+    let db_path = PathBuf::from(&c.db_filepath);
+    let rollback = match point {
+        None => None,
+        Some(height) => {
+            let Some(key) = existing_store_key(connection).await? else {
+                return Ok(());
+            };
+            let hash = chain_log::header_hash(connection, account, height)
+                .await?
+                .ok_or_else(|| anyhow!("no header at the rewind point {height}"))?;
+            let anchor = Anchor {
+                height: u64::from(height),
+                hash: display_hash(&hash),
+            };
+            Some((key, anchor))
+        }
+    };
+    tokio::task::spawn_blocking(move || match rollback {
+        Some((key, anchor)) => rollback_store(&db_path, &key, &anchor),
+        None => remove_store(&db_path),
+    })
+    .await?
+}
+
 /// Record what the engine found for the accounts' scripts, up to `end`:
 /// the receives first, so a spend finds the note it spends.
 pub(crate) async fn record_events(
@@ -330,6 +364,46 @@ mod tests {
         .execute(&mut db)
         .await?;
         Ok(db)
+    }
+
+    /// The user's rewind rolls the store back to the point it went back
+    /// to; a reset deletes the store; a wallet without one is left alone.
+    #[tokio::test]
+    async fn a_rewind_rolls_the_store_back_and_a_reset_deletes_it() -> Result<()> {
+        use crate::net::transparent_pir::store_dir;
+        let dir = std::env::temp_dir().join(format!("zkool_pir_forget_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let db_path = dir.join("wallet.db");
+        let c = Coin::new(Some(2))
+            .open_database(db_path.to_string_lossy().into_owned(), None)
+            .await?;
+        let mut db = c.get_connection().await?;
+        forget_above(&c, &mut db, 1, Some(310)).await?;
+        assert!(!store_dir(&db_path).exists(), "no key, no store");
+
+        let key = store_key(&mut db).await?;
+        let hash = |height: u32| [height as u8; 32];
+        let mut store = open_store(&db_path, &key)?;
+        let top = Anchor {
+            height: 400,
+            hash: display_hash(&hash(400)),
+        };
+        store.commit_anchor(&top, 400, 400)?;
+        drop(store);
+        sqlx::query("INSERT INTO headers(account, height, hash, time) VALUES (1, 310, ?, 0)")
+            .bind(hash(310).to_vec())
+            .execute(&mut *db)
+            .await?;
+        forget_above(&c, &mut db, 1, Some(310)).await?;
+        let store = open_store(&db_path, &key)?;
+        let anchor = store.anchor()?.unwrap();
+        assert_eq!((anchor.height, anchor.hash), (310, display_hash(&hash(310))));
+        drop(store);
+
+        forget_above(&c, &mut db, 1, None).await?;
+        assert!(!store_dir(&db_path).exists());
+        Ok(())
     }
 
     fn stored(script: &[u8], event: TransparentEvent) -> StoredEvent {

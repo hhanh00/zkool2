@@ -514,13 +514,14 @@ pub async fn check_witness_consistency(
 /// Rewind `account` to the last height below `height` a scan can resume
 /// from (see [`chain_log::last_rewind_point_before`]), or to its birth
 /// when it has none. For a caller holding the session: the sync
-/// driver, for the user's rewind.
+/// driver, for the user's rewind. The height it went back to, `None` for
+/// the birth.
 pub async fn rewind_sync(
     network: &Network,
     connection: &mut Held<'_>,
     account: u32,
     height: u32,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     rewind_within(network, connection, account, height).await
 }
 
@@ -531,7 +532,7 @@ pub(crate) async fn rewind_within(
     connection: &mut SqliteConnection,
     account: u32,
     height: u32,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     let prev_height =
         chain_log::last_rewind_point_before(&mut *connection, account, height).await?;
 
@@ -541,7 +542,7 @@ pub(crate) async fn rewind_within(
         crate::account::reset_within(network, &mut *connection, account).await?;
     }
 
-    Ok(())
+    Ok(prev_height)
 }
 
 /// Drop the witnesses and headers of `account` that no rewind can need:

@@ -97,6 +97,46 @@ pub fn open_store(db_path: &Path, key: &str) -> Result<SqliteStore> {
     open().context("Cannot open the Transparent PIR store")
 }
 
+/// The store's key if the wallet has one. Without one there is no store.
+pub async fn existing_store_key(connection: &mut SqliteConnection) -> Result<Option<String>> {
+    crate::db::get_prop(connection, KEY_PROP).await
+}
+
+/// Forgets what the store of the database at `db_path` found above
+/// `anchor`: the next pass reads it again. The store is the wallet's, so
+/// every account reads it again, and records it once more.
+pub fn rollback_store(db_path: &Path, key: &str, anchor: &Anchor) -> Result<()> {
+    if !store_dir(db_path).exists() {
+        return Ok(());
+    }
+    let mut store = open_store(db_path, key)?;
+    store
+        .rollback_above(anchor, "rewind")
+        .context("Cannot roll back the Transparent PIR store")?;
+    Ok(())
+}
+
+/// Deletes the store of the database at `db_path`, if it has one.
+pub fn remove_store(db_path: &Path) -> Result<()> {
+    let dir = store_dir(db_path);
+    match std::fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Cannot delete {}", dir.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Moves the store of the database at `old` to sit next to `new`.
+pub fn rename_store(old: &Path, new: &Path) -> Result<()> {
+    let (from, to) = (store_dir(old), store_dir(new));
+    if from.exists() {
+        std::fs::rename(&from, &to)
+            .with_context(|| format!("Cannot move {} to {}", from.display(), to.display()))?;
+    }
+    Ok(())
+}
+
 /// A block hash as the engine writes it: display order, hex.
 pub fn display_hash(hash: &[u8]) -> String {
     let mut bytes = hash.to_vec();
@@ -537,6 +577,73 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found.iter().all(|stored| stored.script == entry.script.as_slice()));
         assert!(found.iter().any(|stored| stored.event == pq(receive(START + 10, 1, 50_000))));
+        Ok(())
+    }
+
+    /// A rollback forgets what was found above its anchor, and only that.
+    #[test]
+    fn a_rollback_forgets_what_was_found_above_it() -> Result<()> {
+        let dir = temp_dir("transparent_pir_rollback");
+        let published = dir.join("published");
+        let events = vec![
+            (LookupKey::legacy(script(1)), receive(START + 10, 1, 50_000)),
+            (LookupKey::legacy(script(1)), spend(START + 20, 2, 1)),
+        ];
+        let map = publish(&published, &[ShardSpec::first(START, END, true, events)], SEAL, synthetic, vec![]);
+        let below = START + 15;
+        // The wallet's chain knows every block it synced, the rewind point
+        // included.
+        let mut chain = StaticChain::from_map(&map);
+        chain.hashes.insert(below, synthetic(below).to_display_hex());
+        let db = dir.join("wallet.db");
+        let mut store = open_store(&db, "key")?;
+        sync(&mut store, &published, &chain, &[entry(script(1))])?;
+        drop(store);
+
+        let anchor = Anchor {
+            height: below,
+            hash: synthetic(below).to_display_hex(),
+        };
+        rollback_store(&db, "key", &anchor)?;
+        let mut store = open_store(&db, "key")?;
+        let found: Vec<_> = store.events()?.into_iter().map(|stored| stored.event).collect();
+        assert_eq!(found, [receive(START + 10, 1, 50_000)]);
+
+        // The next pass finds the spend again.
+        sync(&mut store, &published, &chain, &[entry(script(1))])?;
+        assert_eq!(store.events()?.len(), 2);
+        Ok(())
+    }
+
+    /// A rollback of a wallet without a store does not make one; a removal
+    /// or a rename of one without a store does nothing.
+    #[test]
+    fn a_wallet_without_a_store_keeps_having_none() -> Result<()> {
+        let dir = temp_dir("transparent_pir_none");
+        let db = dir.join("wallet.db");
+        let anchor = Anchor {
+            height: START,
+            hash: synthetic(START).to_display_hex(),
+        };
+        rollback_store(&db, "key", &anchor)?;
+        assert!(!store_dir(&db).exists());
+        remove_store(&db)?;
+        rename_store(&db, &dir.join("other.db"))?;
+        assert!(!store_dir(&dir.join("other.db")).exists());
+        Ok(())
+    }
+
+    /// The store moves with its wallet, and goes with it.
+    #[test]
+    fn the_store_moves_and_goes_with_its_wallet() -> Result<()> {
+        let dir = temp_dir("transparent_pir_move");
+        let (old, new) = (dir.join("old.db"), dir.join("new.db"));
+        drop(open_store(&old, "key")?);
+        rename_store(&old, &new)?;
+        assert!(!store_dir(&old).exists());
+        assert!(store_dir(&new).join("store.db").exists());
+        remove_store(&new)?;
+        assert!(!store_dir(&new).exists());
         Ok(())
     }
 
