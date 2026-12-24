@@ -120,11 +120,6 @@ pub enum SigningEvent {
     Result(PcztPackage),
 }
 
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn extract_transaction(package: &PcztPackage) -> Result<Vec<u8>> {
-    crate::pay::plan::extract_transaction(package).await.context("Cannot extract the transaction")
-}
-
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
 #[derive(Debug, Clone, Encode, Decode)]
 pub struct PcztPackage {
