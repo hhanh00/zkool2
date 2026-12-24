@@ -1,10 +1,11 @@
 // The error dialog shows an anyhow error's context chain, not its Debug
 // output: with RUST_BACKTRACE set the Debug text runs to dozens of frames,
 // grows the dialog past the window and pushes the Ok button off screen
-// (#1368). The backtrace stays reachable in a collapsed "Details" section.
+// (#1368). Copy puts the whole raw error on the clipboard.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show AnyhowException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rive/rive.dart' show RiveFile;
@@ -76,32 +77,30 @@ void main() {
     expect(find.text('Ok'), findsNothing, reason: 'Ok closes the dialog');
   });
 
-  testWidgets('keeps the backtrace in collapsed details', (tester) async {
+  testWidgets('Copy puts the raw error on the clipboard', (tester) async {
     await setWindow(tester);
-    await openDialog(tester, (context) => showException(context, anyhowDebug));
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    const raw = 'Cannot prepare the payment\n\nCaused by:\n    Not enough spendable funds\n';
+    await openDialog(tester, (context) => ErrorDialog.show(context, error: AnyhowException(raw)));
 
-    expect(find.text('Details'), findsOneWidget);
-    expect(find.textContaining('zkool::frame_69'), findsNothing, reason: 'details start collapsed');
-
-    await tester.tap(find.text('Details'));
-    await tester.pumpAndSettle();
-    final details = tester.widget<SelectableText>(find.byWidgetPredicate(
-      (w) => w is SelectableText && (w.data ?? '').startsWith('Stack backtrace'),
-    ));
-    expect(details.data, contains('zkool::frame_69'));
-    expect(details.data, isNot(contains('<unknown>')), reason: 'unknown frames are dropped');
-
-    // Expanded details scroll inside the body; the Ok button stays on screen.
-    final ok = tester.getRect(find.text('Ok'));
-    expect(ok.bottom, lessThanOrEqualTo(600));
+    expect(find.text('Cannot prepare the payment: Not enough spendable funds'), findsOneWidget);
+    expect(find.text('Details'), findsNothing);
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    expect(copied, raw);
   });
 
-  testWidgets('a plain message has no details section', (tester) async {
+  testWidgets('a plain message has a Copy button too', (tester) async {
     await setWindow(tester);
     await openDialog(tester, (context) => showException(context, 'Unknown contact: nobody'));
 
     expect(find.text('Unknown contact: nobody'), findsOneWidget);
-    expect(find.text('Details'), findsNothing);
+    expect(find.text('Copy'), findsOneWidget);
   });
 
   testWidgets('an AnyhowException passed as the error shows its message', (tester) async {
@@ -120,20 +119,6 @@ void main() {
     test('leaves other errors to toString', () {
       expect(errorDisplayText(Exception('boom')), 'Exception: boom');
       expect(errorDisplayText('plain'), 'plain');
-    });
-  });
-
-  group('anyhowBacktrace', () {
-    test('returns the backtrace without unknown frames', () {
-      final bt = anyhowBacktrace(anyhowDebug)!;
-      expect(bt, startsWith('Stack backtrace:'));
-      expect(bt, isNot(contains('<unknown>')));
-      expect(bt, contains('70: zkool::frame_69'));
-    });
-
-    test('is null without a backtrace', () {
-      expect(anyhowBacktrace('plain'), isNull);
-      expect(anyhowBacktrace('a\n\nCaused by:\n    b\n'), isNull);
     });
   });
 }

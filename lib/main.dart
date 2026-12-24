@@ -71,10 +71,7 @@ class _BootstrapAppState extends State<BootstrapApp> {
             debugShowCheckedModeBanner: false,
             home: Scaffold(
               appBar: AppBar(title: const Text(appName)),
-              body: ErrorDisplay(
-                error: snapshot.error!,
-                stackTrace: snapshot.stackTrace,
-              ),
+              body: ErrorDisplay(error: snapshot.error!),
             ),
           );
         }

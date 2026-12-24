@@ -30,7 +30,6 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:local_auth/local_auth.dart';
 import 'package:password_strength_checker/password_strength_checker.dart';
-import 'package:zkool/error_log_printer.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/main.dart';
 import 'package:zkool/router.dart';
@@ -427,18 +426,6 @@ String errorRawText(Object error) => error is AnyhowException ? error.message : 
 /// user-facing error surface (dialog, snackbar, inline card) goes through
 /// here so none of them shows a backtrace.
 String errorDisplayText(Object error) => compactAnyhowError(errorRawText(error));
-
-/// The "Stack backtrace:" section of an anyhow error's Debug output, with the
-/// `<unknown>` frames dropped as in the log, or null when [message] has none.
-/// Shown in the error dialog's collapsed details so it stays available for a
-/// bug report without pushing the buttons off screen (#1368).
-String? anyhowBacktrace(String message) {
-  final lines = message.split('\n');
-  final start = lines.indexWhere((l) => l.trim().toLowerCase().startsWith('stack backtrace'));
-  if (start < 0) return null;
-  final text = omitUnknownRustFrames(lines.sublist(start).join('\n')).trim();
-  return text.isEmpty ? null : text;
-}
 
 /// Show a transient warning in a snackbar. Used for errors we recover from
 /// automatically — e.g. a DKG or signing round that will retry on the next

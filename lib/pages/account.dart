@@ -1062,8 +1062,8 @@ class AccountEditPageState extends ConsumerState<AccountEditPage> with RouteAwar
       ref.invalidate(getAccountsProvider);
       _allowExit = true;
       return true;
-    } catch (error, stack) {
-      if (mounted) await showException(context, error.toString(), stackTrace: stack);
+    } catch (error) {
+      if (mounted) await showException(context, error.toString());
       return false;
     }
   }
