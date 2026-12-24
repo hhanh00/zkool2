@@ -1,6 +1,21 @@
 # Changelog
 
 
+## [6.42.0-rc.2](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.1...zkool-v6.42.0-rc.2) (2026-12-24)
+
+
+### Features
+
+* **api:** say which operation an error comes from ([cc28afb](https://github.com/hhanh00/zkool2/commit/cc28afb09bb3c34bb84902ca9bdce35901fbba82))
+
+
+### Bug Fixes
+
+* **api:** import anyhow::Context when the Sapling parameters are bundled ([25c827d](https://github.com/hhanh00/zkool2/commit/25c827d80c0ac4b8a9f1845f60e851cfc258e80b))
+* **api:** stop capturing Rust backtraces ([f279961](https://github.com/hhanh00/zkool2/commit/f279961d962be8f249c5d47ee997c791270eb9e4))
+* **db:** say which account is missing ([e09b797](https://github.com/hhanh00/zkool2/commit/e09b7978d0a7c856f49c6c7c238c68c71b5a5efa))
+* **ui:** show an error without details or stack traces ([f00384b](https://github.com/hhanh00/zkool2/commit/f00384b52f978bd92ec018c212d9aa29fc80eccd))
+
 ## [6.42.0-rc.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc...zkool-v6.42.0-rc.1) (2026-12-23)
 
 
