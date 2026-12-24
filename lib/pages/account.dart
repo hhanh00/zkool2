@@ -582,6 +582,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                             transactions: _filterTx(account.transactions),
                             currency: currency,
                             onTap: (id) => gotoTransaction(context, widget.account, id),
+                            marker: (id) => MissingDetailsMarker(account: widget.account, idTx: id),
                             onMemoChanged: (txid, newMemo) async {
                               await setUserMemo(
                                 txid: txid,
@@ -1266,6 +1267,7 @@ Widget showTxHistory(BuildContext context, int account, List<Tx> transactions) {
         zsaValue: tx.zsaValue != 0 ? BigInt.from(tx.zsaValue) : null,
         zsaLabel: tx.zsaValue != 0 ? tx.assetDisplay : null,
         contactName: tx.contactName,
+        marker: MissingDetailsMarker(account: account, idTx: tx.id),
       );
       return Column(children: [
         SizedBox(height: 64, child: tile),

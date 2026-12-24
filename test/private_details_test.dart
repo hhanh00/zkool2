@@ -128,6 +128,7 @@ AppSettings _draft({
   int transport = 0,
   String lwd = 'https://zec.rocks',
   PrivateDetails details = const PrivateDetails(mode: PirMode.off, server: ''),
+  bool tableMode = false,
 }) =>
     AppSettings(
       dbName: 'zkool',
@@ -150,7 +151,7 @@ AppSettings _draft({
       expertMode: false,
       paletteName: 'blue',
       darkMode: false,
-      transactionTableMode: false,
+      transactionTableMode: tableMode,
       collapsePoolBalances: true,
       currency: 'usd',
       votingConfigUrl: '',
@@ -343,6 +344,18 @@ void main() {
       await open(tester, container(_draft()), '/account');
       expect(find.textContaining('2 transactions without details'), findsOneWidget, reason: 'transaction 9 is gone');
     });
+
+    for (final tableMode in [false, true]) {
+      testWidgets('marks the transactions without details ${tableMode ? 'in the table' : 'in the list'}, with the reason',
+          (tester) async {
+        api.missing = {1: _notYet, 3: _recipientOnly};
+        await open(tester, container(_draft(tableMode: tableMode)), '/account');
+        final markers = find.descendant(of: find.byType(MissingDetailsMarker), matching: find.byIcon(Icons.warning_amber));
+        expect(markers, findsNWidgets(2), reason: 'transaction 2 has its details');
+        expect(find.byTooltip('Details not fetched (memo, recipient, fee): not fetched yet'), findsOneWidget);
+        expect(find.byTooltip('Details not fetched (recipient): only available with a public request'), findsOneWidget);
+      });
+    }
 
     testWidgets('fetches all publicly after one confirmation', (tester) async {
       api.missing = {1: _publicOnly, 2: _failed('busy')};

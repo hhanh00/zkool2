@@ -21,6 +21,9 @@ String missingReasonText(MissingReason reason) => switch (reason) {
 String missingWhat(MissingReason reason) =>
     reason is MissingReason_RecipientPublicOnly ? "recipient" : "memo, recipient, fee";
 
+/// What one transaction's page and its row in the list say.
+String missingDetailsNoticeText(MissingReason reason) => "Details not fetched (${missingWhat(reason)}): ${missingReasonText(reason)}";
+
 String _transactions(int n) => n == 1 ? "1 transaction" : "$n transactions";
 
 /// The folded banner's line.
@@ -140,11 +143,33 @@ class MissingDetailsNotice extends ConsumerWidget {
     if (reason == null) return const SizedBox.shrink();
     final settings = ref.watch(appSettingsProvider).value;
     return AttentionBanner(
-      "Details not fetched (${missingWhat(reason)}): ${missingReasonText(reason)}",
+      missingDetailsNoticeText(reason),
       action: settings?.offline ?? true ? null : "Fetch publicly",
       actionBelow: true,
       busy: ref.watch(publicDetailsFetchProvider(account)),
       onPressed: () => fetchDetailsPublicly(context, ref, account: account, count: 1, idTx: idTx),
+    );
+  }
+}
+
+/// Marks a transaction of the list that has no details, with the reason in
+/// its tooltip. Nothing when it has them.
+class MissingDetailsMarker extends ConsumerWidget {
+  final int account;
+  final int idTx;
+
+  const MissingDetailsMarker({required this.account, required this.idTx, super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reason = ref.watch(missingDetailsProvider(account)).value?[idTx];
+    if (reason == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Tooltip(
+        message: missingDetailsNoticeText(reason),
+        child: Icon(Icons.warning_amber, size: 16, color: Theme.of(context).colorScheme.onErrorContainer),
+      ),
     );
   }
 }
