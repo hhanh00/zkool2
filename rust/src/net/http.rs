@@ -405,11 +405,16 @@ impl Route {
         method: Method,
         url: &str,
         body: Vec<u8>,
+        headers: &[(String, String)],
         max_bytes: usize,
     ) -> Result<(u16, Vec<u8>)> {
         match self {
             Self::Direct(client) => {
-                let mut response = client.request(method, url).body(body).send().await?;
+                let mut request = client.request(method, url).body(body);
+                for (name, value) in headers {
+                    request = request.header(name, value);
+                }
+                let mut response = request.send().await?;
                 let status = response.status().as_u16();
                 let mut bytes = Vec::new();
                 while let Some(chunk) = response.chunk().await? {
@@ -434,7 +439,7 @@ impl Route {
                     method,
                     url,
                     body,
-                    &[],
+                    headers,
                     *timeout,
                     limit,
                 )
@@ -650,11 +655,38 @@ mod tests {
             }
         });
         let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
-        let post = |limit| route.request(hyper::Method::POST, &url, b"query".to_vec(), limit);
+        let post = |limit| route.request(hyper::Method::POST, &url, b"query".to_vec(), &[], limit);
         assert_eq!(post(4).await.unwrap(), (410, b"body".to_vec()));
         let error = post(3).await.unwrap_err();
         assert!(error.to_string().contains("body limit"), "{error}");
         server.await.unwrap();
+    }
+
+    /// A request carries its headers.
+    #[tokio::test]
+    async fn a_request_sends_its_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/q", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8(request).unwrap().to_lowercase()
+        });
+        let route = Route::Direct(reqwest::Client::builder().no_proxy().build().unwrap());
+        let headers = [("X-API-Key".to_owned(), "key".to_owned())];
+        let (status, _) = route
+            .request(hyper::Method::GET, &url, Vec::new(), &headers, 16)
+            .await
+            .unwrap();
+        assert_eq!(status, 204);
+        assert!(server.await.unwrap().contains("\r\nx-api-key: key\r\n"));
     }
 
     /// V12 F-19 (#1434): a 200 whose body is cut short is one failed attempt,

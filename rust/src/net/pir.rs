@@ -187,7 +187,7 @@ impl Transport for HttpTransport {
         };
         let (status, body) = self
             .route
-            .request(method, &request.url, request.body, MAX_SESSION_BYTES)
+            .request(method, &request.url, request.body, &[], MAX_SESSION_BYTES)
             .await
             .map_err(|e| ClientError::Transport(format!("{e:#}")))?;
         if !(200..300).contains(&status) {
