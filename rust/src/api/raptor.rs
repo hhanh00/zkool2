@@ -129,8 +129,11 @@ fn ec_level_of(level: u8) -> EcLevel {
 #[cfg(feature = "flutter")]
 #[frb(init)]
 pub fn init_app() {
-    // Default utilities - feel free to customize
-    flutter_rust_bridge::setup_default_user_utils();
+    // Console logging only: flutter_rust_bridge's backtrace setup is left
+    // out. Release builds carry no symbols, so every frame of a Rust error's
+    // backtrace was <unknown>; without RUST_BACKTRACE an error captures none
+    // and the error's message, with its "Cannot …" context, is all Dart gets.
+    flutter_rust_bridge::setup_log_to_console(log::LevelFilter::Trace);
 }
 
 /// The transfer in progress: the header its decoder was built from, and
