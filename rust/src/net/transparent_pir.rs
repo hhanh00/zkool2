@@ -507,6 +507,39 @@ mod tests {
         Ok(())
     }
 
+    /// A post-quantum key's receive and spend are found as a script's are.
+    #[test]
+    fn a_pass_finds_the_history_of_a_post_quantum_key() -> Result<()> {
+        let dir = temp_dir("transparent_pir_pq");
+        let published = dir.join("published");
+        let key = LookupKey::pq(0, 1, [7; 32]);
+        let pq = |event: TransparentEvent| match event {
+            TransparentEvent::Receive(receive) => {
+                TransparentEvent::Receive(ReceiveEvent { pq: true, ..receive })
+            }
+            TransparentEvent::Spend(spend) => TransparentEvent::Spend(SpendEvent { pq: true, ..spend }),
+        };
+        let events = vec![
+            (key.clone(), pq(receive(START + 10, 1, 50_000))),
+            (key.clone(), pq(spend(START + 20, 2, 1))),
+        ];
+        let map = publish(&published, &[ShardSpec::first(START, END, true, events)], SEAL, synthetic, vec![]);
+        let chain = StaticChain::from_map(&map);
+        let mut store = open_store(&dir.join("wallet.db"), "key")?;
+        let entry = ScriptEntry {
+            script: TableKey::try_from(key.clone()).unwrap(),
+            origin: ScriptOrigin::Derived,
+            required_from: START,
+        };
+        sync(&mut store, &published, &chain, std::slice::from_ref(&entry))?;
+
+        let found = store.events()?;
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|stored| stored.script == entry.script.as_slice()));
+        assert!(found.iter().any(|stored| stored.event == pq(receive(START + 10, 1, 50_000))));
+        Ok(())
+    }
+
     /// A server on the pre-NU8 schema is refused before anything is matched.
     #[test]
     fn a_server_on_another_schema_is_refused() -> Result<()> {

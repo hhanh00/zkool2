@@ -18,6 +18,8 @@ use zakura_pir_client::transparent::engine::{
     Anchor, ScriptEntry, ScriptOrigin, StoredEvent, TableKey, WalletStore as _,
 };
 use zakura_pir_protocol::transparent::events::TransparentEvent;
+use zakura_pir_protocol::transparent::filter::LookupKey;
+use zcash_address::unified::PqP2shReceiver;
 use zcash_keys::address::TransparentReceiver;
 use zcash_script::script::Evaluable as _;
 use zcash_transparent::bundle::OutPoint;
@@ -31,6 +33,7 @@ use crate::net::transparent_pir::{
     display_hash, open_store, pass, store_key, Exchange, Pass, WalletChain,
 };
 use crate::pay::plan::get_transparent_receiver;
+use crate::transparent_keys::post_quantum_start;
 
 /// How long one request may take. Setup blobs are megabytes, over Tor too.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -45,7 +48,8 @@ pub(crate) struct Scripts {
 
 impl Scripts {
     /// Every stored address of `accounts`, each required from its account's
-    /// birth. Post-quantum addresses are left out.
+    /// birth; a post-quantum one from NU8 too, and not at all before NU8 is
+    /// known, since nothing can have paid it.
     pub async fn load(
         network: &Network,
         connection: &mut SqliteConnection,
@@ -53,6 +57,7 @@ impl Scripts {
     ) -> Result<Self> {
         let mut required: BTreeMap<Vec<u8>, (TableKey, u64)> = BTreeMap::new();
         let mut scripts = Self::default();
+        let nu8 = post_quantum_start(network).map(u64::from);
         for &account in accounts {
             let birth = u64::from(get_birth_height(&mut *connection, account).await?);
             let rows: Vec<(u32, String)> = sqlx::query_as(
@@ -63,17 +68,21 @@ impl Scripts {
             .fetch_all(&mut *connection)
             .await?;
             for (id_taddress, address) in rows {
-                let TransparentReceiver::Legacy(address) = get_transparent_receiver(network, &address)?
-                else {
-                    continue;
+                let (key, from) = match get_transparent_receiver(network, &address)? {
+                    TransparentReceiver::Legacy(address) => {
+                        (LookupKey::legacy(address.script().to_bytes()), birth)
+                    }
+                    TransparentReceiver::PqP2sh(receiver) => {
+                        let Some(nu8) = nu8 else { continue };
+                        (pq_lookup_key(&receiver), birth.max(nu8))
+                    }
                 };
-                let key = TableKey::try_from(address.script().to_bytes())
-                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+                let key = TableKey::try_from(key).map_err(|error| anyhow::anyhow!("{error}"))?;
                 let bytes = key.as_slice().to_vec();
                 scripts.owners.entry(bytes.clone()).or_default().push((account, id_taddress));
                 // A script two accounts share is required from the earlier birth.
-                let entry = required.entry(bytes).or_insert((key, birth));
-                entry.1 = entry.1.min(birth);
+                let entry = required.entry(bytes).or_insert((key, from));
+                entry.1 = entry.1.min(from);
             }
         }
         scripts.entries = required
@@ -86,6 +95,13 @@ impl Scripts {
             .collect();
         Ok(scripts)
     }
+}
+
+/// The key a post-quantum receiver is looked up under: output format 0,
+/// then the receiver's scheme and commitment (ZIP 273).
+fn pq_lookup_key(receiver: &PqP2shReceiver) -> LookupKey {
+    let bytes = receiver.to_bytes();
+    LookupKey::pq(0, bytes[0], *receiver.commitment())
 }
 
 /// Look up the transparent history of `accounts` through `range_end`, then
@@ -341,6 +357,72 @@ mod tests {
         };
         assert_eq!(entry.required_from, 300);
         assert_eq!(scripts.owners.get(entry.script.as_slice()), Some(&vec![(1, 1)]));
+        Ok(())
+    }
+
+    /// Adds a post-quantum address of the test seed to the account.
+    async fn add_pq_address(db: &mut SqliteConnection, network: &Network) -> Result<String> {
+        let source = crate::transparent_keys::tests::seed_source();
+        let addr = source.derive(network, crate::transparent_keys::PQ_SCOPE, 0).await?;
+        sqlx::query(
+            "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+             VALUES (1, ?, 0, ?, ?)",
+        )
+        .bind(crate::transparent_keys::PQ_SCOPE)
+        .bind(&addr.pk)
+        .bind(&addr.address)
+        .execute(&mut *db)
+        .await?;
+        Ok(addr.address)
+    }
+
+    /// A post-quantum address is looked up under its post-quantum key, from
+    /// NU8 at the earliest.
+    #[tokio::test]
+    async fn a_post_quantum_address_is_a_post_quantum_key_from_nu8() -> Result<()> {
+        let network = regtest();
+        let nu8 = post_quantum_start(&network).expect("NU8 on regtest");
+        let mut db = wallet().await?;
+        let address = add_pq_address(&mut db, &network).await?;
+        let scripts = Scripts::load(&network, &mut db, &[1]).await?;
+        let TransparentReceiver::PqP2sh(receiver) = get_transparent_receiver(&network, &address)?
+        else {
+            panic!("a post-quantum address");
+        };
+        let key = TableKey::try_from(pq_lookup_key(&receiver)).unwrap();
+        let entry = scripts
+            .entries
+            .iter()
+            .find(|entry| entry.script == key)
+            .expect("the post-quantum key");
+        assert_eq!(entry.required_from, u64::from(nu8).max(300));
+        assert_eq!(scripts.owners.get(key.as_slice()), Some(&vec![(1, 2)]));
+        // The table key is the post-quantum namespace, not a script.
+        assert_eq!(key.as_slice()[..2], [0x6a, 0]);
+        Ok(())
+    }
+
+    /// On Mainnet a post-quantum address of an older account is looked up
+    /// from NU8, where its coins can begin.
+    #[tokio::test]
+    async fn a_mainnet_post_quantum_address_is_looked_up_from_nu8() -> Result<()> {
+        let network = Network::Main;
+        let nu8 = post_quantum_start(&network).expect("NU8 on Mainnet");
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        sqlx::query(
+            "INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth, position,
+                use_internal, hidden, saved, hw)
+             VALUES (1, 'a', 0, 0, 0, 3000000, 1, FALSE, FALSE, FALSE, 0)",
+        )
+        .execute(&mut db)
+        .await?;
+        add_pq_address(&mut db, &network).await?;
+        let scripts = Scripts::load(&network, &mut db, &[1]).await?;
+        let [entry] = &scripts.entries[..] else {
+            panic!("one post-quantum key expected");
+        };
+        assert_eq!(entry.required_from, u64::from(nu8));
         Ok(())
     }
 
