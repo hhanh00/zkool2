@@ -218,8 +218,9 @@ impl SpendMaterial {
         let (use_internal,): (bool,) =
             sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
                 .bind(account)
-                .fetch_one(&mut *connection)
-                .await?;
+                .fetch_optional(&mut *connection)
+                .await?
+                .ok_or_else(|| anyhow!("account {account} not found"))?;
 
         let change_scope = if use_internal { 1 } else { 0 };
         let change_address =

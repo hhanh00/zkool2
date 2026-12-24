@@ -1,5 +1,7 @@
 #[cfg(feature = "flutter")]
 use anyhow::Result;
+#[cfg(feature = "flutter")]
+use crate::with_context;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -81,14 +83,17 @@ pub async fn estimate_migration(
     destination: u8,
     c: &Coin,
 ) -> Result<MigrationEstimate> {
-    let state = observe_state(
-        c,
-        account,
-        PoolPair::new(source, destination),
-        crate::migrate::ANCHOR_BUCKET_SIZE,
-    )
-    .await?;
-    Ok(crate::migrate::plan::estimate(&state).into())
+    with_context("Cannot estimate the migration", async {
+        let state = observe_state(
+            c,
+            account,
+            PoolPair::new(source, destination),
+            crate::migrate::ANCHOR_BUCKET_SIZE,
+        )
+        .await?;
+        Ok(crate::migrate::plan::estimate(&state).into())
+    })
+    .await
 }
 
 /// Why the migration cannot move notes from pool `source` to pool
@@ -135,15 +140,18 @@ impl NoteMigration {
         destination: u8,
         mean_delay_ms: u64,
     ) -> Result<()> {
-        run_migration(
-            sink,
-            account,
-            c,
-            PoolPair::new(source, destination),
-            mean_delay_ms,
-            self.cancellation_token.clone(),
-            self.block_height_tx.clone(),
-        )
+        with_context("Cannot run the migration", async {
+            run_migration(
+                sink,
+                account,
+                c,
+                PoolPair::new(source, destination),
+                mean_delay_ms,
+                self.cancellation_token.clone(),
+                self.block_height_tx.clone(),
+            )
+            .await
+        })
         .await
     }
 

@@ -1,5 +1,7 @@
 #[cfg(feature = "flutter")]
-use anyhow::Result;
+use anyhow::{Context as _, Result};
+#[cfg(feature = "flutter")]
+use crate::{with_context, with_context_sync};
 
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::{frb, DartFnFuture};
@@ -46,7 +48,7 @@ impl DartVault {
         new_password: String,
         old_bytes: Option<Vec<u8>>,
     ) -> Result<Vec<u8>> {
-        Vault::<DartVaultIO>::set_master_password(old_password, new_password, old_bytes).await
+        Vault::<DartVaultIO>::set_master_password(old_password, new_password, old_bytes).await.context("Cannot set the vault password")
     }
 
     #[frb]
@@ -57,11 +59,14 @@ impl DartVault {
         device_id_str: String,
         prf_output: Vec<u8>,
     ) -> Result<()> {
-        let prf = <[u8; 32]>::try_from(prf_output)
-            .map_err(|_| anyhow::anyhow!("Invalid PRF output length, expected 32 bytes"))?;
-        self.0
-            .register_device(init_bytes, master_password, device_id_str, prf)
-            .await
+        with_context("Cannot register the device with the vault", async {
+            let prf = <[u8; 32]>::try_from(prf_output)
+                .map_err(|_| anyhow::anyhow!("Invalid PRF output length, expected 32 bytes"))?;
+            self.0
+                .register_device(init_bytes, master_password, device_id_str, prf)
+                .await
+        })
+        .await
     }
 
     #[frb]
@@ -75,17 +80,20 @@ impl DartVault {
         birth_height: u32,
         pk: Vec<u8>,
     ) -> Result<()> {
-        self.0
-            .store_account(
-                timestamp,
-                name,
-                seed,
-                aindex,
-                use_internal,
-                birth_height,
-                pk,
-            )
-            .await
+        with_context("Cannot save the account in the vault", async {
+            self.0
+                .store_account(
+                    timestamp,
+                    name,
+                    seed,
+                    aindex,
+                    use_internal,
+                    birth_height,
+                    pk,
+                )
+                .await
+        })
+        .await
     }
 
     #[frb]
@@ -94,8 +102,10 @@ impl DartVault {
         vault_bytes: Vec<u8>,
         master_password: String,
     ) -> Result<Vec<RestoredAccount>> {
-        let accounts = crate::vault::crypto::recover(&vault_bytes, &master_password)?;
-        Ok(accounts)
+        with_context_sync("Cannot recover the accounts from the vault", || {
+            let accounts = crate::vault::crypto::recover(&vault_bytes, &master_password)?;
+            Ok(accounts)
+        })
     }
 
     #[frb]
@@ -105,10 +115,12 @@ impl DartVault {
         device_id_str: String,
         prf_output: Vec<u8>,
     ) -> Result<Vec<RestoredAccount>> {
-        let prf = <[u8; 32]>::try_from(prf_output)
-            .map_err(|_| anyhow::anyhow!("Invalid PRF output length, expected 32 bytes"))?;
-        let accounts = crate::vault::crypto::recover_with_prf(&vault_bytes, &device_id_str, prf)?;
-        Ok(accounts)
+        with_context_sync("Cannot recover the accounts from the vault", || {
+            let prf = <[u8; 32]>::try_from(prf_output)
+                .map_err(|_| anyhow::anyhow!("Invalid PRF output length, expected 32 bytes"))?;
+            let accounts = crate::vault::crypto::recover_with_prf(&vault_bytes, &device_id_str, prf)?;
+            Ok(accounts)
+        })
     }
 }
 

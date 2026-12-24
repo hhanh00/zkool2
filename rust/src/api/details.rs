@@ -1,10 +1,11 @@
 //! The details of transactions, and how they are fetched.
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 
 use crate::api::coin::Coin;
+use crate::with_context;
 pub use crate::details::MissingReason;
 pub use crate::net::pir::PirMode;
 
@@ -28,7 +29,7 @@ pub struct MissingDetails {
 /// are reported by [`missing_tx_details`] only.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn fetch_tx_details(accounts: Vec<u32>, c: &Coin) -> Result<()> {
-    crate::details::fetch(c, &accounts).await
+    crate::details::fetch(c, &accounts).await.context("Cannot fetch the transaction details")
 }
 
 /// Fetch what one transaction misses, or all of the account's when `id_tx`
@@ -36,34 +37,40 @@ pub async fn fetch_tx_details(accounts: Vec<u32>, c: &Coin) -> Result<()> {
 /// how many got their details.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn fetch_tx_details_publicly(account: u32, id_tx: Option<u32>, c: &Coin) -> Result<u32> {
-    crate::details::fetch_publicly(c, account, id_tx).await
+    crate::details::fetch_publicly(c, account, id_tx).await.context("Cannot fetch the transaction details")
 }
 
 /// The account's transactions without details.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn missing_tx_details(account: u32, c: &Coin) -> Result<Vec<MissingDetails>> {
-    let missing = crate::details::missing(c, account).await?;
-    Ok(missing
-        .into_iter()
-        .map(|(id_tx, reason)| MissingDetails { id_tx, reason })
-        .collect())
+    with_context("Cannot list the transactions without details", async {
+        let missing = crate::details::missing(c, account).await?;
+        Ok(missing
+            .into_iter()
+            .map(|(id_tx, reason)| MissingDetails { id_tx, reason })
+            .collect())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_private_details(c: &Coin) -> Result<PrivateDetails> {
-    let mut connection = c.get_connection().await?;
-    let mode = PirMode::load(&c.network(), &mut connection).await?;
-    let server = crate::db::get_prop(&mut connection, crate::net::pir::SERVER_PROP).await?;
-    Ok(PrivateDetails {
-        mode,
-        server: server.unwrap_or_default(),
+    with_context("Cannot read the private details setting", async {
+        let mut connection = c.get_connection().await?;
+        let mode = PirMode::load(&c.network(), &mut connection).await?;
+        let server = crate::db::get_prop(&mut connection, crate::net::pir::SERVER_PROP).await?;
+        Ok(PrivateDetails {
+            mode,
+            server: server.unwrap_or_default(),
+        })
     })
+    .await
 }
 
 /// Refused with a message for the user when the address is not usable.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn set_private_details(settings: PrivateDetails, c: &Coin) -> Result<()> {
-    crate::details::set_private_details(c, settings.mode, &settings.server).await
+    crate::details::set_private_details(c, settings.mode, &settings.server).await.context("Cannot save the private details setting")
 }
 
 /// What is wrong with the address of a private details server, for the

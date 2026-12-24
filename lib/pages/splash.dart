@@ -78,17 +78,13 @@ class SplashPageState extends ConsumerState<SplashPage> {
       try {
         c = await c.openDatabase(dbFilepath: dbFilepath, password: password);
         break;
-      } catch (e, s) {
+      } catch (e) {
         logger.e(e);
         // On the first attempt (password is null, i.e. no password was provided),
         // skip the error dialog and go straight to the password prompt.
         // Only show the error dialog if the user already entered a password that was wrong.
         if (password != null && mounted) {
-          await ErrorDialog.show(
-            context,
-            error: e,
-            stackTrace: s,
-          );
+          await ErrorDialog.show(context, error: e);
         }
         password = await inputPassword(context, title: "Enter Database Password for $dbName", btnCancelText: "Database Manager");
         if (password == null) {

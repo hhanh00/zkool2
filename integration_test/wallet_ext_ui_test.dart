@@ -832,8 +832,7 @@ Future<void> _expectErrorDialog(WidgetTester tester, String? contains) async {
   final message = (find.byType(SelectableText).evaluate().last.widget as SelectableText).data ?? "";
   debugPrint("[wallet-ext] error dialog: $message");
   if (contains != null) expect(message, stringContainsInOrder([contains]));
-  // The dialog shows the error's context chain; the Rust backtrace is in
-  // its collapsed details (#1368).
+  // The dialog shows the error's context chain, never a backtrace (#1368).
   expect(message.contains("Stack backtrace"), isFalse, reason: "the error dialog shows the compact message");
   // The dialog slides in; a tap before it settles misses the button.
   await pumpFor(tester, const Duration(seconds: 1));

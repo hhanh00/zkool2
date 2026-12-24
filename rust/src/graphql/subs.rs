@@ -1,7 +1,8 @@
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
 use futures::{future::Either, stream, Stream, StreamExt};
-use juniper::{graphql_subscription, FieldError, FieldResult};
+use juniper::graphql_subscription;
+use crate::graphql::{GqlError, GqlResult};
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::{mpsc::Sender, Mutex};
 use tokio_stream::wrappers::ReceiverStream;
@@ -19,7 +20,7 @@ pub const MAX_SUBSCRIPTIONS_PER_ACCOUNT: usize = 32;
 
 #[graphql_subscription(context = Context)]
 impl Subscription {
-    pub async fn events(id_account: i32, context: &Context) -> FieldResult<EventStream> {
+    pub async fn events(id_account: i32, context: &Context) -> GqlResult<EventStream> {
         check_auth(context, id_account, false)?;
         let events = subscribe(id_account).await?;
         Ok(match &context.auth {
@@ -33,17 +34,14 @@ impl Subscription {
 
 /// Register a subscription to the account's events: its sender joins
 /// `SUBS` and leaves it on its own when the stream is dropped.
-async fn subscribe(id_account: i32) -> FieldResult<ReceiverStream<FieldResult<Event>>> {
-    let (tx, rx) = mpsc::channel::<FieldResult<Event>>(10);
+async fn subscribe(id_account: i32) -> GqlResult<ReceiverStream<GqlResult<Event>>> {
+    let (tx, rx) = mpsc::channel::<GqlResult<Event>>(10);
     {
         let mut subs = SUBS.lock().await;
         let e = subs.entry(id_account).or_default();
         e.retain(|s| !s.is_closed());
         if e.len() >= MAX_SUBSCRIPTIONS_PER_ACCOUNT {
-            return Err(FieldError::new(
-                "too many subscriptions for this account",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("too many subscriptions for this account"));
         }
         e.push(tx.clone());
     }
@@ -67,7 +65,7 @@ async fn subscribe(id_account: i32) -> FieldResult<ReceiverStream<FieldResult<Ev
 /// that stopped reading (its channel is full) misses this event rather
 /// than holding up the others, and one that is gone is dropped here, in
 /// case its watcher has not run yet.
-pub fn fan_out(subs: &mut Vec<Sender<FieldResult<Event>>>, event: &Event) {
+pub fn fan_out(subs: &mut Vec<Sender<GqlResult<Event>>>, event: &Event) {
     subs.retain(|s| match s.try_send(Ok(event.clone())) {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => {
@@ -176,5 +174,5 @@ mod expiry_tests {
 }
 
 #[allow(clippy::type_complexity)]
-pub static SUBS: LazyLock<Mutex<HashMap<i32, Vec<Sender<FieldResult<Event>>>>>> =
+pub static SUBS: LazyLock<Mutex<HashMap<i32, Vec<Sender<GqlResult<Event>>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));

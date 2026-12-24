@@ -12,7 +12,8 @@ use crate::{
     },
 };
 use bigdecimal::BigDecimal;
-use juniper::{graphql_object, FieldResult, GraphQLInputObject, GraphQLObject};
+use juniper::{graphql_object, GraphQLInputObject, GraphQLObject};
+use crate::graphql::{GqlError, GqlResult};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -144,7 +145,7 @@ async fn synchronize(
     Ok(outcome)
 }
 
-fn synced_height(outcome: crate::api::sync::SyncOutcome, current_height: u32) -> FieldResult<i32> {
+fn synced_height(outcome: crate::api::sync::SyncOutcome, current_height: u32) -> GqlResult<i32> {
     use crate::api::sync::SyncOutcome;
     match outcome {
         SyncOutcome::Synced { height } => Ok(height as i32),
@@ -162,7 +163,7 @@ impl Mutation {
     async fn near_intents_clear_closed_swaps(
         id_account: i32,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         if id_account <= 0 {
             return Err("Invalid account ID".into());
         }
@@ -177,7 +178,7 @@ impl Mutation {
         id_account: i32,
         id_swap: juniper::ID,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         if id_account <= 0 {
             return Err("Invalid account ID".into());
         }
@@ -200,20 +201,14 @@ impl Mutation {
         id_account: i32,
         id_swap: juniper::ID,
         context: &Context,
-    ) -> FieldResult<crate::near_intents::SwapStatus> {
+    ) -> GqlResult<crate::near_intents::SwapStatus> {
         if id_account <= 0 {
-            return Err(juniper::FieldError::new(
-                "Invalid account ID",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("Invalid account ID"));
         }
         check_auth(context, id_account, true)?;
         let id_swap: i64 = id_swap.parse()?;
         if id_swap <= 0 {
-            return Err(juniper::FieldError::new(
-                "Invalid swap ID",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("Invalid swap ID"));
         }
         Ok(crate::api::near_intents::near_intents_refresh_swap_status(
             id_swap,
@@ -227,7 +222,7 @@ impl Mutation {
     async fn near_intents_quote(
         request: crate::near_intents::SwapRequest,
         context: &Context,
-    ) -> FieldResult<crate::near_intents::SwapQuoteResponse> {
+    ) -> GqlResult<crate::near_intents::SwapQuoteResponse> {
         check_admin_auth(context)?;
         Ok(crate::api::near_intents::near_intents_quote(request, &context.coin).await?)
     }
@@ -237,7 +232,7 @@ impl Mutation {
         deposit_address: String,
         tx_hash: String,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         check_admin_auth(context)?;
         crate::api::near_intents::near_intents_submit_deposit(
             deposit_address,
@@ -249,20 +244,14 @@ impl Mutation {
     }
 
     /// Sets the authenticated static voting-config URL used by this wallet.
-    async fn set_voting_config_url(url: String, context: &Context) -> FieldResult<bool> {
+    async fn set_voting_config_url(url: String, context: &Context) -> GqlResult<bool> {
         check_admin_auth(context)?;
         let url = url.trim();
         if url.is_empty() {
-            return Err(juniper::FieldError::new(
-                "voting config URL cannot be empty",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("voting config URL cannot be empty"));
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(juniper::FieldError::new(
-                "voting config URL must use HTTP or HTTPS",
-                juniper::Value::Null,
-            ));
+            return Err(GqlError::new("voting config URL must use HTTP or HTTPS"));
         }
         crate::api::db::put_prop("voting_config_url", url, &context.coin).await?;
         Ok(true)
@@ -276,7 +265,7 @@ impl Mutation {
         mode: PrivateDetailsMode,
         url: Option<String>,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         check_admin_auth(context)?;
         let server = match url {
             Some(url) => url,
@@ -297,7 +286,7 @@ impl Mutation {
         id_account: i32,
         txid: Option<String>,
         context: &Context,
-    ) -> FieldResult<i32> {
+    ) -> GqlResult<i32> {
         check_auth(context, id_account, true)?;
         let account = id_account as u32;
         let id_tx = match txid {
@@ -322,11 +311,11 @@ impl Mutation {
         round_id: String,
         selections: Vec<crate::graphql::voting::VotingSelectionInput>,
         context: &Context,
-    ) -> FieldResult<crate::graphql::voting::VotingSubmissionStatus> {
+    ) -> GqlResult<crate::graphql::voting::VotingSubmissionStatus> {
         crate::graphql::voting::submit_vote(id_account, round_id, selections, context).await
     }
 
-    async fn create_account(new_account: NewAccount, context: &Context) -> FieldResult<i32> {
+    async fn create_account(new_account: NewAccount, context: &Context) -> GqlResult<i32> {
         check_admin_auth(context)?;
         // GraphQL integers are signed; a negative one is refused here
         // rather than wrapped into a height or index near u32::MAX (#1532).
@@ -358,7 +347,7 @@ impl Mutation {
         id_account: i32,
         update_account: UpdateAccount,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         check_auth(context, id_account, true)?;
         let internal_changes = match update_account.use_internal {
             Some(use_internal) => {
@@ -366,8 +355,9 @@ impl Mutation {
                 let (stored,): (bool,) =
                     sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
                         .bind(id_account)
-                        .fetch_one(&mut *connection)
-                        .await?;
+                        .fetch_optional(&mut *connection)
+                        .await?
+                        .ok_or_else(|| GqlError::new(format!("account {id_account} not found")))?;
                 stored != use_internal
             }
             None => false,
@@ -393,13 +383,13 @@ impl Mutation {
         Ok(true)
     }
 
-    async fn delete_account(id_account: i32, context: &Context) -> FieldResult<bool> {
+    async fn delete_account(id_account: i32, context: &Context) -> GqlResult<bool> {
         check_auth(context, id_account, true)?;
         crate::api::account::delete_account(id_account as u32, &context.coin).await?;
         Ok(true)
     }
 
-    async fn reset_account(id_account: i32, context: &Context) -> FieldResult<bool> {
+    async fn reset_account(id_account: i32, context: &Context) -> GqlResult<bool> {
         check_auth(context, id_account, true)?;
         crate::api::account::reset_sync(id_account as u32, &context.coin).await?;
         Ok(true)
@@ -411,7 +401,7 @@ impl Mutation {
         id_accounts: Vec<i32>,
         fast: Option<bool>,
         context: &Context,
-    ) -> FieldResult<i32> {
+    ) -> GqlResult<i32> {
         check_admin_auth(context)?;
         let fast = fast.unwrap_or_default();
         let id_accounts = id_accounts.into_iter().map(|v| v as u32).collect();
@@ -424,7 +414,7 @@ impl Mutation {
         id_account: i32,
         fast: Option<bool>,
         context: &Context,
-    ) -> FieldResult<i32> {
+    ) -> GqlResult<i32> {
         check_auth(context, id_account, false)?;
         let fast = fast.unwrap_or_default();
         let current_height = crate::api::network::get_current_height(&context.coin).await?;
@@ -432,7 +422,7 @@ impl Mutation {
         synced_height(outcome, current_height)
     }
 
-    async fn pay(id_account: i32, payment: Payment, context: &Context) -> FieldResult<String> {
+    async fn pay(id_account: i32, payment: Payment, context: &Context) -> GqlResult<String> {
         check_auth(context, id_account, true)?;
         let coin = &context.coin;
         let pczt = prepare_tx(id_account, payment, coin).await?;
@@ -454,7 +444,7 @@ impl Mutation {
         first_issuance: bool,
         finalize: bool,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         check_auth(context, id_account, true)?;
         let amount: u64 = amount
             .parse()
@@ -478,14 +468,14 @@ impl Mutation {
     ///
     /// This is needed for assets discovered via blockchain scan (where the
     /// name is not transmitted on-chain). Also useful for renaming.
-    async fn set_asset_name(id_asset: i32, name: String, context: &Context) -> FieldResult<bool> {
+    async fn set_asset_name(id_asset: i32, name: String, context: &Context) -> GqlResult<bool> {
         check_admin_auth(context)?;
         let mut connection = context.coin.get_connection().await?;
         crate::sync::chain_log::set_asset_name(&mut connection, id_asset as i64, &name).await?;
         Ok(true)
     }
 
-    async fn new_addresses(id_account: i32, context: &Context) -> FieldResult<Addresses> {
+    async fn new_addresses(id_account: i32, context: &Context) -> GqlResult<Addresses> {
         check_auth(context, id_account, false)?;
         let network = context.coin.network();
         let mut conn = context.coin.get_connection().await?;
@@ -506,7 +496,7 @@ impl Mutation {
         id_participant: i32,
         dkg_version: Option<i32>,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         check_auth(context, message_account, true)?;
         crate::graphql::frost::dkg_start(
             name,
@@ -521,7 +511,7 @@ impl Mutation {
     }
 
     /// Create (or return) the ZIP 2005 sibling of a legacy frost account.
-    pub async fn frost_upgrade(id_account: i32, context: &Context) -> FieldResult<i32> {
+    pub async fn frost_upgrade(id_account: i32, context: &Context) -> GqlResult<i32> {
         check_admin_auth(context)?;
         crate::graphql::frost::frost_upgrade(id_account, context).await
     }
@@ -533,13 +523,13 @@ impl Mutation {
         id_coordinator: i32,
         message_account: i32,
         context: &Context,
-    ) -> FieldResult<String> {
+    ) -> GqlResult<String> {
         check_auth(context, id_account, true)?;
         crate::graphql::frost::frost_sweep(id_account, id_coordinator, message_account, context)
             .await
     }
 
-    pub async fn dkg_cancel(context: &Context) -> FieldResult<bool> {
+    pub async fn dkg_cancel(context: &Context) -> GqlResult<bool> {
         check_admin_auth(context)?;
         crate::graphql::frost::dkg_cancel(context).await
     }
@@ -548,18 +538,18 @@ impl Mutation {
         id_participant: i32,
         address: String,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         check_admin_auth(context)?;
         crate::graphql::frost::dkg_set_address(id_participant, address, context).await
     }
 
-    pub async fn do_dkg(context: &Context) -> FieldResult<bool> {
+    pub async fn do_dkg(context: &Context) -> GqlResult<bool> {
         check_admin_auth(context)?;
         crate::graphql::frost::do_dkg(context).await
     }
 
     /// The member's `zkfrost` backup string: as sensitive as a seed phrase.
-    pub async fn frost_export_backup(id_account: i32, context: &Context) -> FieldResult<String> {
+    pub async fn frost_export_backup(id_account: i32, context: &Context) -> GqlResult<String> {
         check_auth(context, id_account, true)?;
         crate::graphql::frost::frost_export_backup(id_account, context).await
     }
@@ -575,7 +565,7 @@ impl Mutation {
         zip2005: Option<bool>,
         birth: Option<i32>,
         context: &Context,
-    ) -> FieldResult<Vec<FrostRestoreResult>> {
+    ) -> GqlResult<Vec<FrostRestoreResult>> {
         check_admin_auth(context)?;
         crate::graphql::frost::frost_restore(name, backup, ufvk, legacy, zip2005, birth, context)
             .await
@@ -587,7 +577,7 @@ impl Mutation {
         message_account: i32,
         pczt: String,
         context: &Context,
-    ) -> FieldResult<bool> {
+    ) -> GqlResult<bool> {
         check_auth(context, id_account, true)?;
         crate::graphql::frost::frost_sign(
             id_coordinator,
@@ -609,10 +599,10 @@ impl Mutation {
         source: Option<i32>,
         destination: Option<i32>,
         context: &Context,
-    ) -> FieldResult<MigrationEvent> {
+    ) -> GqlResult<MigrationEvent> {
         check_auth(context, id_account, true)?;
         let default = crate::migrate::PoolPair::ORCHARD_TO_IRONWOOD;
-        let pool = |p: Option<i32>, fallback: u8| -> FieldResult<u8> {
+        let pool = |p: Option<i32>, fallback: u8| -> GqlResult<u8> {
             p.map_or(Ok(fallback), |p| {
                 u8::try_from(p).map_err(|_| format!("Invalid pool {p}").into())
             })
@@ -653,7 +643,7 @@ impl Mutation {
         })
     }
 
-    pub async fn frost_cancel(context: &Context) -> FieldResult<bool> {
+    pub async fn frost_cancel(context: &Context) -> GqlResult<bool> {
         check_admin_auth(context)?;
         crate::graphql::frost::require_frost(context.frost_enabled)?;
         context.driver.cancel(crate::frost::driver::Cancel::Sign).await?;
@@ -878,7 +868,7 @@ mod input_tests {
         );
         assert_eq!(
             mutate(&context, &explicit).await.unwrap_err(),
-            "Use Internal Change must be off for this type of key"
+            "Cannot create the account: Use Internal Change must be off for this type of key"
         );
         assert_eq!(accounts(&context).await.len(), 2);
     }

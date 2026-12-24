@@ -8,7 +8,7 @@ use crate::{
     api::{coin::Coin, voting_drive::VotingDrive},
     graphql::query::{new_tx_loader, TxLoader},
 };
-use juniper::{FieldError, FieldResult};
+use juniper::{FieldError, IntoFieldError, ScalarValue};
 
 pub mod data;
 pub mod frost;
@@ -18,6 +18,72 @@ pub mod query;
 pub mod swaps;
 pub mod subs;
 pub mod voting;
+
+/// What a resolver returns. `?` on an anyhow error goes through
+/// [`GqlError`], so the message keeps the whole context chain.
+pub type GqlResult<T> = Result<T, GqlError>;
+
+/// A resolver's error. juniper's own conversion takes any `Display` error
+/// and keeps `to_string()`, which for an anyhow error is only the outermost
+/// context: "prepare payment" without the "Not enough spendable funds"
+/// under it. This one formats an anyhow error with `{:#}`, the chain on
+/// one line ("prepare payment: Not enough spendable funds: ..."), without
+/// the backtrace.
+#[derive(Debug)]
+pub struct GqlError(FieldError);
+
+impl GqlError {
+    /// An error with this message and no extensions.
+    pub fn new(message: impl std::fmt::Display) -> Self {
+        Self(FieldError::new(message, juniper::Value::Null))
+    }
+
+    pub fn message(&self) -> &str {
+        self.0.message()
+    }
+}
+
+impl From<anyhow::Error> for GqlError {
+    fn from(e: anyhow::Error) -> Self {
+        Self::new(format!("{e:#}"))
+    }
+}
+
+/// The other errors a resolver meets with `?` keep juniper's message, their
+/// `to_string()`. Each type is listed: a blanket impl over `std::error::Error`
+/// would overlap the anyhow one, since anyhow may one day implement it.
+macro_rules! gql_error_from_display {
+    ($($t:ty),* $(,)?) => {
+        $(impl From<$t> for GqlError {
+            fn from(e: $t) -> Self {
+                Self::new(e)
+            }
+        })*
+    };
+}
+
+gql_error_from_display!(
+    &str,
+    String,
+    sqlx::Error,
+    std::num::ParseIntError,
+    std::num::TryFromIntError,
+    hex::FromHexError,
+    bincode::error::EncodeError,
+    bincode::error::DecodeError,
+);
+
+impl From<FieldError> for GqlError {
+    fn from(e: FieldError) -> Self {
+        Self(e)
+    }
+}
+
+impl<S: ScalarValue> IntoFieldError<S> for GqlError {
+    fn into_field_error(self) -> FieldError<S> {
+        self.0.map_scalar_value()
+    }
+}
 
 #[derive(Clone)]
 pub struct Context {
@@ -69,21 +135,21 @@ pub(crate) fn now() -> usize {
 /// The token's claims are checked on every operation, expiry included: a
 /// WebSocket presents its token once, at the handshake, and then outlives
 /// it, so `exp` is enforced here rather than by the connection.
-pub fn check_auth(context: &Context, id_account: i32, check_write: bool) -> FieldResult<()> {
+pub fn check_auth(context: &Context, id_account: i32, check_write: bool) -> GqlResult<()> {
     authorize(context.auth.as_ref(), id_account, check_write, now())
 }
 
-pub fn check_admin_auth(context: &Context) -> FieldResult<()> {
+pub fn check_admin_auth(context: &Context) -> GqlResult<()> {
     authorize_admin(context.auth.as_ref(), now())
 }
 
 /// A signed GraphQL integer that does not fit the unsigned field it is
 /// bound for; the caller names the field.
-pub(crate) fn invalid_integer(name: &str) -> FieldError {
-    FieldError::new(format!("Invalid {name}"), juniper::Value::Null)
+pub(crate) fn invalid_integer(name: &str) -> GqlError {
+    GqlError::new(format!("Invalid {name}"))
 }
 
-fn authorize(auth: Option<&Claims>, id_account: i32, check_write: bool, now: usize) -> FieldResult<()> {
+fn authorize(auth: Option<&Claims>, id_account: i32, check_write: bool, now: usize) -> GqlResult<()> {
     if let Some(auth) = auth {
         unexpired(auth, now)?;
         if auth.sub == 0 {
@@ -92,16 +158,16 @@ fn authorize(auth: Option<&Claims>, id_account: i32, check_write: bool, now: usi
         if auth.sub == id_account as u32 && (!check_write || auth.write) {
             return Ok(());
         }
-        return Err(FieldError::new("Unauthorized", juniper::Value::Null));
+        return Err(GqlError::new("Unauthorized"));
     }
     Ok(())
 }
 
-fn authorize_admin(auth: Option<&Claims>, now: usize) -> FieldResult<()> {
+fn authorize_admin(auth: Option<&Claims>, now: usize) -> GqlResult<()> {
     if let Some(auth) = auth {
         unexpired(auth, now)?;
         if auth.sub != 0 {
-            return Err(FieldError::new("Unauthorized", juniper::Value::Null));
+            return Err(GqlError::new("Unauthorized"));
         }
     }
     Ok(())
@@ -109,9 +175,9 @@ fn authorize_admin(auth: Option<&Claims>, now: usize) -> FieldResult<()> {
 
 /// Distinct from "Unauthorized": the client should re-authenticate, not
 /// ask for less.
-fn unexpired(auth: &Claims, now: usize) -> FieldResult<()> {
+fn unexpired(auth: &Claims, now: usize) -> GqlResult<()> {
     if now >= auth.exp {
-        return Err(FieldError::new("Token expired", juniper::Value::Null));
+        return Err(GqlError::new("Token expired"));
     }
     Ok(())
 }
@@ -124,7 +190,7 @@ mod auth_tests {
         Claims { exp, sub, write }
     }
 
-    fn message(r: FieldResult<()>) -> String {
+    fn message(r: GqlResult<()>) -> String {
         r.err().map(|e| e.message().to_string()).unwrap_or_default()
     }
 
@@ -153,5 +219,34 @@ mod auth_tests {
     fn without_a_token_everything_is_allowed_as_before() {
         assert!(authorize(None, 7, true, usize::MAX).is_ok());
         assert!(authorize_admin(None, usize::MAX).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod gql_error_tests {
+    use super::*;
+    use anyhow::Context as _;
+
+    fn fails() -> anyhow::Result<()> {
+        Err(anyhow::anyhow!("Not enough spendable funds")).context("prepare payment")
+    }
+
+    fn resolver() -> GqlResult<()> {
+        fails()?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_anyhow_error_keeps_its_whole_context_chain() {
+        // juniper's own conversion would keep only "prepare payment".
+        let e = resolver().unwrap_err();
+        assert_eq!(e.message(), "prepare payment: Not enough spendable funds");
+    }
+
+    #[test]
+    fn other_errors_keep_their_message() {
+        let parse = "x".parse::<u32>().unwrap_err();
+        assert_eq!(GqlError::from(parse.clone()).message(), parse.to_string());
+        assert_eq!(GqlError::from("Unauthorized").message(), "Unauthorized");
     }
 }

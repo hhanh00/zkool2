@@ -36,8 +36,11 @@ static FILTER_HANDLE: OnceLock<reload::Handle<EnvFilter, FilterSub>> = OnceLock:
 #[cfg(feature = "flutter")]
 #[cfg_attr(feature = "flutter", frb(init))]
 pub fn init_app() {
-    // Default utilities - feel free to customize
-    flutter_rust_bridge::setup_default_user_utils();
+    // Console logging only: flutter_rust_bridge's backtrace setup is left
+    // out. Release builds carry no symbols, so every frame of a Rust error's
+    // backtrace was <unknown>; without RUST_BACKTRACE an error captures none
+    // and the error's message, with its "Cannot …" context, is all Dart gets.
+    flutter_rust_bridge::setup_log_to_console(log::LevelFilter::Trace);
     let _ = env_logger::builder().try_init();
 
     let (filter_layer, reload_handle) = reload::Layer::new(base_filter());

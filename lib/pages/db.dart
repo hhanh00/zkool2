@@ -190,7 +190,7 @@ class DatabaseManagerState extends ConsumerState<DatabaseManagerPage> {
         await createDb(dbFilepath: dbFilepath, password: password, coin: network);
       } on AnyhowException catch (e) {
         if (!mounted) return;
-        await showException(context, "Failed to create database: ${e.message}");
+        await showException(context, e.message);
         return;
       }
       await _open(name);
@@ -312,7 +312,7 @@ class DatabaseManagerState extends ConsumerState<DatabaseManagerPage> {
         await refresh();
       } on AnyhowException catch (e) {
         if (!mounted) return;
-        await showException(context, "Failed to rename database: $e");
+        await showException(context, e.message);
         return;
       }
     }
@@ -332,7 +332,7 @@ class DatabaseManagerState extends ConsumerState<DatabaseManagerPage> {
       );
     } on AnyhowException catch (e) {
       if (!mounted) return;
-      await showException(context, "Failed to change database password: ${e.message}");
+      await showException(context, e.message);
       return;
     }
     if (!mounted) return;

@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 
 use crate::api::coin::Coin;
 #[cfg(feature = "flutter")]
@@ -10,6 +10,7 @@ use crate::io::SyncHeight;
 use crate::sync::driver::SyncRequest;
 use crate::sync::driver::Rewind;
 use crate::sync::BlockHeader;
+use crate::with_context;
 
 #[cfg(feature = "flutter")]
 use crate::frb_generated::StreamSink;
@@ -53,7 +54,7 @@ pub async fn synchronize(
     };
     match result {
         Ok(outcome) => progress.send(SyncEvent::Finished { outcome }).await,
-        Err(e) => progress.send_error(e).await,
+        Err(e) => progress.send_error(e.context("Cannot synchronize")).await,
     }
     Ok(())
 }
@@ -68,9 +69,12 @@ pub fn server_sees_post_quantum(c: &Coin) -> Option<bool> {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn balance(account: u32, c: &Coin) -> Result<PoolBalance> {
-    let mut connection = c.get_connection().await?;
+    with_context("Cannot read the balance", async {
+        let mut connection = c.get_connection().await?;
 
-    calculate_balance(&mut *connection, account, None).await
+        calculate_balance(&mut *connection, account, None).await
+    })
+    .await
 }
 
 /// Ask the wallet's running sync, if any, to stop.
@@ -84,27 +88,33 @@ pub async fn cancel_sync(c: &Coin) -> Result<()> {
 /// the sync driver: a sync in flight is cancelled first.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn rewind_sync(height: u32, account: u32, c: &Coin) -> Result<()> {
-    c.driver()?.rewind(c, account, Rewind::To(height)).await
+    c.driver()?.rewind(c, account, Rewind::To(height)).await.context("Cannot rewind the account")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_db_height(account: u32, c: &Coin) -> Result<SyncHeight> {
-    let mut connection = c.get_connection().await?;
-    crate::sync::get_db_height(&mut *connection, account).await
+    with_context("Cannot read the synced height", async {
+        let mut connection = c.get_connection().await?;
+        crate::sync::get_db_height(&mut *connection, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn cache_block_time(account: u32, height: u32, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
-    let block = client.block(&c.network(), height).await?;
-    let bh = BlockHeader {
-        height,
-        hash: block.hash,
-        time: block.time,
-    };
-    crate::sync::chain_log::store_header(&mut connection, account, &bh).await?;
-    Ok(())
+    with_context("Cannot save the block time", async {
+        let mut connection = c.get_connection().await?;
+        let mut client = c.client().await?;
+        let block = client.block(&c.network(), height).await?;
+        let bh = BlockHeader {
+            height,
+            hash: block.hash,
+            time: block.time,
+        };
+        crate::sync::chain_log::store_header(&mut connection, account, &bh).await?;
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Clone, Debug)]

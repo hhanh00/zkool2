@@ -4,6 +4,7 @@ use flutter_rust_bridge::frb;
 
 use crate::api::coin::Coin;
 use crate::contacts;
+use crate::with_context;
 
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
 pub struct Contact {
@@ -21,9 +22,12 @@ pub struct ContactMatch {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_contacts(c: &Coin) -> Result<Vec<Contact>> {
-    let mut connection = c.get_connection().await?;
-    let result = contacts::list_contacts(&mut connection).await?;
-    Ok(result.into_iter().map(|c| c.into()).collect())
+    with_context("Cannot list the contacts", async {
+        let mut connection = c.get_connection().await?;
+        let result = contacts::list_contacts(&mut connection).await?;
+        Ok(result.into_iter().map(|c| c.into()).collect())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -33,11 +37,14 @@ pub async fn create_contact(
     notes: &str,
     c: &Coin,
 ) -> Result<Contact> {
-    let mut connection = c.get_connection().await?;
-    let network = c.network();
-    let result =
-        contacts::create_contact(&mut connection, name, &addresses, notes, &network).await?;
-    Ok(result.into())
+    with_context("Cannot create the contact", async {
+        let mut connection = c.get_connection().await?;
+        let network = c.network();
+        let result =
+            contacts::create_contact(&mut connection, name, &addresses, notes, &network).await?;
+        Ok(result.into())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -48,23 +55,29 @@ pub async fn update_contact(
     notes: Option<String>,
     c: &Coin,
 ) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let network = c.network();
-    contacts::update_contact(
-        &mut connection,
-        id,
-        name.as_deref(),
-        addresses.as_deref(),
-        notes.as_deref(),
-        &network,
-    )
+    with_context("Cannot update the contact", async {
+        let mut connection = c.get_connection().await?;
+        let network = c.network();
+        contacts::update_contact(
+            &mut connection,
+            id,
+            name.as_deref(),
+            addresses.as_deref(),
+            notes.as_deref(),
+            &network,
+        )
+        .await
+    })
     .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_contacts(ids: Vec<u32>, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    contacts::delete_contacts(&mut connection, &ids).await
+    with_context("Cannot delete the contacts", async {
+        let mut connection = c.get_connection().await?;
+        contacts::delete_contacts(&mut connection, &ids).await
+    })
+    .await
 }
 
 /// Find contacts whose stored addresses match the given address.
@@ -74,34 +87,40 @@ pub async fn delete_contacts(ids: Vec<u32>, c: &Coin) -> Result<()> {
 /// Returns matching contacts with the original address that produced the match.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn find_contacts_for_address(address: &str, c: &Coin) -> Result<Vec<ContactMatch>> {
-    let mut connection = c.get_connection().await?;
-    let network = c.network();
+    with_context("Cannot look up the contacts for the address", async {
+        let mut connection = c.get_connection().await?;
+        let network = c.network();
 
-    // Expand the input address to (receiver, pool) pairs
-    let expanded = contacts::expand_address_to_receivers_with_pool(address, &network)?;
+        // Expand the input address to (receiver, pool) pairs
+        let expanded = contacts::expand_address_to_receivers_with_pool(address, &network)?;
 
-    let mut results: Vec<ContactMatch> = Vec::new();
-    let mut seen_ids = std::collections::HashSet::new();
+        let mut results: Vec<ContactMatch> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
 
-    for (receiver, pool) in &expanded {
-        let matches = contacts::find_contacts_for_address(&mut connection, receiver, *pool).await?;
-        for (contact, matched_address) in matches {
-            if seen_ids.insert((contact.id, matched_address.clone())) {
-                results.push(ContactMatch {
-                    contact: contact.into(),
-                    matched_address,
-                });
+        for (receiver, pool) in &expanded {
+            let matches = contacts::find_contacts_for_address(&mut connection, receiver, *pool).await?;
+            for (contact, matched_address) in matches {
+                if seen_ids.insert((contact.id, matched_address.clone())) {
+                    results.push(ContactMatch {
+                        contact: contact.into(),
+                        matched_address,
+                    });
+                }
             }
         }
-    }
 
-    Ok(results)
+        Ok(results)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn export_contacts_vcard(c: &Coin) -> Result<String> {
-    let mut connection = c.get_connection().await?;
-    contacts::export_contacts_vcard(&mut connection).await
+    with_context("Cannot export the contacts", async {
+        let mut connection = c.get_connection().await?;
+        contacts::export_contacts_vcard(&mut connection).await
+    })
+    .await
 }
 
 /// Render one contact as a vCard 4.0 block, in the same format as
@@ -123,10 +142,13 @@ pub fn parse_contacts_vcard(vcard_data: &str) -> Vec<Contact> {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn import_contacts_vcard(vcard_data: &str, c: &Coin) -> Result<Vec<Contact>> {
-    let mut connection = c.get_connection().await?;
-    let network = c.network();
-    let result = contacts::import_contacts_vcard(&mut connection, vcard_data, &network).await?;
-    Ok(result.into_iter().map(|c| c.into()).collect())
+    with_context("Cannot import the contacts", async {
+        let mut connection = c.get_connection().await?;
+        let network = c.network();
+        let result = contacts::import_contacts_vcard(&mut connection, vcard_data, &network).await?;
+        Ok(result.into_iter().map(|c| c.into()).collect())
+    })
+    .await
 }
 
 impl From<contacts::Contact> for Contact {

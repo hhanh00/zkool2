@@ -1,4 +1,4 @@
-use juniper::{FieldError, FieldResult};
+use crate::graphql::{GqlError, GqlResult};
 
 use crate::{
     frost::{driver::Cancel, keys::CURRENT_DKG_VERSION},
@@ -12,14 +12,11 @@ use crate::{
 /// wallet-wide, one at a time whatever account owns it, so a server with
 /// token authentication, which is multi-tenant, does not offer it: one
 /// tenant could otherwise act on another's session (#1529).
-pub(crate) fn require_frost(enabled: bool) -> FieldResult<()> {
+pub(crate) fn require_frost(enabled: bool) -> GqlResult<()> {
     if enabled {
         Ok(())
     } else {
-        Err(FieldError::new(
-            "FROST is not available with token authentication: the signing session is wallet-wide",
-            juniper::Value::Null,
-        ))
+        Err(GqlError::new("FROST is not available with token authentication: the signing session is wallet-wide"))
     }
 }
 
@@ -31,7 +28,7 @@ pub async fn dkg_start(
     id_participant: i32,
     dkg_version: Option<i32>,
     context: &Context,
-) -> FieldResult<String> {
+) -> GqlResult<String> {
     require_frost(context.frost_enabled)?;
     if id_participant <= 0 || id_participant > participants {
         return Err(invalid_integer("id_participant"));
@@ -71,7 +68,7 @@ pub async fn dkg_start(
     Ok(address)
 }
 
-pub async fn dkg_cancel(context: &Context) -> FieldResult<bool> {
+pub async fn dkg_cancel(context: &Context) -> GqlResult<bool> {
     require_frost(context.frost_enabled)?;
     context.driver.cancel(Cancel::Dkg).await?;
     Ok(true)
@@ -81,7 +78,7 @@ pub async fn dkg_set_address(
     id_participant: i32,
     address: String,
     context: &Context,
-) -> FieldResult<bool> {
+) -> GqlResult<bool> {
     require_frost(context.frost_enabled)?;
     let id_participant = id_participant
         .try_into()
@@ -92,7 +89,7 @@ pub async fn dkg_set_address(
 
 /// Run one protocol pass now, through the driver, and report its result.
 /// Passes also run on every new block without being asked.
-pub async fn do_dkg(context: &Context) -> FieldResult<bool> {
+pub async fn do_dkg(context: &Context) -> GqlResult<bool> {
     require_frost(context.frost_enabled)?;
     context.driver.step().await?;
     Ok(true)
@@ -102,7 +99,7 @@ pub async fn do_dkg(context: &Context) -> FieldResult<bool> {
 pub async fn frost_params(
     id_account: i32,
     context: &Context,
-) -> FieldResult<Option<FrostParamsResult>> {
+) -> GqlResult<Option<FrostParamsResult>> {
     require_frost(context.frost_enabled)?;
     let id_account = id_account
         .try_into()
@@ -119,7 +116,7 @@ pub async fn frost_params(
 }
 
 /// Create (or return) the ZIP 2005 sibling of a legacy frost account.
-pub async fn frost_upgrade(id_account: i32, context: &Context) -> FieldResult<i32> {
+pub async fn frost_upgrade(id_account: i32, context: &Context) -> GqlResult<i32> {
     require_frost(context.frost_enabled)?;
     let id_account = id_account
         .try_into()
@@ -136,7 +133,7 @@ pub async fn frost_sweep(
     id_coordinator: i32,
     message_account: i32,
     context: &Context,
-) -> FieldResult<String> {
+) -> GqlResult<String> {
     require_frost(context.frost_enabled)?;
     let account: u32 = id_account
         .try_into()
@@ -156,7 +153,7 @@ pub async fn frost_sweep(
 }
 
 /// The member's `zkfrost` backup string for a frost account.
-pub async fn frost_export_backup(id_account: i32, context: &Context) -> FieldResult<String> {
+pub async fn frost_export_backup(id_account: i32, context: &Context) -> GqlResult<String> {
     require_frost(context.frost_enabled)?;
     let id_account = id_account
         .try_into()
@@ -174,7 +171,7 @@ pub async fn frost_restore(
     zip2005: Option<bool>,
     birth: Option<i32>,
     context: &Context,
-) -> FieldResult<Vec<FrostRestoreResult>> {
+) -> GqlResult<Vec<FrostRestoreResult>> {
     require_frost(context.frost_enabled)?;
     let coin = &context.coin;
     let (legacy, zip2005) = match (legacy, zip2005) {
@@ -210,7 +207,7 @@ pub async fn frost_sign(
     message_account: i32,
     pczt: String,
     context: &Context,
-) -> FieldResult<bool> {
+) -> GqlResult<bool> {
     require_frost(context.frost_enabled)?;
     let coin = &context.coin;
     let mut connection = coin.get_connection().await?;

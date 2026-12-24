@@ -1,3 +1,5 @@
+#[cfg(feature = "flutter")]
+use crate::with_context;
 use anyhow::Result;
 use tokio_util::sync::CancellationToken;
 
@@ -33,23 +35,26 @@ impl TransparentScanner {
         account: u32,
         c: &Coin,
     ) -> Result<()> {
-        let mut connection = c.get_connection().await?;
-        let mut client = c.client().await?;
-        transparent_sweep(
-            &c.network(),
-            &mut connection,
-            &mut client,
-            &c.url,
-            account,
-            end_height,
-            gap_limit,
-            move |address| {
-                let _ = address_stream.add(address);
-            },
-            self.cancellation_token.clone(),
-        )
-        .await?;
-        Ok(())
+        with_context("Cannot scan the transparent addresses", async {
+            let mut connection = c.get_connection().await?;
+            let mut client = c.client().await?;
+            transparent_sweep(
+                &c.network(),
+                &mut connection,
+                &mut client,
+                &c.url,
+                account,
+                end_height,
+                gap_limit,
+                move |address| {
+                    let _ = address_stream.add(address);
+                },
+                self.cancellation_token.clone(),
+            )
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     pub fn cancel(&self) -> Result<()> {

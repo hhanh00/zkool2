@@ -1,10 +1,11 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
 use crate::api::coin::Coin;
 use crate::net::http;
+use crate::with_context;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 
@@ -32,9 +33,12 @@ pub async fn is_sapling_closed(height: Option<u32>, c: &Coin) -> bool {
 }
 
 pub async fn get_current_height(c: &Coin) -> Result<u32> {
-    let mut client = c.client().await?;
-    let height = client.latest_height().await?;
-    Ok(height as u32)
+    with_context("Cannot get the current block height", async {
+        let mut client = c.client().await?;
+        let height = client.latest_height().await?;
+        Ok(height as u32)
+    })
+    .await
 }
 
 /// The CoinGecko API base for this wallet; see [`crate::budget::coingecko_url`].
@@ -44,37 +48,43 @@ async fn coingecko_url(c: &Coin) -> Result<String> {
 }
 
 pub async fn get_coingecko_price(api: &str, currency: &str, c: &Coin) -> Result<f64> {
-    let base = coingecko_url(c).await?;
-    let route = c.route(Duration::from_secs(15))?;
-    let rep = http::http_get(
-        &route,
-        &[&format!(
-            "{base}/api/v3/simple/price?ids=zcash&vs_currencies={currency}&x_cg_demo_api_key={api}"
-        )],
-        http::RetryPolicy::default(),
-    )
-    .await?
-    .json::<Value>()?;
-    let price = rep["zcash"][currency]
-        .as_f64()
-        .ok_or(anyhow!("Price not found for currency: {currency}"))?;
-    Ok(price)
+    with_context("Cannot get the price", async {
+        let base = coingecko_url(c).await?;
+        let route = c.route(Duration::from_secs(15))?;
+        let rep = http::http_get(
+            &route,
+            &[&format!(
+                "{base}/api/v3/simple/price?ids=zcash&vs_currencies={currency}&x_cg_demo_api_key={api}"
+            )],
+            http::RetryPolicy::default(),
+        )
+        .await?
+        .json::<Value>()?;
+        let price = rep["zcash"][currency]
+            .as_f64()
+            .ok_or(anyhow!("Price not found for currency: {currency}"))?;
+        Ok(price)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn get_supported_vs_currencies(api: &str, c: &Coin) -> Result<Vec<String>> {
-    let base = coingecko_url(c).await?;
-    let route = c.route(Duration::from_secs(15))?;
-    let rep = http::http_get(
-        &route,
-        &[&format!(
-            "{base}/api/v3/simple/supported_vs_currencies?x_cg_demo_api_key={api}"
-        )],
-        http::RetryPolicy::default(),
-    )
-    .await?
-    .json::<Vec<String>>()?;
-    Ok(rep)
+    with_context("Cannot list the currencies", async {
+        let base = coingecko_url(c).await?;
+        let route = c.route(Duration::from_secs(15))?;
+        let rep = http::http_get(
+            &route,
+            &[&format!(
+                "{base}/api/v3/simple/supported_vs_currencies?x_cg_demo_api_key={api}"
+            )],
+            http::RetryPolicy::default(),
+        )
+        .await?
+        .json::<Vec<String>>()?;
+        Ok(rep)
+    })
+    .await
 }
 
 /// Returns the ZEC price in both `from_currency` and `to_currency`.
@@ -87,29 +97,32 @@ pub async fn get_exchange_rate(
     to_currency: &str,
     c: &Coin,
 ) -> Result<ExchangeRate> {
-    let base = coingecko_url(c).await?;
-    let route = c.route(Duration::from_secs(15))?;
-    let rep = http::http_get(
-        &route,
-        &[&format!(
-            "{base}/api/v3/simple/price?ids=zcash&vs_currencies={from_currency},{to_currency}&x_cg_demo_api_key={api}"
-        )],
-        http::RetryPolicy::default(),
-    )
-    .await?
-    .json::<Value>()?;
-    let from_price = rep["zcash"][from_currency]
-        .as_f64()
-        .ok_or(anyhow!("Price not found for currency: {from_currency}"))?;
-    let to_price = rep["zcash"][to_currency]
-        .as_f64()
-        .ok_or(anyhow!("Price not found for currency: {to_currency}"))?;
-    Ok(ExchangeRate {
-        from_price,
-        to_price,
-        from_currency: from_currency.to_string(),
-        to_currency: to_currency.to_string(),
+    with_context("Cannot get the exchange rate", async {
+        let base = coingecko_url(c).await?;
+        let route = c.route(Duration::from_secs(15))?;
+        let rep = http::http_get(
+            &route,
+            &[&format!(
+                "{base}/api/v3/simple/price?ids=zcash&vs_currencies={from_currency},{to_currency}&x_cg_demo_api_key={api}"
+            )],
+            http::RetryPolicy::default(),
+        )
+        .await?
+        .json::<Value>()?;
+        let from_price = rep["zcash"][from_currency]
+            .as_f64()
+            .ok_or(anyhow!("Price not found for currency: {from_currency}"))?;
+        let to_price = rep["zcash"][to_currency]
+            .as_f64()
+            .ok_or(anyhow!("Price not found for currency: {to_currency}"))?;
+        Ok(ExchangeRate {
+            from_price,
+            to_price,
+            from_currency: from_currency.to_string(),
+            to_currency: to_currency.to_string(),
+        })
     })
+    .await
 }
 
 /// The most recent `limit` candles of `interval` for the market chart,
@@ -117,12 +130,15 @@ pub async fn get_exchange_rate(
 /// such as `1h`, `4h`, `1d` or `1w`; `limit` is 1..=1500.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn fetch_candles(interval: &str, limit: u32, c: &Coin) -> Result<Vec<Candle>> {
-    let base = {
-        let mut connection = c.get_connection().await?;
-        crate::market::klines_url(&mut connection).await?
-    };
-    let route = c.route(Duration::from_secs(15))?;
-    crate::market::get_klines(&base, interval, limit, &route).await
+    with_context("Cannot fetch the market chart", async {
+        let base = {
+            let mut connection = c.get_connection().await?;
+            crate::market::klines_url(&mut connection).await?
+        };
+        let route = c.route(Duration::from_secs(15))?;
+        crate::market::get_klines(&base, interval, limit, &route).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -132,7 +148,7 @@ pub async fn get_network_name(c: &Coin) -> String {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn query_lwd_list(c: &Coin) -> Result<Vec<LWDInfo>> {
-    crate::net::lwd::query_lwd_list(c.coin, &c.route(Duration::from_secs(15))?).await
+    crate::net::lwd::query_lwd_list(c.coin, &c.route(Duration::from_secs(15))?).await.context("Cannot list the servers")
 }
 
 /// True when `url` is a mixnet-native server address

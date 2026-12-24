@@ -1,4 +1,5 @@
 use crate::api::coin::Coin;
+use crate::with_context;
 pub use crate::near_intents::{
     SavedSwap, SwapAsset, SwapDetails, SwapQuote, SwapQuoteResponse, SwapRequest, SwapStatus,
     SwapTransaction, SwapType,
@@ -20,39 +21,51 @@ pub async fn near_intents_list_swaps(
     account: u32,
     c: &Coin,
 ) -> Result<Vec<SavedSwap>> {
-    let mut connection = c.get_connection().await?;
-    crate::near_intents::read_swaps(&mut connection, account, pending_only).await
+    with_context("Cannot list the swaps", async {
+        let mut connection = c.get_connection().await?;
+        crate::near_intents::read_swaps(&mut connection, account, pending_only).await
+    })
+    .await
 }
 
 /// Permanently remove closed swaps belonging to the account.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn near_intents_clear_closed_swaps(account: u32, c: &Coin) -> Result<()> {
-    ensure!(account != 0, "Select an account");
-    let mut connection = c.get_connection().await?;
-    crate::near_intents::clear_closed_swaps(&mut connection, account).await
+    with_context("Cannot clear the closed swaps", async {
+        ensure!(account != 0, "Select an account");
+        let mut connection = c.get_connection().await?;
+        crate::near_intents::clear_closed_swaps(&mut connection, account).await
+    })
+    .await
 }
 
 /// Permanently remove one swap belonging to the account.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn near_intents_delete_closed_swap(id_swap: i64, account: u32, c: &Coin) -> Result<()> {
-    ensure!(account != 0, "Select an account");
-    let mut connection = c.get_connection().await?;
-    crate::near_intents::delete_closed_swap(&mut connection, account, id_swap).await
+    with_context("Cannot delete the swap", async {
+        ensure!(account != 0, "Select an account");
+        let mut connection = c.get_connection().await?;
+        crate::near_intents::delete_closed_swap(&mut connection, account, id_swap).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn near_intents_assets(c: &Coin) -> Result<Vec<SwapAsset>> {
-    crate::near_intents::assets(&transport(c)).await
+    crate::near_intents::assets(&transport(c)).await.context("Cannot list the swap assets")
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn near_intents_quote(request: SwapRequest, c: &Coin) -> Result<SwapQuoteResponse> {
-    use zcash_protocol::consensus::{NetworkType, Parameters};
-    ensure!(
-        c.network().network_type() == NetworkType::Main,
-        "1Click requires Zcash mainnet"
-    );
-    crate::near_intents::quote(request, &transport(c)).await
+    with_context("Cannot get a swap quote", async {
+        use zcash_protocol::consensus::{NetworkType, Parameters};
+        ensure!(
+            c.network().network_type() == NetworkType::Main,
+            "1Click requires Zcash mainnet"
+        );
+        crate::near_intents::quote(request, &transport(c)).await
+    })
+    .await
 }
 
 /// Create a deposit quote and persist it before any wallet payment is prepared.
@@ -62,11 +75,14 @@ pub async fn near_intents_create_swap(
     account: u32,
     c: &Coin,
 ) -> Result<SavedSwap> {
-    ensure!(account != 0, "Select an account");
-    request.dry = false;
-    let response = near_intents_quote(request.clone(), c).await?;
-    let mut connection = c.get_connection().await?;
-    crate::near_intents::save_swap(&mut connection, account, &request, &response).await
+    with_context("Cannot create the swap", async {
+        ensure!(account != 0, "Select an account");
+        request.dry = false;
+        let response = near_intents_quote(request.clone(), c).await?;
+        let mut connection = c.get_connection().await?;
+        crate::near_intents::save_swap(&mut connection, account, &request, &response).await
+    })
+    .await
 }
 
 async fn saved_swap(id_swap: i64, account: u32, c: &Coin) -> Result<SavedSwap> {
@@ -85,15 +101,18 @@ pub async fn near_intents_prepare_swap(
     account: u32,
     c: &Coin,
 ) -> Result<crate::api::pay::PcztPackage> {
-    use zcash_protocol::consensus::{NetworkType, Parameters};
-    ensure!(account != 0 && c.network().network_type() == NetworkType::Main, "Select a Zcash mainnet account");
-    let swap = saved_swap(id_swap, account, c).await?;
-    ensure!(swap.deposit_tx_hash.is_none(), "Swap deposit already sent");
-    let recipient = funding_recipient(&swap)?;
-    ensure_swap_deadline(&swap, c).await?;
-    crate::api::pay::prepare(&[recipient], crate::api::pay::PaymentOptions {
-        src_pools: 15, recipient_pays_fee: false, smart_transparent: false, category: None,
-    }, account, c).await
+    with_context("Cannot prepare the swap deposit", async {
+        use zcash_protocol::consensus::{NetworkType, Parameters};
+        ensure!(account != 0 && c.network().network_type() == NetworkType::Main, "Select a Zcash mainnet account");
+        let swap = saved_swap(id_swap, account, c).await?;
+        ensure!(swap.deposit_tx_hash.is_none(), "Swap deposit already sent");
+        let recipient = funding_recipient(&swap)?;
+        ensure_swap_deadline(&swap, c).await?;
+        crate::api::pay::prepare(&[recipient], crate::api::pay::PaymentOptions {
+            src_pools: 15, recipient_pays_fee: false, smart_transparent: false, category: None,
+        }, account, c).await
+    })
+    .await
 }
 
 async fn ensure_swap_deadline(swap: &SavedSwap, c: &Coin) -> Result<()> {
@@ -148,40 +167,43 @@ pub async fn near_intents_record_deposit(
     account: u32,
     c: &Coin,
 ) -> Result<()> {
-    ensure!(
-        tx_hash.len() == 64 && tx_hash.bytes().all(|b| b.is_ascii_hexdigit()),
-        "Invalid Zcash transaction hash"
-    );
-    let address = {
-        let mut connection = c.get_connection().await?;
-        let result = sqlx::query(
-            "UPDATE swaps SET deposit_tx_hash = ?, updated_at = unixepoch()
-            WHERE id_swap = ? AND account = ? AND origin_asset = 'nep141:zec.omft.near'
-            AND (deposit_tx_hash IS NULL OR deposit_tx_hash = ?)",
-        )
-        .bind(&tx_hash)
-        .bind(id_swap)
-        .bind(account)
-        .bind(&tx_hash)
-        .execute(&mut *connection)
-        .await?;
+    with_context("Cannot record the swap deposit", async {
         ensure!(
-            result.rows_affected() == 1,
-            "Swap not found, not a ZEC deposit, or already funded by another transaction"
+            tx_hash.len() == 64 && tx_hash.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid Zcash transaction hash"
         );
-        crate::near_intents::swap_status_snapshot(&mut connection, id_swap, account)
-            .await?
-            .0
-    };
-    near_intents_submit_deposit(address, tx_hash.clone(), c).await?;
-    let mut connection = c.get_connection().await?;
-    if !stamp_deposit_submitted(&mut connection, id_swap, account, &tx_hash).await? {
-        // The row was deleted and its id reused by a new swap while the
-        // notification was in flight (#1512): that swap's own notification
-        // stamps it; this deposit was broadcast and notified either way.
-        tracing::warn!("swap {id_swap} was replaced while its deposit {tx_hash} was being notified");
-    }
-    Ok(())
+        let address = {
+            let mut connection = c.get_connection().await?;
+            let result = sqlx::query(
+                "UPDATE swaps SET deposit_tx_hash = ?, updated_at = unixepoch()
+                WHERE id_swap = ? AND account = ? AND origin_asset = 'nep141:zec.omft.near'
+                AND (deposit_tx_hash IS NULL OR deposit_tx_hash = ?)",
+            )
+            .bind(&tx_hash)
+            .bind(id_swap)
+            .bind(account)
+            .bind(&tx_hash)
+            .execute(&mut *connection)
+            .await?;
+            ensure!(
+                result.rows_affected() == 1,
+                "Swap not found, not a ZEC deposit, or already funded by another transaction"
+            );
+            crate::near_intents::swap_status_snapshot(&mut connection, id_swap, account)
+                .await?
+                .0
+        };
+        near_intents_submit_deposit(address, tx_hash.clone(), c).await?;
+        let mut connection = c.get_connection().await?;
+        if !stamp_deposit_submitted(&mut connection, id_swap, account, &tx_hash).await? {
+            // The row was deleted and its id reused by a new swap while the
+            // notification was in flight (#1512): that swap's own notification
+            // stamps it; this deposit was broadcast and notified either way.
+            tracing::warn!("swap {id_swap} was replaced while its deposit {tx_hash} was being notified");
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Records that the provider was told about `tx_hash`, on the row that
@@ -211,7 +233,7 @@ pub async fn near_intents_status(
     deposit_memo: Option<String>,
     c: &Coin,
 ) -> Result<SwapStatus> {
-    crate::near_intents::status(&deposit_address, deposit_memo.as_deref(), &transport(c)).await
+    crate::near_intents::status(&deposit_address, deposit_memo.as_deref(), &transport(c)).await.context("Cannot get the swap status")
 }
 
 /// Refresh a saved swap owned by the account. Provider failures leave
@@ -222,24 +244,27 @@ pub async fn near_intents_refresh_swap_status(
     account: u32,
     c: &Coin,
 ) -> Result<SwapStatus> {
-    let (address, memo, previous) = {
+    with_context("Cannot refresh the swap status", async {
+        let (address, memo, previous) = {
+            let mut connection = c.get_connection().await?;
+            crate::near_intents::swap_status_snapshot(&mut connection, id_swap, account).await?
+        };
+        // Release the database connection before contacting the provider.
+        let current = crate::near_intents::status(&address, memo.as_deref(), &transport(c)).await?;
         let mut connection = c.get_connection().await?;
-        crate::near_intents::swap_status_snapshot(&mut connection, id_swap, account).await?
-    };
-    // Release the database connection before contacting the provider.
-    let current = crate::near_intents::status(&address, memo.as_deref(), &transport(c)).await?;
-    let mut connection = c.get_connection().await?;
-    crate::near_intents::persist_swap_status(
-        &mut connection,
-        id_swap,
-        account,
-        &address,
-        memo.as_deref(),
-        previous.as_deref(),
-        &current,
-    )
-    .await?;
-    Ok(current)
+        crate::near_intents::persist_swap_status(
+            &mut connection,
+            id_swap,
+            account,
+            &address,
+            memo.as_deref(),
+            previous.as_deref(),
+            &current,
+        )
+        .await?;
+        Ok(current)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -248,7 +273,7 @@ pub async fn near_intents_submit_deposit(
     tx_hash: String,
     c: &Coin,
 ) -> Result<()> {
-    crate::near_intents::submit_deposit(&deposit_address, &tx_hash, &transport(c)).await
+    crate::near_intents::submit_deposit(&deposit_address, &tx_hash, &transport(c)).await.context("Cannot submit the swap deposit")
 }
 
 #[cfg(test)]

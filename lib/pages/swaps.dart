@@ -122,7 +122,7 @@ class _SwapsPageState extends ConsumerState<SwapsPage> {
         Expanded(
             child: swaps.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stack) => SingleChildScrollView(child: ErrorCard(error: error, stackTrace: stack, onRetry: () => ref.invalidate(savedSwapsProvider))),
+          error: (error, _) => SingleChildScrollView(child: ErrorCard(error: error, onRetry: () => ref.invalidate(savedSwapsProvider))),
           data: (items) {
             final visible = items.where((s) => _showCompleted || s.completedAt == null).toList();
             return RefreshIndicator(

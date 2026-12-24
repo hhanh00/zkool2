@@ -26,6 +26,7 @@ use crate::net::zebra::ZebraClient;
 use crate::sync::driver::SyncDriver;
 use crate::sync::session::SyncSession;
 use crate::{Client, IntoAnyhow};
+use crate::with_context;
 
 /// Wallet handle: which network, which database, and how to reach the
 /// server. Immutable; a settings change builds a new handle through the
@@ -68,49 +69,52 @@ impl Coin {
         db_filepath: String,
         password: Option<String>,
     ) -> Result<Coin> {
-        let hint_coin = if self.coin != 0 {
-            Some(self.coin)
-        } else {
-            None
-        };
-        let pool = try_open(&db_filepath, &password, hint_coin).await?;
+        with_context("Cannot open the wallet", async {
+            let hint_coin = if self.coin != 0 {
+                Some(self.coin)
+            } else {
+                None
+            };
+            let pool = try_open(&db_filepath, &password, hint_coin).await?;
 
-        let mut connection = pool.acquire().await?;
+            let mut connection = pool.acquire().await?;
 
-        // Written by `try_open` when it was missing, so always there.
-        let coin = crate::db::get_prop(&mut connection, "coin")
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("the wallet has no network"))?
-            .parse::<u8>()?;
-        // The migrations encode addresses: for the wallet's network, not
-        // the caller's, which is the previous wallet's after a switch.
-        let network = Self {
-            coin,
-            ..self.clone()
-        }
-        .network();
+            // Written by `try_open` when it was missing, so always there.
+            let coin = crate::db::get_prop(&mut connection, "coin")
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("the wallet has no network"))?
+                .parse::<u8>()?;
+            // The migrations encode addresses: for the wallet's network, not
+            // the caller's, which is the previous wallet's after a switch.
+            let network = Self {
+                coin,
+                ..self.clone()
+            }
+            .network();
 
-        migrate_sapling_addresses(&network, &mut connection).await?;
-        backfill_diversifier_index(&mut connection).await?;
-        crate::account::clear_unusable_use_internal(&mut connection).await?;
-        crate::account::backfill_transparent_change_addresses(&network, &mut connection).await?;
-        crate::transparent_keys::backfill_pq_addresses(&network, &mut connection).await?;
+            migrate_sapling_addresses(&network, &mut connection).await?;
+            backfill_diversifier_index(&mut connection).await?;
+            crate::account::clear_unusable_use_internal(&mut connection).await?;
+            crate::account::backfill_transparent_change_addresses(&network, &mut connection).await?;
+            crate::transparent_keys::backfill_pq_addresses(&network, &mut connection).await?;
 
-        // Voting state lives in a sidecar database beside the wallet file, not
-        // in this pool, so its schema is created here rather than by
-        // `create_schema`.
-        crate::voting::sidecar::create_voting_db(PathBuf::from(&db_filepath)).await?;
+            // Voting state lives in a sidecar database beside the wallet file, not
+            // in this pool, so its schema is created here rather than by
+            // `create_schema`.
+            crate::voting::sidecar::create_voting_db(PathBuf::from(&db_filepath)).await?;
 
-        drop(connection);
-        Ok(Coin {
-            coin,
-            db_filepath,
-            pool: Some(pool),
-            sync: Arc::new(SyncSession::new()),
-            driver: Some(SyncDriver::start()),
-            details: Default::default(),
-            ..self.clone()
+            drop(connection);
+            Ok(Coin {
+                coin,
+                db_filepath,
+                pool: Some(pool),
+                sync: Arc::new(SyncSession::new()),
+                driver: Some(SyncDriver::start()),
+                details: Default::default(),
+                ..self.clone()
+            })
         })
+        .await
     }
 
     /// The sync driver, for a write of the chain log outside a sync.

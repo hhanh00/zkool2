@@ -14,7 +14,7 @@ import 'package:zkool/store.dart'
         lifecycleProvider,
         votingDriveJobProvider,
         votingQuiescenceLabel;
-import 'package:zkool/utils.dart' show zatToString;
+import 'package:zkool/utils.dart' show errorDisplayText, zatToString;
 
 class VotingRoundPage extends ConsumerStatefulWidget {
   final VotingRoundListItem round;
@@ -90,7 +90,7 @@ class _VotingRoundPageState extends ConsumerState<VotingRoundPage> {
         if (lastAnswered >= 0) _currentStep = lastAnswered;
       });
     } catch (e) {
-      if (mounted) setState(() => _loadError = 'Could not load saved selections: $e');
+      if (mounted) setState(() => _loadError = errorDisplayText(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -129,7 +129,7 @@ class _VotingRoundPageState extends ConsumerState<VotingRoundPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: SelectableText('Could not save selection: $e')),
+          SnackBar(content: SelectableText(errorDisplayText(e))),
         );
       }
       return false;
@@ -170,7 +170,7 @@ class _VotingRoundPageState extends ConsumerState<VotingRoundPage> {
         final error = ref.read(votingDriveJobProvider(widget.round.roundId, widget.account)).error;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: SelectableText('Could not prepare the round: ${error ?? "unknown error"}'),
+            content: SelectableText(error ?? 'Could not prepare the round'),
             duration: const Duration(seconds: 10),
           ),
         );

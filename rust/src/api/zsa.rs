@@ -7,6 +7,7 @@ use flutter_rust_bridge::frb;
 use crate::api::coin::Coin;
 
 use crate::db::ZsaAssetRow;
+use crate::with_context;
 
 /// A ZSA token holding representing a balance of a specific asset.
 #[cfg_attr(feature = "flutter", frb(dart_metadata = ("freezed")))]
@@ -39,17 +40,23 @@ impl From<ZsaAssetRow> for ZsaHolding {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn list_zsa_holdings(account: u32, c: &Coin) -> Result<Vec<ZsaHolding>> {
-    let mut connection = c.get_connection().await?;
-    let rows = crate::db::get_zsa_holdings(&mut connection, account).await?;
-    Ok(rows.into_iter().map(ZsaHolding::from).collect())
+    with_context("Cannot list the assets", async {
+        let mut connection = c.get_connection().await?;
+        let rows = crate::db::get_zsa_holdings(&mut connection, account).await?;
+        Ok(rows.into_iter().map(ZsaHolding::from).collect())
+    })
+    .await
 }
 
 /// Set or update the human-readable name for a ZSA asset.
 /// Pass an empty string to clear the name (reverting to the hex fallback display).
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn set_asset_name(id_asset: i64, name: String, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    crate::sync::chain_log::set_asset_name(&mut connection, id_asset, &name).await
+    with_context("Cannot set the asset name", async {
+        let mut connection = c.get_connection().await?;
+        crate::sync::chain_log::set_asset_name(&mut connection, id_asset, &name).await
+    })
+    .await
 }
 
 /// Check whether ZSA (Zcash Shielded Assets) is available on the current network.

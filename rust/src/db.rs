@@ -1790,8 +1790,9 @@ pub async fn get_account_fingerprint(
     let (fingerprint,): (Option<Vec<u8>>,) =
         sqlx::query_as("SELECT seed_fingerprint FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *connection)
-            .await?;
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(|| anyhow!("account {account} not found"))?;
 
     Ok(fingerprint)
 }
@@ -1872,8 +1873,9 @@ pub async fn reorder_account(
     let mut tx = connection.begin().await?;
     let (id,): (u32,) = sqlx::query_as("SELECT id_account FROM accounts WHERE position = ?")
         .bind(old_position)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| anyhow!("no account at position {old_position}"))?;
     if old_position < new_position {
         sqlx::query(
             "UPDATE accounts
@@ -2160,16 +2162,18 @@ fn row_to_memo(row: SqliteRow) -> Memo {
 pub async fn get_account_aindex(connection: &mut SqliteConnection, account: u32) -> Result<u32> {
     let (dindex,): (u32,) = sqlx::query_as("SELECT aindex FROM accounts WHERE id_account = ?")
         .bind(account)
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
     Ok(dindex)
 }
 
 pub async fn get_account_dindex(connection: &mut SqliteConnection, account: u32) -> Result<u32> {
     let (dindex,): (u32,) = sqlx::query_as("SELECT dindex FROM accounts WHERE id_account = ?")
         .bind(account)
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
     Ok(dindex)
 }
 
@@ -2177,16 +2181,18 @@ pub async fn get_account_dindex(connection: &mut SqliteConnection, account: u32)
 pub async fn get_account_pqindex(connection: &mut SqliteConnection, account: u32) -> Result<u32> {
     let (pqindex,): (u32,) = sqlx::query_as("SELECT pqindex FROM accounts WHERE id_account = ?")
         .bind(account)
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
     Ok(pqindex)
 }
 
 pub async fn get_account_hw(connection: &mut SqliteConnection, account: u32) -> Result<u8> {
     let (hw,): (u8,) = sqlx::query_as("SELECT hw FROM accounts WHERE id_account = ?")
         .bind(account)
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
     Ok(hw)
 }
 
@@ -3159,6 +3165,17 @@ mod zondax_conversion_tests {
                     .await?;
             assert_eq!(hw, vec![(1, 0), (2, 0), (3, 2)]);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_missing_account_is_named() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let err = get_account_dindex(&mut db, 7).await.unwrap_err();
+        assert_eq!(err.to_string(), "account 7 not found");
+        let err = reorder_account(&mut db, 3, 0).await.unwrap_err();
+        assert_eq!(err.to_string(), "no account at position 3");
         Ok(())
     }
 }

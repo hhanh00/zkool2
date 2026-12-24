@@ -1781,7 +1781,7 @@ class VotingDriveJob extends _$VotingDriveJob {
       state = state.copyWith(stage: "ready", eligibility: eligibility);
       return true;
     } on Exception catch (e) {
-      state = state.copyWith(stage: "error", error: e.toString());
+      state = state.copyWith(stage: "error", error: errorDisplayText(e));
       return false;
     }
   }

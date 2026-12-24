@@ -105,7 +105,7 @@ class _PluginManagerPageState extends ConsumerState<PluginManagerPage> {
       ref.invalidate(pluginListProvider);
       if (mounted) showSnackbar('Plugin installed successfully');
     } catch (e) {
-      if (mounted) showSnackbar('Failed to install plugin: $e');
+      if (mounted) showSnackbar(errorDisplayText(e));
     }
   }
 

@@ -3,7 +3,8 @@ use std::pin::Pin;
 use bigdecimal::BigDecimal;
 use chrono::NaiveDateTime;
 use futures::Stream;
-use juniper::{FieldResult, GraphQLEnum, GraphQLObject};
+use juniper::{GraphQLEnum, GraphQLObject};
+use crate::graphql::GqlResult;
 
 #[derive(Clone, Debug)]
 pub struct Account {
@@ -196,4 +197,4 @@ pub struct MigrationEvent {
     pub message: Option<String>,
 }
 
-pub type EventStream = Pin<Box<dyn Stream<Item = FieldResult<Event>> + Send>>;
+pub type EventStream = Pin<Box<dyn Stream<Item = GqlResult<Event>> + Send>>;

@@ -8,6 +8,7 @@ use flutter_rust_bridge::frb;
 use serde::{Deserialize, Serialize};
 
 use crate::{api::coin::Coin, net::http::Route, voting, voting::sidecar::VotingSidecar};
+use crate::with_context;
 
 /// Cap on a voting response read over Tor; the chain transport uses the same.
 const MAX_VOTING_RESPONSE_BYTES: usize = 8 << 20;
@@ -103,121 +104,124 @@ fn normalized_status(status: &serde_json::Value) -> String {
 /// plan from the voting crate.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn voting_round_list(account: u32, c: &Coin) -> Result<Vec<VotingRoundListItem>> {
-    let mut connection = c.get_connection().await?;
-    let Some(source) = crate::db::get_prop(&mut connection, "voting_config_url")
-        .await?
-        .filter(|source| !source.is_empty())
-    else {
-        return Ok(Vec::new());
-    };
-    drop(connection);
+    with_context("Cannot list the voting rounds", async {
+        let mut connection = c.get_connection().await?;
+        let Some(source) = crate::db::get_prop(&mut connection, "voting_config_url")
+            .await?
+            .filter(|source| !source.is_empty())
+        else {
+            return Ok(Vec::new());
+        };
+        drop(connection);
 
-    let route = voting_route(c)?;
-    let config = voting::net::voting_config_resolve(&source, &route).await?;
-    let servers: Vec<_> = config
-        .vote_servers
-        .iter()
-        .map(|server| server.url.clone())
-        .collect();
-    let authenticated_ids: HashSet<_> = config
-        .authenticated_rounds
-        .iter()
-        .map(|round| round.round_id.as_str())
-        .collect();
-    let rounds: Vec<_> = voting::net::fetch_rounds(&servers, &route)
-        .await?
-        .into_iter()
-        .filter(|round| authenticated_ids.contains(round.round_id.as_str()))
-        .collect();
-    let mut snapshot_heights = HashMap::with_capacity(rounds.len());
-    for round in &rounds {
-        let params = voting::net::fetch_round_params(&round.round_id, &config, &route).await?;
-        snapshot_heights.insert(
-            round.round_id.clone(),
-            u32::try_from(params.snapshot_height).map_err(|_| {
-                anyhow!(
-                    "snapshot height {} is out of range for round {}",
-                    params.snapshot_height,
-                    round.round_id
-                )
-            })?,
-        );
-    }
-    let inputs: Vec<_> = rounds
-        .iter()
-        .map(|round| voting::summary::RoundInput {
-            round_id: round.round_id.clone(),
-            proposal_ids: round.proposals.iter().map(|proposal| proposal.id).collect(),
-        })
-        .collect();
-
-    let sidecar =
-        voting::sidecar::VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?)
-            .await?;
-    let local: HashMap<_, _> = voting::summary::load_local_summaries(&sidecar, &inputs)
-        .await?
-        .into_iter()
-        .map(|summary| (summary.round_id.clone(), summary))
-        .collect();
-
-    rounds
-        .into_iter()
-        .map(|round| {
-            let summary = local
-                .get(&round.round_id)
-                .ok_or_else(|| anyhow!("missing local summary for round {}", round.round_id))?;
-            let status = normalized_status(&round.status);
-            let finished = matches!(status.as_str(), "tallying" | "finalized");
-            let action = match summary.action(finished) {
-                voting::summary::ListAction::StartVoting => "start_voting",
-                voting::summary::ListAction::Resume => "resume",
-                voting::summary::ListAction::Review => "review",
-                voting::summary::ListAction::ViewResults => "view_results",
-            };
-            let proposals = round
-                .proposals
-                .iter()
-                .map(|proposal| VotingProposalListItem {
-                    proposal_id: proposal.id,
-                    title: proposal
-                        .title
-                        .clone()
-                        .filter(|title| !title.trim().is_empty())
-                        .unwrap_or_else(|| format!("Proposal {}", proposal.id)),
-                    options: if proposal.options.is_empty() {
-                        vec!["Yes".into(), "No".into()]
-                    } else {
-                        proposal
-                            .options
-                            .iter()
-                            .enumerate()
-                            .map(|(index, option)| {
-                                option
-                                    .display_label()
-                                    .unwrap_or_else(|| format!("Option {}", index + 1))
-                            })
-                            .collect()
-                    },
-                })
-                .collect();
-            Ok(VotingRoundListItem {
-                title: round.display_title(),
-                snapshot_height: *snapshot_heights.get(&round.round_id).ok_or_else(|| {
+        let route = voting_route(c)?;
+        let config = voting::net::voting_config_resolve(&source, &route).await?;
+        let servers: Vec<_> = config
+            .vote_servers
+            .iter()
+            .map(|server| server.url.clone())
+            .collect();
+        let authenticated_ids: HashSet<_> = config
+            .authenticated_rounds
+            .iter()
+            .map(|round| round.round_id.as_str())
+            .collect();
+        let rounds: Vec<_> = voting::net::fetch_rounds(&servers, &route)
+            .await?
+            .into_iter()
+            .filter(|round| authenticated_ids.contains(round.round_id.as_str()))
+            .collect();
+        let mut snapshot_heights = HashMap::with_capacity(rounds.len());
+        for round in &rounds {
+            let params = voting::net::fetch_round_params(&round.round_id, &config, &route).await?;
+            snapshot_heights.insert(
+                round.round_id.clone(),
+                u32::try_from(params.snapshot_height).map_err(|_| {
                     anyhow!(
-                        "missing authenticated snapshot height for round {}",
+                        "snapshot height {} is out of range for round {}",
+                        params.snapshot_height,
                         round.round_id
                     )
                 })?,
-                round_id: round.round_id,
-                status,
-                bundle_count: summary.bundle_count,
-                action: action.into(),
-                proposals,
-                helper_urls: servers.clone(),
-                vote_end_time: round.vote_end_time,
+            );
+        }
+        let inputs: Vec<_> = rounds
+            .iter()
+            .map(|round| voting::summary::RoundInput {
+                round_id: round.round_id.clone(),
+                proposal_ids: round.proposals.iter().map(|proposal| proposal.id).collect(),
             })
-        })
-        .collect()
+            .collect();
+
+        let sidecar =
+            voting::sidecar::VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?)
+                .await?;
+        let local: HashMap<_, _> = voting::summary::load_local_summaries(&sidecar, &inputs)
+            .await?
+            .into_iter()
+            .map(|summary| (summary.round_id.clone(), summary))
+            .collect();
+
+        rounds
+            .into_iter()
+            .map(|round| {
+                let summary = local
+                    .get(&round.round_id)
+                    .ok_or_else(|| anyhow!("missing local summary for round {}", round.round_id))?;
+                let status = normalized_status(&round.status);
+                let finished = matches!(status.as_str(), "tallying" | "finalized");
+                let action = match summary.action(finished) {
+                    voting::summary::ListAction::StartVoting => "start_voting",
+                    voting::summary::ListAction::Resume => "resume",
+                    voting::summary::ListAction::Review => "review",
+                    voting::summary::ListAction::ViewResults => "view_results",
+                };
+                let proposals = round
+                    .proposals
+                    .iter()
+                    .map(|proposal| VotingProposalListItem {
+                        proposal_id: proposal.id,
+                        title: proposal
+                            .title
+                            .clone()
+                            .filter(|title| !title.trim().is_empty())
+                            .unwrap_or_else(|| format!("Proposal {}", proposal.id)),
+                        options: if proposal.options.is_empty() {
+                            vec!["Yes".into(), "No".into()]
+                        } else {
+                            proposal
+                                .options
+                                .iter()
+                                .enumerate()
+                                .map(|(index, option)| {
+                                    option
+                                        .display_label()
+                                        .unwrap_or_else(|| format!("Option {}", index + 1))
+                                })
+                                .collect()
+                        },
+                    })
+                    .collect();
+                Ok(VotingRoundListItem {
+                    title: round.display_title(),
+                    snapshot_height: *snapshot_heights.get(&round.round_id).ok_or_else(|| {
+                        anyhow!(
+                            "missing authenticated snapshot height for round {}",
+                            round.round_id
+                        )
+                    })?,
+                    round_id: round.round_id,
+                    status,
+                    bundle_count: summary.bundle_count,
+                    action: action.into(),
+                    proposals,
+                    helper_urls: servers.clone(),
+                    vote_end_time: round.vote_end_time,
+                })
+            })
+            .collect()
+    })
+    .await
 }
 
 /// FRB representation of the sidecar's ballot decision.
@@ -261,20 +265,23 @@ pub async fn voting_load_selections(
     account: u32,
     c: &Coin,
 ) -> Result<Vec<VotingSelection>> {
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
-    let round_id = round_id.to_owned();
-    sidecar
-        .run(move |db| {
-            Ok(db
-                .ballot_intents(&round_id)?
-                .into_iter()
-                .map(|(proposal_id, decision)| VotingSelection {
-                    proposal_id,
-                    decision: decision.into(),
-                })
-                .collect())
-        })
-        .await
+    with_context("Cannot load the vote selections", async {
+        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        let round_id = round_id.to_owned();
+        sidecar
+            .run(move |db| {
+                Ok(db
+                    .ballot_intents(&round_id)?
+                    .into_iter()
+                    .map(|(proposal_id, decision)| VotingSelection {
+                        proposal_id,
+                        decision: decision.into(),
+                    })
+                    .collect())
+            })
+            .await
+    })
+    .await
 }
 
 /// Saves a selection or skip without submitting a vote.
@@ -287,19 +294,22 @@ pub async fn voting_save_selection(
     account: u32,
     c: &Coin,
 ) -> Result<()> {
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
-    ensure_ballot_round(&sidecar, round_id, c).await?;
-    let network = voting_network(c)?;
-    let round_id = round_id.to_owned();
-    sidecar
-        .run(move |db| {
-            db.set_ballot_intents(
-                &round_id,
-                network,
-                &[(proposal_id, decision.into(), num_options)],
-            )
-        })
-        .await
+    with_context("Cannot save the vote selection", async {
+        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        ensure_ballot_round(&sidecar, round_id, c).await?;
+        let network = voting_network(c)?;
+        let round_id = round_id.to_owned();
+        sidecar
+            .run(move |db| {
+                db.set_ballot_intents(
+                    &round_id,
+                    network,
+                    &[(proposal_id, decision.into(), num_options)],
+                )
+            })
+            .await
+    })
+    .await
 }
 
 /// Ballot intents reference a round row, even before delegation is prepared.
@@ -332,11 +342,14 @@ pub async fn voting_clear_selection(
     account: u32,
     c: &Coin,
 ) -> Result<()> {
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
-    let round_id = round_id.to_owned();
-    sidecar
-        .run(move |db| db.clear_ballot_intent(&round_id, proposal_id))
-        .await
+    with_context("Cannot clear the vote selection", async {
+        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        let round_id = round_id.to_owned();
+        sidecar
+            .run(move |db| db.clear_ballot_intent(&round_id, proposal_id))
+            .await
+    })
+    .await
 }
 
 #[cfg(test)]

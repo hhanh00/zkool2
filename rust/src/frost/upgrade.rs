@@ -147,8 +147,9 @@ pub async fn upgrade_account(
     let (account_name,): (String,) =
         sqlx::query_as("SELECT name FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("account {account} not found"))?;
     let name = format!("{account_name} (ZIP 2005)");
 
     let sibling =

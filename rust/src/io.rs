@@ -80,8 +80,9 @@ pub async fn export_account(connection: &mut SqliteConnection, account: u32) -> 
             }
             // Process the data as needed
         })
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
 
     info!("Exporting transparent account");
     if let Some(t_account) =

@@ -4,41 +4,21 @@ import 'package:flutter/services.dart';
 import 'package:gap/gap.dart';
 import 'package:zkool/utils.dart';
 
-/// A widget that displays errors with expandable stack trace
-/// and copy functionality for debugging
-class ErrorDisplay extends StatefulWidget {
+/// A widget that displays an error with a button that copies it
+class ErrorDisplay extends StatelessWidget {
   final Object error;
-  final StackTrace? stackTrace;
   final String? customMessage;
 
   const ErrorDisplay({
     super.key,
     required this.error,
-    this.stackTrace,
     this.customMessage,
   });
 
-  @override
-  State<ErrorDisplay> createState() => _ErrorDisplayState();
-}
+  String get _errorMessage => errorDisplayText(customMessage ?? error);
 
-class _ErrorDisplayState extends State<ErrorDisplay> {
-  bool _isExpanded = false;
-
-  String get _errorMessage => errorDisplayText(widget.customMessage ?? widget.error);
-
-  String get _fullError {
-    final buffer = StringBuffer();
-    buffer.writeln('Error: $_errorMessage');
-    if (widget.stackTrace != null) {
-      buffer.writeln('\nStackTrace:');
-      buffer.writeln(widget.stackTrace.toString());
-    }
-    return buffer.toString();
-  }
-
-  void _copyToClipboard() {
-    Clipboard.setData(ClipboardData(text: _fullError));
+  void _copyToClipboard(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: 'Error: $_errorMessage'));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Error details copied to clipboard'),
@@ -118,7 +98,6 @@ class _ErrorDisplayState extends State<ErrorDisplay> {
                         style: textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onErrorContainer,
                         ),
-                        maxLines: _isExpanded ? null : 2,
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -127,66 +106,6 @@ class _ErrorDisplayState extends State<ErrorDisplay> {
               ],
             ),
           ),
-
-          // Stack trace section (expandable)
-          if (widget.stackTrace != null) ...[
-            const Gap(8),
-            InkWell(
-              onTap: () => setState(() => _isExpanded = !_isExpanded),
-              borderRadius: const BorderRadius.only(
-                bottomLeft: Radius.circular(16),
-                bottomRight: Radius.circular(16),
-              ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          _isExpanded ? Icons.expand_less : Icons.expand_more,
-                          color: colorScheme.error,
-                          size: 20,
-                        ),
-                        const Gap(8),
-                        Text(
-                          _isExpanded ? 'Hide Stack Trace' : 'Show Stack Trace',
-                          style: textTheme.labelMedium?.copyWith(
-                            color: colorScheme.error,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_isExpanded) ...[
-                      const Gap(12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withAlpha(230),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: colorScheme.error.withAlpha(38),
-                            width: 1,
-                          ),
-                        ),
-                        child: SingleChildScrollView(
-                          child: SelectableText(
-                            widget.stackTrace.toString(),
-                            style: textTheme.bodySmall?.copyWith(
-                              fontFamily: 'monospace',
-                              color: colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
 
           // Action buttons
           Container(
@@ -202,7 +121,7 @@ class _ErrorDisplayState extends State<ErrorDisplay> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TextButton.icon(
-                  onPressed: _copyToClipboard,
+                  onPressed: () => _copyToClipboard(context),
                   icon: const Icon(Icons.copy, size: 18),
                   label: const Text('Copy'),
                   style: TextButton.styleFrom(
@@ -221,13 +140,11 @@ class _ErrorDisplayState extends State<ErrorDisplay> {
 /// A dialog wrapper for displaying errors using AwesomeDialog
 class ErrorDialog extends StatelessWidget {
   final Object error;
-  final StackTrace? stackTrace;
   final String? customMessage;
 
   const ErrorDialog({
     super.key,
     required this.error,
-    this.stackTrace,
     this.customMessage,
   });
 
@@ -238,7 +155,6 @@ class ErrorDialog extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 600, maxHeight: 600),
         child: ErrorDisplay(
           error: error,
-          stackTrace: stackTrace,
           customMessage: customMessage,
         ),
       ),
@@ -248,13 +164,11 @@ class ErrorDialog extends StatelessWidget {
   /// Show the error dialog using AwesomeDialog.
   ///
   /// The message is the compact form of [customMessage] (or of [error]: an
-  /// anyhow error's context chain, see [errorDisplayText]). A Rust backtrace
-  /// in the message and the Dart [stackTrace], if any, go into a collapsed
-  /// "Details" section, so the Ok button stays on screen (#1368).
+  /// anyhow error's context chain, see [errorDisplayText]), with a Copy
+  /// button for the full error text.
   static Future<void> show(
     BuildContext context, {
     required Object error,
-    StackTrace? stackTrace,
     String? customMessage,
   }) {
     final rawMessage = customMessage ?? errorRawText(error);
@@ -263,53 +177,26 @@ class ErrorDialog extends StatelessWidget {
       context: context,
       dialogType: DialogType.error,
       animType: AnimType.rightSlide,
-      body: _ErrorDialogBody(rawMessage: rawMessage, stackTrace: stackTrace),
+      body: _ErrorDialogBody(rawMessage: rawMessage),
       btnOkOnPress: () {},
       autoDismiss: true,
     ).show();
   }
 }
 
-/// The body of [ErrorDialog]: the compact message, then a collapsible
-/// "Details" section holding the Rust backtrace and the Dart stack trace.
-/// The body is capped at 60% of the screen height and scrolls inside that
-/// cap, so the dialog's Ok button (laid out below the body by AwesomeDialog)
-/// is always visible.
-class _ErrorDialogBody extends StatefulWidget {
+/// The body of [ErrorDialog]: the compact message and a Copy button. The
+/// body is capped at 60% of the screen height and scrolls inside that cap, so
+/// the dialog's Ok button (laid out below the body by AwesomeDialog) is
+/// always visible (#1368).
+class _ErrorDialogBody extends StatelessWidget {
   final String rawMessage;
-  final StackTrace? stackTrace;
 
-  const _ErrorDialogBody({required this.rawMessage, this.stackTrace});
+  const _ErrorDialogBody({required this.rawMessage});
 
-  @override
-  State<_ErrorDialogBody> createState() => _ErrorDialogBodyState();
-}
-
-class _ErrorDialogBodyState extends State<_ErrorDialogBody> {
-  bool _expanded = false;
-
-  String get _message => compactAnyhowError(widget.rawMessage);
-
-  /// The backtrace and Dart stack trace, or null when there is neither.
-  String? get _details {
-    final backtrace = anyhowBacktrace(widget.rawMessage);
-    final parts = <String>[
-      if (backtrace != null) backtrace,
-      if (widget.stackTrace != null) 'Dart stack trace:\n${widget.stackTrace}',
-    ];
-    return parts.isEmpty ? null : parts.join('\n\n');
-  }
-
-  /// What Copy puts on the clipboard: the raw, uncompacted message and the
-  /// Dart stack trace, so a bug report loses nothing.
-  String get _copyText {
-    final buffer = StringBuffer(widget.rawMessage);
-    if (widget.stackTrace != null) buffer.write('\n\nDart stack trace:\n${widget.stackTrace}');
-    return buffer.toString();
-  }
-
-  void _copy() {
-    Clipboard.setData(ClipboardData(text: _copyText));
+  /// What Copy puts on the clipboard: the raw, uncompacted message, so a bug
+  /// report keeps every line of the error's cause chain.
+  void _copy(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: rawMessage));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Error details copied to clipboard'),
@@ -323,7 +210,6 @@ class _ErrorDialogBodyState extends State<_ErrorDialogBody> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
-    final details = _details;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.6;
 
     return ConstrainedBox(
@@ -336,86 +222,22 @@ class _ErrorDialogBodyState extends State<_ErrorDialogBody> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SelectableText(
-                _message,
+                compactAnyhowError(rawMessage),
                 style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurface,
                 ),
                 textAlign: TextAlign.center,
               ),
             ),
-            if (details != null) ...[
-              const Gap(16),
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: colorScheme.errorContainer.withAlpha(26),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: colorScheme.error.withAlpha(38),
-                    width: 1,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    InkWell(
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _expanded ? Icons.expand_less : Icons.expand_more,
-                              color: colorScheme.error,
-                              size: 20,
-                            ),
-                            const Gap(8),
-                            Text(
-                              'Details',
-                              style: textTheme.labelMedium?.copyWith(
-                                color: colorScheme.error,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const Spacer(),
-                            TextButton.icon(
-                              onPressed: _copy,
-                              icon: const Icon(Icons.copy, size: 16),
-                              label: const Text('Copy'),
-                              style: TextButton.styleFrom(
-                                foregroundColor: colorScheme.error,
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_expanded)
-                      Container(
-                        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        padding: const EdgeInsets.all(8),
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: colorScheme.surface.withAlpha(230),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: SelectableText(
-                          details,
-                          style: textTheme.bodySmall?.copyWith(
-                            fontFamily: 'monospace',
-                            fontSize: 10,
-                            color: colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+            const Gap(8),
+            TextButton.icon(
+              onPressed: () => _copy(context),
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copy'),
+              style: TextButton.styleFrom(
+                foregroundColor: colorScheme.error,
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -426,14 +248,12 @@ class _ErrorDialogBodyState extends State<_ErrorDialogBody> {
 /// A card-style widget for inline error display
 class ErrorCard extends StatelessWidget {
   final Object error;
-  final StackTrace? stackTrace;
   final String? customMessage;
   final VoidCallback? onRetry;
 
   const ErrorCard({
     super.key,
     required this.error,
-    this.stackTrace,
     this.customMessage,
     this.onRetry,
   });
@@ -493,13 +313,11 @@ class ErrorCard extends StatelessWidget {
 /// Show an exception in a dialog using ErrorDialog
 Future<void> showException(
   BuildContext context,
-  String message, {
-  StackTrace? stackTrace,
-}) {
+  String message,
+) {
   return ErrorDialog.show(
     context,
     error: Exception(message),
-    stackTrace: stackTrace,
     customMessage: message,
   );
 }

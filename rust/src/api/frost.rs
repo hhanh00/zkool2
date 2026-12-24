@@ -14,6 +14,7 @@ use crate::{
 };
 use crate::api::sync::SyncOutcome;
 use crate::frost::driver::{Cancel, Driver};
+use crate::with_context;
 use std::str::FromStr;
 #[cfg(feature = "flutter")]
 use std::time::Duration;
@@ -44,19 +45,22 @@ pub async fn set_dkg_params_versioned(
     dkg_version: u8,
     c: &Coin,
 ) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
-    crate::frost::dkg::set_dkg_params(
-        &c.network(),
-        &mut connection,
-        &mut client,
-        name,
-        id,
-        n,
-        t,
-        funding_account,
-        dkg_version,
-    )
+    with_context("Cannot start the DKG", async {
+        let mut connection = c.get_connection().await?;
+        let mut client = c.client().await?;
+        crate::frost::dkg::set_dkg_params(
+            &c.network(),
+            &mut connection,
+            &mut client,
+            name,
+            id,
+            n,
+            t,
+            funding_account,
+            dkg_version,
+        )
+        .await
+    })
     .await
 }
 
@@ -65,10 +69,13 @@ pub async fn set_dkg_params_versioned(
 /// same shares and a new, quantum-recoverable address.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn upgrade_frost_account(account: u32, c: &Coin) -> Result<u32> {
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
-    let height = client.latest_height().await?;
-    crate::frost::upgrade::upgrade_account(&c.network(), &mut connection, account, height).await
+    with_context("Cannot upgrade the FROST account", async {
+        let mut connection = c.get_connection().await?;
+        let mut client = c.client().await?;
+        let height = client.latest_height().await?;
+        crate::frost::upgrade::upgrade_account(&c.network(), &mut connection, account, height).await
+    })
+    .await
 }
 
 /// Plan the sweep of a legacy frost account's spendable balance to its
@@ -76,46 +83,58 @@ pub async fn upgrade_frost_account(account: u32, c: &Coin) -> Result<u32> {
 /// FROST signing flow (`init_sign`).
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn plan_frost_sweep(account: u32, c: &Coin) -> Result<PcztPackage> {
-    let mut connection = c.get_connection().await?;
-    let mut client = c.client().await?;
-    crate::frost::upgrade::plan_sweep(&c.network(), &mut connection, &mut client, account).await
+    with_context("Cannot prepare the FROST sweep", async {
+        let mut connection = c.get_connection().await?;
+        let mut client = c.client().await?;
+        crate::frost::upgrade::plan_sweep(&c.network(), &mut connection, &mut client, account).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn has_dkg_params(c: &Coin) -> Result<bool> {
-    let mut connection = c.get_connection().await?;
-    let exists =
-        sqlx::query_as::<_, (String,)>("SELECT value FROM props WHERE key = 'dkg_account'")
-            .fetch_optional(&mut *connection)
-            .await?;
-    Ok(exists.is_some())
+    with_context("Cannot read the DKG state", async {
+        let mut connection = c.get_connection().await?;
+        let exists =
+            sqlx::query_as::<_, (String,)>("SELECT value FROM props WHERE key = 'dkg_account'")
+                .fetch_optional(&mut *connection)
+                .await?;
+        Ok(exists.is_some())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn init_dkg(c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let account = get_funding_account(&mut *connection).await?;
-    let dkg_params = get_dkg_params(&mut *connection, account).await?;
-    get_mailbox_account(
-        &c.network(),
-        &mut *connection,
-        account,
-        dkg_params.id,
-        dkg_params.birth_height,
-    )
-    .await?;
+    with_context("Cannot reset the DKG", async {
+        let mut connection = c.get_connection().await?;
+        let account = get_funding_account(&mut *connection).await?;
+        let dkg_params = get_dkg_params(&mut *connection, account).await?;
+        get_mailbox_account(
+            &c.network(),
+            &mut *connection,
+            account,
+            dkg_params.id,
+            dkg_params.birth_height,
+        )
+        .await?;
 
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn has_dkg_addresses(c: &Coin) -> Result<bool> {
-    let mut connection = c.get_connection().await?;
-    let account = get_funding_account(&mut *connection).await?;
-    let dkg_params = get_dkg_params(&mut *connection, account).await?;
-    let addresses =
-        crate::frost::dkg::get_addresses(&mut *connection, account, dkg_params.n).await?;
-    Ok(addresses.iter().all(|a| !a.is_empty()))
+    with_context("Cannot read the DKG addresses", async {
+        let mut connection = c.get_connection().await?;
+        let account = get_funding_account(&mut *connection).await?;
+        let dkg_params = get_dkg_params(&mut *connection, account).await?;
+        let addresses =
+            crate::frost::dkg::get_addresses(&mut *connection, account, dkg_params.n).await?;
+        Ok(addresses.iter().all(|a| !a.is_empty()))
+    })
+    .await
 }
 
 /// Sync the funding account plus the internal frost-* accounts — the mailbox
@@ -161,25 +180,31 @@ pub(crate) async fn sync_frost_accounts(
 }
 
 pub async fn get_dkg_addresses(c: &Coin) -> Result<Vec<String>> {
-    let mut connection = c.get_connection().await?;
-    let account = get_funding_account(&mut connection).await?;
-    let n = get_dkg_params(&mut connection, account).await?.n;
-    let addresses = crate::frost::dkg::get_addresses(&mut connection, account, n).await?;
-    Ok(addresses)
+    with_context("Cannot read the DKG addresses", async {
+        let mut connection = c.get_connection().await?;
+        let account = get_funding_account(&mut connection).await?;
+        let n = get_dkg_params(&mut connection, account).await?.n;
+        let addresses = crate::frost::dkg::get_addresses(&mut connection, account, n).await?;
+        Ok(addresses)
+    })
+    .await
 }
 
 pub async fn set_dkg_address(id: u8, address: &str, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    let account = get_funding_account(&mut connection).await?;
-    let dkg_params = get_dkg_params(&mut connection, account).await?;
-    crate::frost::dkg::set_dkg_address(
-        &mut connection,
-        account,
-        id,
-        dkg_params.id,
-        dkg_params.n,
-        address,
-    )
+    with_context("Cannot set the DKG address", async {
+        let mut connection = c.get_connection().await?;
+        let account = get_funding_account(&mut connection).await?;
+        let dkg_params = get_dkg_params(&mut connection, account).await?;
+        crate::frost::dkg::set_dkg_address(
+            &mut connection,
+            account,
+            id,
+            dkg_params.id,
+            dkg_params.n,
+            address,
+        )
+        .await
+    })
     .await
 }
 
@@ -271,8 +296,11 @@ pub enum DKGStatus {
 /// account it is a device-loss backup only.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn export_frost_backup(account: u32, c: &Coin) -> Result<String> {
-    let mut connection = c.get_connection().await?;
-    crate::frost::backup::export_backup(&c.network(), &mut connection, account).await
+    with_context("Cannot export the FROST backup", async {
+        let mut connection = c.get_connection().await?;
+        crate::frost::backup::export_backup(&c.network(), &mut connection, account).await
+    })
+    .await
 }
 
 /// A frost account restored from a backup string.
@@ -289,7 +317,7 @@ pub struct FrostRestore {
 /// group's. What a restore form should tick by default.
 #[cfg_attr(feature = "flutter", frb)]
 pub fn match_frost_backup(backup: &str, ufvk: &str, c: &Coin) -> Result<u8> {
-    crate::frost::backup::match_backup(&c.network(), backup, ufvk)
+    crate::frost::backup::match_backup(&c.network(), backup, ufvk).context("Cannot check the FROST backup")
 }
 
 /// Restore frost accounts from a backup string and the group's unified
@@ -307,31 +335,34 @@ pub async fn restore_frost_backup(
     birth: Option<u32>,
     c: &Coin,
 ) -> Result<Vec<FrostRestore>> {
-    let mut connection = c.get_connection().await?;
-    let mut versions = vec![];
-    if legacy {
-        versions.push(crate::frost::keys::DKG_VERSION_0);
-    }
-    if zip2005 {
-        versions.push(crate::frost::keys::DKG_VERSION_2);
-    }
-    let restored = crate::frost::backup::restore_backup(
-        &c.network(),
-        &mut connection,
-        name,
-        backup,
-        ufvk,
-        &versions,
-        birth,
-    )
-    .await?;
-    Ok(restored
-        .into_iter()
-        .map(|(account, dkg_version)| FrostRestore {
-            account,
-            dkg_version,
-        })
-        .collect())
+    with_context("Cannot restore the FROST backup", async {
+        let mut connection = c.get_connection().await?;
+        let mut versions = vec![];
+        if legacy {
+            versions.push(crate::frost::keys::DKG_VERSION_0);
+        }
+        if zip2005 {
+            versions.push(crate::frost::keys::DKG_VERSION_2);
+        }
+        let restored = crate::frost::backup::restore_backup(
+            &c.network(),
+            &mut connection,
+            name,
+            backup,
+            ufvk,
+            &versions,
+            birth,
+        )
+        .await?;
+        Ok(restored
+            .into_iter()
+            .map(|(account, dkg_version)| FrostRestore {
+                account,
+                dkg_version,
+            })
+            .collect())
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -342,14 +373,17 @@ pub async fn init_sign(
     account: u32,
     c: &Coin,
 ) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    crate::frost::sign::init_sign(
-        &mut *connection,
-        account,
-        funding_account,
-        coordinator,
-        pczt,
-    )
+    with_context("Cannot start the FROST signing", async {
+        let mut connection = c.get_connection().await?;
+        crate::frost::sign::init_sign(
+            &mut *connection,
+            account,
+            funding_account,
+            coordinator,
+            pczt,
+        )
+        .await
+    })
     .await
 }
 
@@ -358,14 +392,20 @@ pub async fn init_sign(
 /// too; this lets a page refuse a loaded file before offering to sign it.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn check_group_pczt(account: u32, pczt: &PcztPackage, c: &Coin) -> Result<()> {
-    let mut connection = c.get_connection().await?;
-    crate::frost::sign::check_group_pczt(&mut *connection, account, pczt).await
+    with_context("Cannot check the transaction for the group", async {
+        let mut connection = c.get_connection().await?;
+        crate::frost::sign::check_group_pczt(&mut *connection, account, pczt).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn is_signing_in_progress(c: &Coin) -> Result<bool> {
-    let mut connection = c.get_connection().await?;
-    crate::frost::sign::is_signing_in_progress(&mut *connection).await
+    with_context("Cannot read the FROST signing state", async {
+        let mut connection = c.get_connection().await?;
+        crate::frost::sign::is_signing_in_progress(&mut *connection).await
+    })
+    .await
 }
 
 /// What the account paying for a running protocol's messages holds, and
@@ -386,44 +426,50 @@ pub struct FundingShortfall {
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn funding_shortfall(c: &Coin) -> Result<Option<FundingShortfall>> {
-    use zcash_primitives::transaction::fees::zip317::GRACE_ACTIONS;
-    let mut connection = c.get_connection().await?;
-    let signing = crate::frost::sign::signing_funding_account(&mut *connection).await?;
-    let dkg: Option<u32> =
-        sqlx::query_as::<_, (String,)>("SELECT value FROM props WHERE key = 'dkg_account'")
-            .fetch_optional(&mut *connection)
+    with_context("Cannot check the funding of the FROST session", async {
+        use zcash_primitives::transaction::fees::zip317::GRACE_ACTIONS;
+        let mut connection = c.get_connection().await?;
+        let signing = crate::frost::sign::signing_funding_account(&mut *connection).await?;
+        let dkg: Option<u32> =
+            sqlx::query_as::<_, (String,)>("SELECT value FROM props WHERE key = 'dkg_account'")
+                .fetch_optional(&mut *connection)
+                .await?
+                .and_then(|(v,)| v.parse().ok());
+        let Some(account) = signing.or(dkg) else {
+            return Ok(None);
+        };
+        let balance = crate::db::calculate_balance(&mut *connection, account, None)
             .await?
-            .and_then(|(v,)| v.parse().ok());
-    let Some(account) = signing.or(dkg) else {
-        return Ok(None);
-    };
-    let balance = crate::db::calculate_balance(&mut *connection, account, None)
-        .await?
-        .0
-        .iter()
-        .sum();
-    let height = crate::sync::get_db_height(&mut *connection, account)
-        .await?
-        .height;
-    let cost_per_action = crate::pay::fee::resolve_cost_per_action(
-        &c.network(),
-        &mut connection,
-        height.saturating_add(1),
-    )
-    .await?;
-    Ok(Some(FundingShortfall {
-        account,
-        balance,
-        message_cost: cost_per_action * GRACE_ACTIONS as u64,
-    }))
+            .0
+            .iter()
+            .sum();
+        let height = crate::sync::get_db_height(&mut *connection, account)
+            .await?
+            .height;
+        let cost_per_action = crate::pay::fee::resolve_cost_per_action(
+            &c.network(),
+            &mut connection,
+            height.saturating_add(1),
+        )
+        .await?;
+        Ok(Some(FundingShortfall {
+            account,
+            balance,
+            message_cost: cost_per_action * GRACE_ACTIONS as u64,
+        }))
+    })
+    .await
 }
 
 /// The group account whose signing session is in progress, if any: the
 /// session is one per wallet, so a page asks which account it belongs to.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn signing_account(c: &Coin) -> Result<Option<u32>> {
-    let mut connection = c.get_connection().await?;
-    crate::frost::sign::signing_account(&mut *connection).await
+    with_context("Cannot read the FROST signing state", async {
+        let mut connection = c.get_connection().await?;
+        crate::frost::sign::signing_account(&mut *connection).await
+    })
+    .await
 }
 
 
@@ -514,12 +560,12 @@ impl ProtocolDriver {
 
     /// End `c`'s signing session once the step in flight has finished.
     pub async fn cancel_sign(&self, c: &Coin) -> Result<()> {
-        cancel_session(self.driver.as_ref(), c, Cancel::Sign).await
+        cancel_session(self.driver.as_ref(), c, Cancel::Sign).await.context("Cannot cancel the FROST signing")
     }
 
     /// End `c`'s DKG once the step in flight has finished.
     pub async fn cancel_dkg(&self, c: &Coin) -> Result<()> {
-        cancel_session(self.driver.as_ref(), c, Cancel::Dkg).await
+        cancel_session(self.driver.as_ref(), c, Cancel::Dkg).await.context("Cannot cancel the DKG")
     }
 }
 
