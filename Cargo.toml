@@ -71,6 +71,15 @@ voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev 
 # the Orchard types stop unifying across the boundary.
 voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb" }
 
+# -- Transparent PIR store --
+# Fork of zakura-core/wallet-libraries at tag v0.2.0-rc.10, branch
+# zkool/keyed-store: adds SqliteStore::from_connection so the store is
+# opened on a keyed SQLCipher connection (#1788). pir-protocol is
+# patched too: pir-client depends on it by path, and the crates.io copy
+# would otherwise be a second crate.
+zakura-pir-client = { git = "https://github.com/hhanh00/wallet-libraries.git", rev = "d5fe1bba7c26b02e9552540a2c8e96291b72db90" }
+zakura-pir-protocol = { git = "https://github.com/hhanh00/wallet-libraries.git", rev = "d5fe1bba7c26b02e9552540a2c8e96291b72db90" }
+
 # -- Ledger emulator transport --
 # Branch feat/zemu-timeout off 8e3e28f (last commit carrying the crate,
 # 0.10.0; removed upstream right after). Raises the 5s per-APDU HTTP
