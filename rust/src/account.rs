@@ -1645,8 +1645,9 @@ pub async fn get_account_seed(
                 aindex,
             })
         })
-        .fetch_one(&mut *connection)
-        .await?;
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
     Ok(seed)
 }
 
@@ -1903,8 +1904,9 @@ pub async fn get_orchard_note(
 pub async fn get_birth_height(connection: &mut SqliteConnection, account: u32) -> Result<u32> {
     let (birth,): (u32,) = sqlx::query_as("SELECT birth FROM accounts WHERE id_account = ?")
         .bind(account)
-        .fetch_one(connection)
-        .await?;
+        .fetch_optional(connection)
+        .await?
+        .ok_or_else(|| anyhow!("account {account} not found"))?;
 
     Ok(birth)
 }
@@ -2032,8 +2034,9 @@ pub async fn generate_next_dindex(
     let (mut dindex,): (u32,) =
         sqlx::query_as("SELECT dindex FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *db_tx)
-            .await?;
+            .fetch_optional(&mut *db_tx)
+            .await?
+            .ok_or_else(|| anyhow!("account {account} not found"))?;
     // Next Sapling address. Some dindex must be skipped because they do not
     // correspond to a valid sapling address
     let svk = get_sapling_vk(&mut db_tx, account).await?;
@@ -2184,8 +2187,9 @@ pub async fn ensure_internal_change_address(
     let (use_internal,): (bool,) =
         sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *connection)
-            .await?;
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(|| anyhow!("account {account} not found"))?;
     if !use_internal {
         return Ok(false);
     }
@@ -2250,8 +2254,9 @@ pub async fn backfill_account_transparent_change_addresses(
     let (use_internal,): (bool,) =
         sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *connection)
-            .await?;
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(|| anyhow!("account {account} not found"))?;
     if !use_internal {
         return Ok(0);
     }

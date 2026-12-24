@@ -35,8 +35,9 @@ pub async fn transparent_sweep(
     let (use_internal,): (bool,) =
         sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
             .bind(account)
-            .fetch_one(&mut *connection)
-            .await?;
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("account {account} not found"))?;
     let start_height = get_birth_height(&mut *connection, account).await?;
     scan_transparent_addresses(
         network,

@@ -355,8 +355,9 @@ impl Mutation {
                 let (stored,): (bool,) =
                     sqlx::query_as("SELECT use_internal FROM accounts WHERE id_account = ?")
                         .bind(id_account)
-                        .fetch_one(&mut *connection)
-                        .await?;
+                        .fetch_optional(&mut *connection)
+                        .await?
+                        .ok_or_else(|| GqlError::new(format!("account {id_account} not found")))?;
                 stored != use_internal
             }
             None => false,
