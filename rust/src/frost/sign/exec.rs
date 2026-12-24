@@ -48,7 +48,7 @@ use crate::{
         },
         FrostSigMessage, P,
     },
-    pay::{plan::get_orchard_pk, plan::get_sapling_prover},
+    pay::{plan::get_orchard_pk, plan::get_sapling_prover, plan::has_sapling},
     Client,
 };
 
@@ -481,14 +481,23 @@ pub async fn aggregate_and_send(
     let pczt = signer.finish();
 
     // Prove, finalize, extract.
-    let sapling_prover = get_sapling_prover().await?;
+    // The Sapling parameters are loaded, and maybe downloaded, only for a
+    // PCZT with Sapling spends or outputs.
+    let sapling_prover = if has_sapling(&pczt) {
+        Some(get_sapling_prover().await?)
+    } else {
+        None
+    };
     let orchard_pk = get_orchard_pk(*pczt.global().consensus_branch_id())?;
     // A PCZT the session cannot finalize ends the pass with an error the
     // UI shows, not a panic that stops the driver (#1548).
-    let pczt = Prover::new(pczt)
-        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
-        .create_sapling_proofs(rand_core::UnwrapErr(rand::rngs::SysRng), sapling_prover, sapling_prover)
-        .map_err(|e| anyhow::anyhow!("Sapling proofs: {e:?}"))?
+    let mut prover = Prover::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
+    if let Some(sapling_prover) = sapling_prover {
+        prover = prover
+            .create_sapling_proofs(rand_core::UnwrapErr(rand::rngs::SysRng), sapling_prover, sapling_prover)
+            .map_err(|e| anyhow::anyhow!("Sapling proofs: {e:?}"))?;
+    }
+    let pczt = prover
         .create_orchard_proof(rand_core::UnwrapErr(rand::rngs::SysRng), orchard_pk)
         .map_err(|e| anyhow::anyhow!("Orchard proof: {e:?}"))?
         .create_ironwood_proof(rand_core::UnwrapErr(rand::rngs::SysRng), orchard_pk)
@@ -497,10 +506,12 @@ pub async fn aggregate_and_send(
     let pczt = SpendFinalizer::new(pczt)
         .finalize_spends()
         .map_err(|e| anyhow::anyhow!("finalizing spends: {e:?}"))?;
-    let sapling_prover = get_sapling_prover().await?;
-    let (svk, ovk) = sapling_prover.verifying_keys();
-    let tx = TransactionExtractor::new(pczt)
-        .with_sapling(&svk, &ovk)
+    let sapling_vks = sapling_prover.map(|prover| prover.verifying_keys());
+    let mut tx_extractor = TransactionExtractor::new(pczt);
+    if let Some((svk, ovk)) = sapling_vks.as_ref() {
+        tx_extractor = tx_extractor.with_sapling(svk, ovk);
+    }
+    let tx = tx_extractor
         .extract(rand_core::UnwrapErr(rand::rngs::SysRng))
         .map_err(|e| anyhow::anyhow!("{:?}", e))?;
     let txid = tx.txid();

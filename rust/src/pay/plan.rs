@@ -1629,9 +1629,15 @@ pub async fn extract_transaction(package: &PcztPackage) -> Result<Vec<u8>> {
         .map_err(|error| anyhow!("failed to parse PCZT for extraction: {error:?}"))?;
     crate::pay::sign::validate_package(package, &pczt)?;
 
-    let sapling_prover = get_sapling_prover().await?;
-    let (svk, ovk) = sapling_prover.verifying_keys();
-    let tx_extractor = TransactionExtractor::new(pczt).with_sapling(&svk, &ovk);
+    let sapling_vks = if has_sapling(&pczt) {
+        Some(get_sapling_prover().await?.verifying_keys())
+    } else {
+        None
+    };
+    let mut tx_extractor = TransactionExtractor::new(pczt);
+    if let Some((svk, ovk)) = sapling_vks.as_ref() {
+        tx_extractor = tx_extractor.with_sapling(svk, ovk);
+    }
     match tx_extractor.extract(UnwrapErr(SysRng)) {
         Ok(tx) => {
             if let Some(bundle) = tx.sapling_bundle() {
@@ -1868,6 +1874,13 @@ pub async fn fetch_unspent_notes_by_pool(
         result[pool].push(note);
     }
     Ok(result)
+}
+
+/// Whether `pczt` has a Sapling spend or output. Only then are the Sapling
+/// parameters needed: an empty bundle is neither proved nor verified, and
+/// loading them may download them.
+pub(crate) fn has_sapling(pczt: &Pczt) -> bool {
+    !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty()
 }
 
 pub async fn get_sapling_prover() -> Result<&'static LocalTxProver> {
@@ -2162,6 +2175,36 @@ pub(crate) mod tests {
         /// The address [`transparent_package`] pays, and how much.
         pub(crate) fn paid() -> (String, u64) {
             (recipient_address(&regtest()), PAID)
+        }
+
+        /// A payment without a Sapling spend or output does not need the
+        /// Sapling parameters, and is extracted without their verifying
+        /// keys; one with a Sapling output needs them.
+        #[test]
+        fn only_a_sapling_payment_needs_the_sapling_parameters() {
+            let package = transparent_package();
+            assert!(!has_sapling(&Pczt::parse(&package.pczt).unwrap()));
+            signed_tx(&package);
+
+            let n = regtest();
+            let sapling = sapling_crypto::zip32::ExtendedSpendingKey::master(&[3u8; 32])
+                .unwrap()
+                .default_address()
+                .1
+                .encode(&n);
+            let recipient = Recipient {
+                address: sapling,
+                amount: PAID,
+                ..Recipient::default()
+            };
+            let plan = transparent_plan_for(&n, 300, vec![recipient]);
+            let m = material(&n, true);
+            let package =
+                assemble_pczt(&n, 300, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
+                    .unwrap();
+            let pczt = Pczt::parse(&package.pczt).unwrap();
+            assert!(pczt.sapling().spends().is_empty());
+            assert!(has_sapling(&pczt));
         }
 
         /// That payment signed and extracted, as a node would serve it.
