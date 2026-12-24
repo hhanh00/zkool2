@@ -805,8 +805,11 @@ mod proxy_tests {
 
 impl Coin {
     /// The HTTP route for the selected transport, `timeout` per request.
+    /// While the server is reached over the mixnet, a `nym://` server
+    /// included, HTTP goes over Nym too and never leaves directly (#1790).
     pub(crate) fn route(&self, timeout: std::time::Duration) -> Result<crate::net::http::Route> {
-        crate::net::http::Route::new(self.transport, &self.proxy, timeout)
+        let transport = if self.is_mixnet() { 2 } else { self.transport };
+        crate::net::http::Route::new(transport, &self.proxy, timeout)
     }
 
     #[cfg_attr(feature = "flutter", frb(sync))]
@@ -873,3 +876,40 @@ pub async fn get_tor_client() -> &'static Mutex<TorClient<PreferredRuntime>> {
 
 pub static TOR: OnceCell<Mutex<TorClient<PreferredRuntime>>> = OnceCell::const_new();
 pub static DATADIR: OnceLock<String> = OnceLock::new();
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::net::http::Route;
+    use std::time::Duration;
+
+    /// The default mixnet-native server of the server list.
+    #[cfg(feature = "nym")]
+    const NYM_SERVER: &str = "nym://BbTPrU1gNTsPiieXdC58xkp5QFSHhUUM98BP1Rm2adf9.GKiGLNQB116YszFwbuweeL2GsrfpHpuUzq6JuqFQ8EEE@ZXSDhRTKU5HgMpH8ma78FftvLiKyZ6jWL1e2U7GD7gQ";
+
+    fn route(transport: u8, url: &str) -> Route {
+        Coin::new(None)
+            .set_transport(transport)
+            .unwrap()
+            .set_lwd(0, url.to_owned())
+            .unwrap()
+            .route(Duration::from_secs(1))
+            .unwrap()
+    }
+
+    #[test]
+    fn http_follows_the_transport_with_a_regular_server() {
+        assert!(matches!(route(0, "https://zec.rocks"), Route::Direct(_)));
+        assert!(matches!(route(1, "https://zec.rocks"), Route::Tor { .. }));
+        assert!(matches!(route(2, "https://zec.rocks"), Route::Nym { .. }));
+    }
+
+    /// With a `nym://` server the transport selector is disabled and stays
+    /// on Direct, but HTTP goes over Nym.
+    #[cfg(feature = "nym")]
+    #[test]
+    fn a_nym_server_sends_http_over_nym() {
+        assert!(crate::net::nym_service::parse_nym_url(NYM_SERVER).is_some());
+        assert!(matches!(route(0, NYM_SERVER), Route::Nym { .. }));
+    }
+}
