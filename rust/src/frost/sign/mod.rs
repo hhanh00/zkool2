@@ -215,6 +215,27 @@ pub async fn in_sign(connection: &mut SqliteConnection) -> Result<bool> {
     is_signing_in_progress(connection).await
 }
 
+/// Whether the PCZT of the signing session has a Sapling spend or output.
+/// False without a session, or with a PCZT that does not decode, which the
+/// signer refuses.
+pub(crate) async fn session_has_sapling(connection: &mut SqliteConnection) -> Result<bool> {
+    let value: Option<(Vec<u8>,)> =
+        sqlx::query_as("SELECT value FROM props WHERE key = 'frost_pczt'")
+            .fetch_optional(&mut *connection)
+            .await?;
+    let Some((value,)) = value else {
+        return Ok(false);
+    };
+    let Ok((package, _)) = bincode::decode_from_slice::<PcztPackage, _>(&value, config::legacy())
+    else {
+        return Ok(false);
+    };
+    let Ok(pczt) = Pczt::parse(&package.pczt) else {
+        return Ok(false);
+    };
+    Ok(crate::pay::plan::has_sapling(&pczt))
+}
+
 // ── do_sign / do_sign_impl ───────────────────────────────────────────────────
 //
 // One signing pass, reported to the status sink the way the sequential
@@ -354,6 +375,35 @@ mod guard_tests {
 
     async fn message(result: Result<()>) -> String {
         result.unwrap_err().to_string()
+    }
+
+    async fn store_session_pczt(db: &mut SqliteConnection, value: &[u8]) {
+        sqlx::query("INSERT INTO props(key, value) VALUES ('frost_pczt', ?)")
+            .bind(value)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+    }
+
+    /// The driver downloads the Sapling parameters for a session whose
+    /// transaction has Sapling, and only then.
+    #[tokio::test]
+    async fn only_a_session_with_sapling_needs_the_sapling_parameters() {
+        let mut db = wallet().await;
+        assert!(!session_has_sapling(&mut db).await.unwrap());
+
+        store_session_pczt(&mut db, &[0]).await;
+        assert!(!session_has_sapling(&mut db).await.unwrap());
+
+        for (package, sapling) in [
+            (crate::pay::plan::tests::assembly::transparent_package(), false),
+            (crate::pay::plan::tests::assembly::sapling_output_package(), true),
+        ] {
+            let mut db = wallet().await;
+            store_session_pczt(&mut db, &bincode::encode_to_vec(&package, config::legacy()).unwrap())
+                .await;
+            assert_eq!(session_has_sapling(&mut db).await.unwrap(), sapling);
+        }
     }
 
     /// #1546: a second session is refused, and the caller is told why.

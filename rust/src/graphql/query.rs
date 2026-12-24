@@ -376,6 +376,7 @@ impl Query {
         let (pczt, _) =
             bincode::decode_from_slice::<PcztPackage, _>(&pczt, crate::api::pay::pczt_config())?;
         let network = context.coin.network();
+        crate::pay::plan::ensure_sapling_params_for(&context.coin, &pczt).await?;
         let signed =
             crate::pay::sign::sign(&network, &mut connection, id_account as u32, pczt, &()).await?;
         let tx_bin = crate::pay::plan::extract_transaction(&signed).await?;

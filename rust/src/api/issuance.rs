@@ -132,6 +132,7 @@ pub async fn issue_asset(
         .await?;
 
         // ── 6. Sign ──────────────────────────────────────────────────────────
+        crate::pay::plan::ensure_sapling_params_for(c, &pczt_package).await?;
         let pczt_package = sign(network, &mut *connection, account, pczt_package, &()).await?;
 
         // ── 7. Extract ───────────────────────────────────────────────────────

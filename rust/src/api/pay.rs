@@ -80,6 +80,7 @@ pub async fn prepare(
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn sign_transaction(pczt: &PcztPackage, account: u32, c: &Coin) -> Result<PcztPackage> {
     with_context("Cannot sign the transaction", async {
+        crate::pay::plan::ensure_sapling_params_for(c, pczt).await?;
         let mut connection = c.get_connection().await?;
         crate::pay::sign::sign(&c.network(), &mut connection, account, pczt.clone(), &()).await
     })
@@ -99,6 +100,7 @@ pub async fn sign_transaction_with_progress(
     let c = c.clone();
     tokio::spawn(async move {
         let signed = async {
+            crate::pay::plan::ensure_sapling_params_for(&c, &package).await?;
             let mut connection = c.get_connection().await?;
             crate::pay::sign::sign(&c.network(), &mut connection, account, package, &sink).await
         }
@@ -180,6 +182,7 @@ pub fn unpack_transaction(bytes: &[u8]) -> Result<PcztPackage> {
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn broadcast(package: &PcztPackage, account: u32, c: &Coin) -> Result<String> {
     with_context("Cannot send the transaction", async {
+        crate::pay::plan::ensure_sapling_params_for(c, package).await?;
         let tx_bytes = crate::pay::plan::extract_transaction(package).await?;
         send(&tx_bytes, Some(crate::pay::pending_of(package)), account, c).await
     })

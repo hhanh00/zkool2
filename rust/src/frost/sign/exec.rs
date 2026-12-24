@@ -481,8 +481,8 @@ pub async fn aggregate_and_send(
     let pczt = signer.finish();
 
     // Prove, finalize, extract.
-    // The Sapling parameters are loaded, and maybe downloaded, only for a
-    // PCZT with Sapling spends or outputs.
+    // The Sapling parameters are loaded only for a PCZT with Sapling spends
+    // or outputs. The driver downloaded them before the pass.
     let sapling_prover = if has_sapling(&pczt) {
         Some(get_sapling_prover().await?)
     } else {

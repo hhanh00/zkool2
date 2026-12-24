@@ -1877,10 +1877,45 @@ pub async fn fetch_unspent_notes_by_pool(
 }
 
 /// Whether `pczt` has a Sapling spend or output. Only then are the Sapling
-/// parameters needed: an empty bundle is neither proved nor verified, and
-/// loading them may download them.
+/// parameters needed: an empty bundle is neither proved nor verified.
 pub(crate) fn has_sapling(pczt: &Pczt) -> bool {
     !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty()
+}
+
+/// How long the Sapling parameters may take to download.
+pub(crate) const SAPLING_PARAMS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Whether `pczt` needs the Sapling parameters and they are not on disk.
+fn sapling_params_missing(pczt: &Pczt) -> bool {
+    has_sapling(pczt) && !crate::api::sapling::check_sapling_params().downloaded
+}
+
+/// Downloads the Sapling parameters over `route`, the wallet's transport,
+/// when `pczt` has a Sapling spend or output and they are not on disk. Every
+/// caller that signs or extracts a PCZT runs it first: [`get_sapling_prover`]
+/// only reads them from disk.
+pub(crate) async fn ensure_sapling_params(route: &crate::net::http::Route, pczt: &Pczt) -> Result<()> {
+    if sapling_params_missing(pczt) {
+        crate::api::sapling::download_sapling_params_over(route)
+            .await
+            .map_err(|error| error.context("Cannot download the Sapling parameters"))?;
+    }
+    Ok(())
+}
+
+/// [`ensure_sapling_params`] for `package`, over the transport of the wallet
+/// `c`. A package that does not parse is left to the signer to refuse.
+pub(crate) async fn ensure_sapling_params_for(
+    c: &crate::api::coin::Coin,
+    package: &PcztPackage,
+) -> Result<()> {
+    let Ok(pczt) = Pczt::parse(&package.pczt) else {
+        return Ok(());
+    };
+    if !sapling_params_missing(&pczt) {
+        return Ok(());
+    }
+    ensure_sapling_params(&c.route(SAPLING_PARAMS_TIMEOUT)?, &pczt).await
 }
 
 pub async fn get_sapling_prover() -> Result<&'static LocalTxProver> {
@@ -1900,14 +1935,13 @@ pub async fn get_sapling_prover() -> Result<&'static LocalTxProver> {
                 let spend_path = params_dir.join(zcash_proofs::SAPLING_SPEND_NAME);
                 let output_path = params_dir.join(zcash_proofs::SAPLING_OUTPUT_NAME);
 
-                if spend_path.exists() && output_path.exists() {
-                    return Ok(LocalTxProver::new(&spend_path, &output_path));
-                }
-                // Parameters not found on disk — download them. No wallet
-                // handle reaches here, so the download goes direct.
-                let route =
-                    crate::net::http::Route::new(0, "", std::time::Duration::from_secs(300))?;
-                crate::api::sapling::download_sapling_params_over(&route).await?;
+                // Never downloaded here: no wallet handle reaches this far,
+                // so a download would bypass the wallet's transport. The
+                // callers fetch them first, with ensure_sapling_params.
+                anyhow::ensure!(
+                    spend_path.exists() && output_path.exists(),
+                    "the Sapling parameters are not downloaded"
+                );
                 Ok(LocalTxProver::new(&spend_path, &output_path))
             }
         })
@@ -2177,15 +2211,9 @@ pub(crate) mod tests {
             (recipient_address(&regtest()), PAID)
         }
 
-        /// A payment without a Sapling spend or output does not need the
-        /// Sapling parameters, and is extracted without their verifying
-        /// keys; one with a Sapling output needs them.
-        #[test]
-        fn only_a_sapling_payment_needs_the_sapling_parameters() {
-            let package = transparent_package();
-            assert!(!has_sapling(&Pczt::parse(&package.pczt).unwrap()));
-            signed_tx(&package);
-
+        /// A transparent coin paid to a Sapling address: a package whose
+        /// only Sapling part is an output.
+        pub(crate) fn sapling_output_package() -> PcztPackage {
             let n = regtest();
             let sapling = sapling_crypto::zip32::ExtendedSpendingKey::master(&[3u8; 32])
                 .unwrap()
@@ -2199,12 +2227,36 @@ pub(crate) mod tests {
             };
             let plan = transparent_plan_for(&n, 300, vec![recipient]);
             let m = material(&n, true);
-            let package =
-                assemble_pczt(&n, 300, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA)
-                    .unwrap();
-            let pczt = Pczt::parse(&package.pczt).unwrap();
+            assemble_pczt(&n, 300, plan, &m, None, None, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA).unwrap()
+        }
+
+        /// A payment without a Sapling spend or output does not need the
+        /// Sapling parameters, and is extracted without their verifying
+        /// keys; one with a Sapling output needs them.
+        #[test]
+        fn only_a_sapling_payment_needs_the_sapling_parameters() {
+            let package = transparent_package();
+            assert!(!has_sapling(&Pczt::parse(&package.pczt).unwrap()));
+            signed_tx(&package);
+
+            let pczt = Pczt::parse(&sapling_output_package().pczt).unwrap();
             assert!(pczt.sapling().spends().is_empty());
             assert!(has_sapling(&pczt));
+        }
+
+        /// The parameters are fetched only for a payment with Sapling, and
+        /// only when they are not on disk. The Nym route fails every
+        /// request, so a payment that succeeds over it fetched nothing.
+        #[tokio::test]
+        async fn the_sapling_parameters_are_fetched_only_when_needed() {
+            let nym = crate::net::http::Route::Nym;
+            let transparent = Pczt::parse(&transparent_package().pczt).unwrap();
+            ensure_sapling_params(&nym, &transparent).await.unwrap();
+
+            let sapling = Pczt::parse(&sapling_output_package().pczt).unwrap();
+            let on_disk = crate::api::sapling::check_sapling_params().downloaded;
+            let fetched = ensure_sapling_params(&nym, &sapling).await;
+            assert_eq!(fetched.is_ok(), on_disk, "{fetched:?}");
         }
 
         /// That payment signed and extracted, as a node would serve it.

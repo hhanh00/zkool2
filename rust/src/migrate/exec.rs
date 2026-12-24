@@ -161,6 +161,7 @@ async fn broadcast(
     let fee = crate::pay::TxPlan::from_package(&network, &pczt)
         .map(|p| p.fee)
         .unwrap_or(0);
+    crate::pay::plan::ensure_sapling_params_for(c, &pczt).await?;
     let pczt = sign(&network, &mut *connection, account, pczt, &()).await?;
     // The step runs outside the sync session: the lock goes through the
     // sync driver, after the post.

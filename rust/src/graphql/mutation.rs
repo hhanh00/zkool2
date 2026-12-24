@@ -428,6 +428,7 @@ impl Mutation {
         let pczt = prepare_tx(id_account, payment, coin).await?;
         let mut connection = coin.get_connection().await?;
         let network = coin.network();
+        crate::pay::plan::ensure_sapling_params_for(coin, &pczt).await?;
         let signed_pczt =
             crate::pay::sign::sign(&network, &mut connection, id_account as u32, pczt, &()).await?;
         let txid = crate::api::pay::broadcast(&signed_pczt, id_account as u32, coin).await?;

@@ -87,12 +87,10 @@ pub fn check_sapling_params() -> SaplingParamsStatus {
 /// and this is a no-op.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn download_sapling_params(c: &Coin) -> Result<()> {
-    download_sapling_params_over(&c.route(std::time::Duration::from_secs(300))?).await.context("Cannot download the Sapling parameters")
+    download_sapling_params_over(&c.route(crate::pay::plan::SAPLING_PARAMS_TIMEOUT)?).await.context("Cannot download the Sapling parameters")
 }
 
-/// Downloads the parameters over `route`. The wallet passes its selected
-/// transport; `get_sapling_prover` has no wallet handle in scope and
-/// downloads direct, the parameters being a public, fixed artifact.
+/// Downloads the parameters over `route`, the wallet's selected transport.
 #[cfg_attr(feature = "flutter", frb(ignore))]
 pub async fn download_sapling_params_over(route: &crate::net::http::Route) -> Result<()> {
     #[cfg(feature = "bundled-sapling-params")]
