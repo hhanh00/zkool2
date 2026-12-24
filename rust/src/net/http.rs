@@ -35,6 +35,8 @@ pub struct StreamHttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
     pub content_type: Option<String>,
+    /// The `Content-Range` of a ranged response.
+    pub content_range: Option<String>,
 }
 
 /// Gives a stream the wallet opens itself the connection metadata Hyper's
@@ -93,8 +95,14 @@ pub async fn tor_request(
         let stream = tor.isolated_client().connect((host.as_str(), port)).await?;
         Ok::<_, anyhow::Error>(stream)
     };
-    request_over("Tor", open, method, url, body, headers, timeout, max_response_bytes).await
+    request_over("Tor", open, method, url, body, headers, timeout, timeout, max_response_bytes).await
 }
+
+/// How long a Nym response body may go without data before the request is
+/// given up: a mixnet stream can stall for good, and a shorter wait lets the
+/// next try start sooner (#1790).
+#[cfg(feature = "nym")]
+const NYM_BODY_IDLE: Duration = Duration::from_secs(60);
 
 /// Performs a regular HTTP(S) request through the Nym mixnet.
 ///
@@ -102,7 +110,8 @@ pub async fn tor_request(
 /// request opens a fresh TCP stream, but every stream goes through the one
 /// shared mixnet tunnel: unlike Tor circuits, Nym requests are not isolated
 /// from each other or from the server connection. DNS is resolved over the
-/// mixnet, and the deadline applies as it does for Tor.
+/// mixnet. The deadline applies as it does for Tor, except that a body
+/// without data for [`NYM_BODY_IDLE`] fails sooner.
 #[cfg(feature = "nym")]
 pub async fn nym_request(
     method: Method,
@@ -113,7 +122,8 @@ pub async fn nym_request(
     max_response_bytes: usize,
 ) -> Result<StreamHttpResponse> {
     let open = |host: String, port: u16| async move { crate::net::nym::nym_connect(&host, port).await };
-    request_over("Nym", open, method, url, body, headers, timeout, max_response_bytes).await
+    let idle = timeout.min(NYM_BODY_IDLE);
+    request_over("Nym", open, method, url, body, headers, timeout, idle, max_response_bytes).await
 }
 
 /// Without the `nym` feature, a Nym request fails before it is sent.
@@ -131,7 +141,7 @@ pub async fn nym_request(
 
 /// One HTTP(S) request over streams from `open`, which connects to a host
 /// and port. TLS runs on top against the host name. `timeout` covers getting
-/// the response headers, then each body frame; a body over
+/// the response headers and `idle` each body frame; a body over
 /// `max_response_bytes` is not read to its end. `network` names the
 /// transport in errors.
 #[allow(clippy::too_many_arguments)]
@@ -143,6 +153,7 @@ async fn request_over<F, Fut, S>(
     body: Vec<u8>,
     headers: &[(String, String)],
     timeout: Duration,
+    idle: Duration,
     max_response_bytes: usize,
 ) -> Result<StreamHttpResponse>
 where
@@ -187,11 +198,15 @@ where
         .await
         .map_err(|_| anyhow!("{network} HTTP request timed out"))??;
     let status = response.status().as_u16();
-    let content_type = response
-        .headers()
-        .get(hyper::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let header = |name| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let content_type = header(hyper::header::CONTENT_TYPE);
+    let content_range = header(hyper::header::CONTENT_RANGE);
     if response
         .headers()
         .get(hyper::header::CONTENT_LENGTH)
@@ -203,7 +218,7 @@ where
     }
     let mut response_body = response.into_body();
     let mut response_bytes = Vec::new();
-    while let Some(frame) = tokio::time::timeout(timeout, response_body.frame())
+    while let Some(frame) = tokio::time::timeout(idle, response_body.frame())
         .await
         .map_err(|_| anyhow!("{network} HTTP response body timed out"))?
     {
@@ -219,6 +234,7 @@ where
         status,
         body: response_bytes,
         content_type,
+        content_range,
     })
 }
 
@@ -327,10 +343,14 @@ impl Route {
 
     /// One GET; a response outside 2xx is a failure, as `error_for_status`
     /// makes it on the reqwest route.
-    async fn get_once(&self, url: &str) -> Result<HttpResponse> {
+    async fn get_once(&self, url: &str, headers: &[(String, String)]) -> Result<HttpResponse> {
         match self {
             Self::Direct(client) => {
-                let response = client.get(url).send().await?.error_for_status()?;
+                let mut request = client.get(url);
+                for (name, value) in headers {
+                    request = request.header(name, value);
+                }
+                let response = request.send().await?.error_for_status()?;
                 let status = response.status();
                 let headers = response.headers().clone();
                 let body = response.bytes().await?;
@@ -353,6 +373,7 @@ impl Route {
                     Method::GET,
                     url,
                     Vec::new(),
+                    headers,
                     *timeout,
                     *max_response_bytes,
                 )
@@ -361,13 +382,16 @@ impl Route {
                 if !status.is_success() {
                     return Err(anyhow!("HTTP status {status}"));
                 }
-                let mut headers = reqwest::header::HeaderMap::new();
+                let mut response_headers = reqwest::header::HeaderMap::new();
                 if let Some(content_type) = response.content_type {
-                    headers.insert(reqwest::header::CONTENT_TYPE, content_type.parse()?);
+                    response_headers.insert(reqwest::header::CONTENT_TYPE, content_type.parse()?);
+                }
+                if let Some(content_range) = response.content_range {
+                    response_headers.insert(reqwest::header::CONTENT_RANGE, content_range.parse()?);
                 }
                 Ok(HttpResponse {
                     status,
-                    headers,
+                    headers: response_headers,
                     body: Bytes::from(response.body),
                 })
             }
@@ -410,6 +434,7 @@ impl Route {
                     method,
                     url,
                     body,
+                    &[],
                     *timeout,
                     limit,
                 )
@@ -420,19 +445,20 @@ impl Route {
     }
 }
 
-/// One request of the Tor route (`tor`) or the Nym route, with no headers.
+/// One request of the Tor route (`tor`) or the Nym route.
 async fn stream_request(
     tor: bool,
     method: Method,
     url: &str,
     body: Vec<u8>,
+    headers: &[(String, String)],
     timeout: Duration,
     max_response_bytes: usize,
 ) -> Result<StreamHttpResponse> {
     if tor {
-        tor_request(method, url, body, &[], timeout, max_response_bytes).await
+        tor_request(method, url, body, headers, timeout, max_response_bytes).await
     } else {
-        nym_request(method, url, body, &[], timeout, max_response_bytes).await
+        nym_request(method, url, body, headers, timeout, max_response_bytes).await
     }
 }
 
@@ -499,12 +525,22 @@ pub async fn http_get<S: AsRef<str>>(
     urls: &[S],
     policy: RetryPolicy,
 ) -> Result<HttpResponse> {
+    http_get_with_headers(route, urls, &[], policy).await
+}
+
+/// [`http_get`] with request headers, such as a `Range`.
+pub async fn http_get_with_headers<S: AsRef<str>>(
+    route: &Route,
+    urls: &[S],
+    headers: &[(String, String)],
+    policy: RetryPolicy,
+) -> Result<HttpResponse> {
     if urls.is_empty() {
         return Err(anyhow!("GET requires at least one URL"));
     }
     #[cfg(not(feature = "nym"))]
     if matches!(route, Route::Nym { .. }) {
-        return route.get_once(urls[0].as_ref()).await;
+        return route.get_once(urls[0].as_ref(), headers).await;
     }
     let start = if policy.randomize_first {
         rand::rng().random_range(0..urls.len())
@@ -520,7 +556,7 @@ pub async fn http_get<S: AsRef<str>>(
                 .mul_f64(policy.rate.powi((attempt - 1) as i32)),
         )
         .await;
-        match route.get_once(url).await {
+        match route.get_once(url, headers).await {
             Ok(response) => return Ok(response),
             Err(e) => last_err = Some(anyhow!("GET {url}: {e}")),
         }
