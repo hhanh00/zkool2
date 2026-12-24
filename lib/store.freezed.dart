@@ -31,6 +31,9 @@ mixin _$SyncState {
   /// How long the current backoff wait is, for the page to show.
   int get retryInSeconds;
 
+  /// The transparent addresses are being looked up through Transparent PIR.
+  bool get transparent;
+
   /// Create a copy of SyncState
   /// with the given fields replaced by the non-null parameter values.
   @JsonKey(includeFromJson: false, includeToJson: false)
@@ -58,7 +61,9 @@ mixin _$SyncState {
             (identical(other.attempt, _this.attempt) ||
                 other.attempt == _this.attempt) &&
             (identical(other.retryInSeconds, _this.retryInSeconds) ||
-                other.retryInSeconds == _this.retryInSeconds));
+                other.retryInSeconds == _this.retryInSeconds) &&
+            (identical(other.transparent, _this.transparent) ||
+                other.transparent == _this.transparent));
   }
 
   @override
@@ -74,13 +79,14 @@ mixin _$SyncState {
         _this.cancelling,
         _this.kind,
         _this.attempt,
-        _this.retryInSeconds);
+        _this.retryInSeconds,
+        _this.transparent);
   }
 
   @override
   String toString() {
     final _this = this as SyncState;
-    return 'SyncState(start: ${_this.start}, end: ${_this.end}, height: ${_this.height}, time: ${_this.time}, accounts: ${_this.accounts}, cancelling: ${_this.cancelling}, kind: ${_this.kind}, attempt: ${_this.attempt}, retryInSeconds: ${_this.retryInSeconds})';
+    return 'SyncState(start: ${_this.start}, end: ${_this.end}, height: ${_this.height}, time: ${_this.time}, accounts: ${_this.accounts}, cancelling: ${_this.cancelling}, kind: ${_this.kind}, attempt: ${_this.attempt}, retryInSeconds: ${_this.retryInSeconds}, transparent: ${_this.transparent})';
   }
 }
 
@@ -98,7 +104,8 @@ abstract mixin class $SyncStateCopyWith<$Res> {
       bool cancelling,
       SyncKind? kind,
       int attempt,
-      int retryInSeconds});
+      int retryInSeconds,
+      bool transparent});
 }
 
 /// @nodoc
@@ -122,6 +129,7 @@ class _$SyncStateCopyWithImpl<$Res> implements $SyncStateCopyWith<$Res> {
     Object? kind = freezed,
     Object? attempt = null,
     Object? retryInSeconds = null,
+    Object? transparent = null,
   }) {
     return _then(SyncState(
       start: null == start
@@ -160,6 +168,10 @@ class _$SyncStateCopyWithImpl<$Res> implements $SyncStateCopyWith<$Res> {
           ? _self.retryInSeconds
           : retryInSeconds // ignore: cast_nullable_to_non_nullable
               as int,
+      transparent: null == transparent
+          ? _self.transparent
+          : transparent // ignore: cast_nullable_to_non_nullable
+              as bool,
     ));
   }
 }
@@ -264,7 +276,8 @@ extension SyncStatePatterns on SyncState {
             bool cancelling,
             SyncKind? kind,
             int attempt,
-            int retryInSeconds)?
+            int retryInSeconds,
+            bool transparent)?
         $default, {
     required TResult orElse(),
   }) {
@@ -280,7 +293,8 @@ extension SyncStatePatterns on SyncState {
             _that.cancelling,
             _that.kind,
             _that.attempt,
-            _that.retryInSeconds);
+            _that.retryInSeconds,
+            _that.transparent);
       case _:
         return orElse();
     }
@@ -310,7 +324,8 @@ extension SyncStatePatterns on SyncState {
             bool cancelling,
             SyncKind? kind,
             int attempt,
-            int retryInSeconds)
+            int retryInSeconds,
+            bool transparent)
         $default,
   ) {
     final _that = this;
@@ -325,7 +340,8 @@ extension SyncStatePatterns on SyncState {
             _that.cancelling,
             _that.kind,
             _that.attempt,
-            _that.retryInSeconds);
+            _that.retryInSeconds,
+            _that.transparent);
     }
   }
 
@@ -352,7 +368,8 @@ extension SyncStatePatterns on SyncState {
             bool cancelling,
             SyncKind? kind,
             int attempt,
-            int retryInSeconds)?
+            int retryInSeconds,
+            bool transparent)?
         $default,
   ) {
     final _that = this;
@@ -367,7 +384,8 @@ extension SyncStatePatterns on SyncState {
             _that.cancelling,
             _that.kind,
             _that.attempt,
-            _that.retryInSeconds);
+            _that.retryInSeconds,
+            _that.transparent);
       case _:
         return null;
     }
@@ -386,7 +404,8 @@ class _SyncState implements SyncState {
       this.cancelling = false,
       this.kind,
       this.attempt = 0,
-      this.retryInSeconds = 0})
+      this.retryInSeconds = 0,
+      this.transparent = false})
       : _accounts = accounts;
 
   @override
@@ -423,6 +442,11 @@ class _SyncState implements SyncState {
   @JsonKey()
   final int retryInSeconds;
 
+  /// The transparent addresses are being looked up through Transparent PIR.
+  @override
+  @JsonKey()
+  final bool transparent;
+
   /// Create a copy of SyncState
   /// with the given fields replaced by the non-null parameter values.
   @override
@@ -446,7 +470,9 @@ class _SyncState implements SyncState {
             (identical(other.kind, kind) || other.kind == kind) &&
             (identical(other.attempt, attempt) || other.attempt == attempt) &&
             (identical(other.retryInSeconds, retryInSeconds) ||
-                other.retryInSeconds == retryInSeconds));
+                other.retryInSeconds == retryInSeconds) &&
+            (identical(other.transparent, transparent) ||
+                other.transparent == transparent));
   }
 
   @override
@@ -461,12 +487,13 @@ class _SyncState implements SyncState {
         cancelling,
         kind,
         attempt,
-        retryInSeconds);
+        retryInSeconds,
+        transparent);
   }
 
   @override
   String toString() {
-    return 'SyncState(start: $start, end: $end, height: $height, time: $time, accounts: $accounts, cancelling: $cancelling, kind: $kind, attempt: $attempt, retryInSeconds: $retryInSeconds)';
+    return 'SyncState(start: $start, end: $end, height: $height, time: $time, accounts: $accounts, cancelling: $cancelling, kind: $kind, attempt: $attempt, retryInSeconds: $retryInSeconds, transparent: $transparent)';
   }
 }
 
@@ -487,7 +514,8 @@ abstract mixin class _$SyncStateCopyWith<$Res>
       bool cancelling,
       SyncKind? kind,
       int attempt,
-      int retryInSeconds});
+      int retryInSeconds,
+      bool transparent});
 }
 
 /// @nodoc
@@ -511,6 +539,7 @@ class __$SyncStateCopyWithImpl<$Res> implements _$SyncStateCopyWith<$Res> {
     Object? kind = freezed,
     Object? attempt = null,
     Object? retryInSeconds = null,
+    Object? transparent = null,
   }) {
     return _then(_SyncState(
       start: null == start
@@ -549,6 +578,10 @@ class __$SyncStateCopyWithImpl<$Res> implements _$SyncStateCopyWith<$Res> {
           ? _self.retryInSeconds
           : retryInSeconds // ignore: cast_nullable_to_non_nullable
               as int,
+      transparent: null == transparent
+          ? _self.transparent
+          : transparent // ignore: cast_nullable_to_non_nullable
+              as bool,
     ));
   }
 }
@@ -560,6 +593,9 @@ mixin _$SyncProgressAccount {
   int get end;
   int get height;
   int get time;
+
+  /// The transparent addresses are being looked up through Transparent PIR.
+  bool get transparent;
 
   /// Create a copy of SyncProgressAccount
   /// with the given fields replaced by the non-null parameter values.
@@ -582,20 +618,22 @@ mixin _$SyncProgressAccount {
             (identical(other.end, _this.end) || other.end == _this.end) &&
             (identical(other.height, _this.height) ||
                 other.height == _this.height) &&
-            (identical(other.time, _this.time) || other.time == _this.time));
+            (identical(other.time, _this.time) || other.time == _this.time) &&
+            (identical(other.transparent, _this.transparent) ||
+                other.transparent == _this.transparent));
   }
 
   @override
   int get hashCode {
     final _this = this as SyncProgressAccount;
     return Object.hash(runtimeType, _this.account, _this.start, _this.end,
-        _this.height, _this.time);
+        _this.height, _this.time, _this.transparent);
   }
 
   @override
   String toString() {
     final _this = this as SyncProgressAccount;
-    return 'SyncProgressAccount(account: ${_this.account}, start: ${_this.start}, end: ${_this.end}, height: ${_this.height}, time: ${_this.time})';
+    return 'SyncProgressAccount(account: ${_this.account}, start: ${_this.start}, end: ${_this.end}, height: ${_this.height}, time: ${_this.time}, transparent: ${_this.transparent})';
   }
 }
 
@@ -605,7 +643,13 @@ abstract mixin class $SyncProgressAccountCopyWith<$Res> {
           SyncProgressAccount value, $Res Function(SyncProgressAccount) _then) =
       _$SyncProgressAccountCopyWithImpl;
   @useResult
-  $Res call({Account account, int start, int end, int height, int time});
+  $Res call(
+      {Account account,
+      int start,
+      int end,
+      int height,
+      int time,
+      bool transparent});
 
   $AccountCopyWith<$Res> get account;
 }
@@ -628,6 +672,7 @@ class _$SyncProgressAccountCopyWithImpl<$Res>
     Object? end = null,
     Object? height = null,
     Object? time = null,
+    Object? transparent = null,
   }) {
     return _then(SyncProgressAccount(
       account: null == account
@@ -650,6 +695,10 @@ class _$SyncProgressAccountCopyWithImpl<$Res>
           ? _self.time
           : time // ignore: cast_nullable_to_non_nullable
               as int,
+      transparent: null == transparent
+          ? _self.transparent
+          : transparent // ignore: cast_nullable_to_non_nullable
+              as bool,
     ));
   }
 
@@ -755,15 +804,16 @@ extension SyncProgressAccountPatterns on SyncProgressAccount {
 
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>(
-    TResult Function(Account account, int start, int end, int height, int time)?
+    TResult Function(Account account, int start, int end, int height, int time,
+            bool transparent)?
         $default, {
     required TResult orElse(),
   }) {
     final _that = this;
     switch (_that) {
       case _SyncProgressAccount() when $default != null:
-        return $default(
-            _that.account, _that.start, _that.end, _that.height, _that.time);
+        return $default(_that.account, _that.start, _that.end, _that.height,
+            _that.time, _that.transparent);
       case _:
         return orElse();
     }
@@ -784,14 +834,15 @@ extension SyncProgressAccountPatterns on SyncProgressAccount {
 
   @optionalTypeArgs
   TResult when<TResult extends Object?>(
-    TResult Function(Account account, int start, int end, int height, int time)
+    TResult Function(Account account, int start, int end, int height, int time,
+            bool transparent)
         $default,
   ) {
     final _that = this;
     switch (_that) {
       case _SyncProgressAccount():
-        return $default(
-            _that.account, _that.start, _that.end, _that.height, _that.time);
+        return $default(_that.account, _that.start, _that.end, _that.height,
+            _that.time, _that.transparent);
     }
   }
 
@@ -809,15 +860,15 @@ extension SyncProgressAccountPatterns on SyncProgressAccount {
 
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>(
-    TResult? Function(
-            Account account, int start, int end, int height, int time)?
+    TResult? Function(Account account, int start, int end, int height, int time,
+            bool transparent)?
         $default,
   ) {
     final _that = this;
     switch (_that) {
       case _SyncProgressAccount() when $default != null:
-        return $default(
-            _that.account, _that.start, _that.end, _that.height, _that.time);
+        return $default(_that.account, _that.start, _that.end, _that.height,
+            _that.time, _that.transparent);
       case _:
         return null;
     }
@@ -832,7 +883,8 @@ class _SyncProgressAccount extends SyncProgressAccount {
       required this.start,
       required this.end,
       required this.height,
-      required this.time})
+      required this.time,
+      this.transparent = false})
       : super._();
 
   @override
@@ -845,6 +897,11 @@ class _SyncProgressAccount extends SyncProgressAccount {
   final int height;
   @override
   final int time;
+
+  /// The transparent addresses are being looked up through Transparent PIR.
+  @override
+  @JsonKey()
+  final bool transparent;
 
   /// Create a copy of SyncProgressAccount
   /// with the given fields replaced by the non-null parameter values.
@@ -864,17 +921,20 @@ class _SyncProgressAccount extends SyncProgressAccount {
             (identical(other.start, start) || other.start == start) &&
             (identical(other.end, end) || other.end == end) &&
             (identical(other.height, height) || other.height == height) &&
-            (identical(other.time, time) || other.time == time));
+            (identical(other.time, time) || other.time == time) &&
+            (identical(other.transparent, transparent) ||
+                other.transparent == transparent));
   }
 
   @override
   int get hashCode {
-    return Object.hash(runtimeType, account, start, end, height, time);
+    return Object.hash(
+        runtimeType, account, start, end, height, time, transparent);
   }
 
   @override
   String toString() {
-    return 'SyncProgressAccount(account: $account, start: $start, end: $end, height: $height, time: $time)';
+    return 'SyncProgressAccount(account: $account, start: $start, end: $end, height: $height, time: $time, transparent: $transparent)';
   }
 }
 
@@ -886,7 +946,13 @@ abstract mixin class _$SyncProgressAccountCopyWith<$Res>
       __$SyncProgressAccountCopyWithImpl;
   @override
   @useResult
-  $Res call({Account account, int start, int end, int height, int time});
+  $Res call(
+      {Account account,
+      int start,
+      int end,
+      int height,
+      int time,
+      bool transparent});
 
   @override
   $AccountCopyWith<$Res> get account;
@@ -910,6 +976,7 @@ class __$SyncProgressAccountCopyWithImpl<$Res>
     Object? end = null,
     Object? height = null,
     Object? time = null,
+    Object? transparent = null,
   }) {
     return _then(_SyncProgressAccount(
       account: null == account
@@ -932,6 +999,10 @@ class __$SyncProgressAccountCopyWithImpl<$Res>
           ? _self.time
           : time // ignore: cast_nullable_to_non_nullable
               as int,
+      transparent: null == transparent
+          ? _self.transparent
+          : transparent // ignore: cast_nullable_to_non_nullable
+              as bool,
     ));
   }
 

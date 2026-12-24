@@ -42,9 +42,11 @@ use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
 
 use crate::{api::coin::Network, lwd::CompactOrchardAction, net::http::Route, Client};
 
-/// The server used when the wallet names none. The client adds the
-/// `/enhance/v1` part itself.
-pub const DEFAULT_SERVER: &str = "https://wallet-pir.valargroup.dev";
+/// The server used when the wallet names none, for transaction details and
+/// transparent lookups. The clients add the `/enhance/v1` and
+/// `/transparent/v1` parts themselves. It serves the shard schema the
+/// transparent lookups read (#1788).
+pub const DEFAULT_SERVER: &str = "https://rpc.fastz.cash";
 
 /// The wallet property that holds the server. Absent or empty: the default,
 /// so that a later release can move it.

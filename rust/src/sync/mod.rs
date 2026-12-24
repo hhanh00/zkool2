@@ -7,6 +7,7 @@ use crate::api::coin::{Coin, Network};
 use crate::api::sync::{SyncEvent, SyncOutcome, SyncProgress};
 
 use crate::io::SyncHeight;
+use crate::net::pir::PirMode;
 use crate::Sink;
 use std::collections::HashSet;
 
@@ -23,6 +24,7 @@ pub mod session;
 mod shielded;
 mod sweep;
 mod transparent;
+mod transparent_pir;
 
 use plan::{plan_sync, AccountSyncState, SyncRange};
 use session::{Held, SyncRun};
@@ -175,14 +177,24 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
         .await?;
     }
     let (tx_progress, mut rx_progress) = channel::<SyncProgress>(1);
+    // The steps that report no height, such as the Transparent PIR lookups.
+    let (tx_step, mut rx_step) = channel::<SyncEvent>(1);
     tokio::spawn(async move {
-        while let Some(p) = rx_progress.recv().await {
-            let _ = progress
-                .send(SyncEvent::Progress {
-                    height: p.height,
-                    time: p.time,
-                })
-                .await;
+        loop {
+            let event = tokio::select! {
+                p = rx_progress.recv() => match p {
+                    Some(p) => SyncEvent::Progress {
+                        height: p.height,
+                        time: p.time,
+                    },
+                    None => break,
+                },
+                step = rx_step.recv() => match step {
+                    Some(step) => step,
+                    None => break,
+                },
+            };
+            let _ = progress.send(event).await;
         }
     });
 
@@ -206,8 +218,17 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
 
         for range in &plan {
             if let ShieldedEnd::Rewound { detected_at } =
-                run_range(&mut connection, range, params, &tx_progress, run, c, &mut server_headers)
-                    .await?
+                run_range(
+                    &mut connection,
+                    range,
+                    params,
+                    &tx_progress,
+                    &tx_step,
+                    run,
+                    c,
+                    &mut server_headers,
+                )
+                .await?
             {
                 check_reorg_progress(last_reorg, detected_at)?;
                 info!("reorg detected at {detected_at}; planning again from the rewound heights");
@@ -226,12 +247,15 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
 
 /// Scan one range for its accounts: the continuity check, transparent,
 /// then shielded, then the block times of the transactions found, then the
-/// detail pass.
+/// detail pass. With Private details on, the transparent scan goes through
+/// Transparent PIR and comes after the shielded one.
+#[allow(clippy::too_many_arguments)]
 async fn run_range(
     connection: &mut SqliteConnection,
     range: &SyncRange,
     params: &SyncParams,
     tx_progress: &Sender<SyncProgress>,
+    tx_step: &Sender<SyncEvent>,
     run: &SyncRun<'_>,
     c: &Coin,
     server_headers: &mut continuity::ServerHeaders,
@@ -271,18 +295,21 @@ async fn run_range(
     }
     let end_header = server_headers.get(&mut *client, &network, range.end).await?;
 
+    let pir = PirMode::load(&network, connection).await?;
     run.check_cancelled()?;
-    transparent_sync(
-        &network,
-        connection,
-        &mut client,
-        &c.url,
-        &account_ids,
-        range.start,
-        range.end,
-        run.cancellation(),
-    )
-    .await?;
+    if pir == PirMode::Off {
+        transparent_sync(
+            &network,
+            connection,
+            &mut client,
+            &c.url,
+            &account_ids,
+            range.start,
+            range.end,
+            run.cancellation(),
+        )
+        .await?;
+    }
     continuity::record_range_end(connection, &account_ids, &end_header).await?;
 
     // Over the mixnet, download blocks in small chunks so each
@@ -319,6 +346,41 @@ async fn run_range(
         // The rewind trimmed the fork from every table, transparent ones
         // included; the next plan scans it again.
         return Ok(end);
+    }
+
+    if pir != PirMode::Off {
+        run.check_cancelled()?;
+        let _ = tx_step.send(SyncEvent::Transparent).await;
+        let tip = server_headers.get(&mut *client, &network, params.current_height).await?;
+        let private = transparent_pir::transparent_pir_sync(
+            c,
+            connection,
+            &account_ids,
+            &end_header,
+            &tip,
+            run.cancellation(),
+        )
+        .await;
+        match private {
+            Ok(()) => {}
+            Err(e) if run.was_cancelled() => return Err(e),
+            // A public lookup of what a private one could not give.
+            Err(e) if pir == PirMode::WhenPossible => {
+                info!("transparent PIR failed, looking addresses up publicly: {e:#}");
+                transparent_sync(
+                    &network,
+                    connection,
+                    &mut client,
+                    &c.url,
+                    &account_ids,
+                    range.start,
+                    range.end,
+                    run.cancellation(),
+                )
+                .await?;
+            }
+            Err(e) => return Err(e.context("Cannot look up transparent addresses privately")),
+        }
     }
 
     debug!("heights_without_time");

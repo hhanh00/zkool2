@@ -9085,6 +9085,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           time: dco_decode_u_32(raw[2]),
         );
       case 1:
+        return SyncEvent_Transparent();
+      case 2:
         return SyncEvent_Finished(
           outcome: dco_decode_box_autoadd_sync_outcome(raw[1]),
         );
@@ -11716,6 +11718,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_time = sse_decode_u_32(deserializer);
         return SyncEvent_Progress(height: var_height, time: var_time);
       case 1:
+        return SyncEvent_Transparent();
+      case 2:
         var var_outcome = sse_decode_box_autoadd_sync_outcome(deserializer);
         return SyncEvent_Finished(outcome: var_outcome);
       default:
@@ -14066,8 +14070,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(0, serializer);
         sse_encode_u_32(height, serializer);
         sse_encode_u_32(time, serializer);
-      case SyncEvent_Finished(outcome: final outcome):
+      case SyncEvent_Transparent():
         sse_encode_i_32(1, serializer);
+      case SyncEvent_Finished(outcome: final outcome):
+        sse_encode_i_32(2, serializer);
         sse_encode_box_autoadd_sync_outcome(outcome, serializer);
     }
   }

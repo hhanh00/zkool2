@@ -210,7 +210,7 @@ final class SyncStateAccountProvider
   }
 }
 
-String _$syncStateAccountHash() => r'97e16ab0b1711d118ed3564141cfec06ce0d0250';
+String _$syncStateAccountHash() => r'16bc56112babf97bb2b93e712049aa88411c1ec0';
 
 final class SyncStateAccountFamily extends $Family
     with
@@ -943,7 +943,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'37c045b44f3b0c365f412925e2488640d0d841e5';
+    r'bf3e2f401188d60c99da7b3255483fdf1334d75c';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();

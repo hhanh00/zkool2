@@ -564,16 +564,20 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
     final explanation = switch (details.mode) {
-      PirMode.off => "Your server is asked for each transaction by its id, so it can tell which ones are yours.",
-      PirMode.whenPossible => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-          "Those that can't be, such as Sapling and Orchard payments, are requested from your server by id.",
-      PirMode.always => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-          "Those that can't be, such as Sapling and Orchard payments, stay without details until you fetch them yourself.",
+      PirMode.off => "The server is asked for each transaction by its id, and for the history of each "
+          "transparent address, so it can tell which ones are yours.",
+      PirMode.whenPossible => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
+          "up without revealing which ones are yours. What can't be, such as the details of Sapling and Orchard "
+          "payments, is requested from the server by id or by address.",
+      PirMode.always => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
+          "up without revealing which ones are yours. Transactions that can't be, such as Sapling and Orchard "
+          "payments, stay without details until you fetch them yourself, and a sync whose transparent lookup "
+          "fails stops with an error.",
     };
     return [
       Tooltip(
         key: _detailsKey,
-        message: "How the wallet fetches the memo, recipient and fee of your transactions",
+        message: "How the wallet fetches the memo, recipient and fee of your transactions, and the history of your transparent addresses",
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
@@ -610,7 +614,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
             name: "private_details_server",
             decoration: const InputDecoration(
               labelText: "Private details server",
-              hintText: "https://wallet-pir.valargroup.dev",
+              hintText: "https://rpc.fastz.cash",
               // The hint is the server in use when the field is empty.
               floatingLabelBehavior: FloatingLabelBehavior.always,
             ),

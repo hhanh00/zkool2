@@ -13829,6 +13829,9 @@ impl SseDecode for crate::api::sync::SyncEvent {
                 };
             }
             1 => {
+                return crate::api::sync::SyncEvent::Transparent;
+            }
+            2 => {
                 let mut var_outcome = <crate::api::sync::SyncOutcome>::sse_decode(deserializer);
                 return crate::api::sync::SyncEvent::Finished {
                     outcome: var_outcome,
@@ -16380,8 +16383,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::sync::SyncEvent {
                 time.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::sync::SyncEvent::Transparent => [1.into_dart()].into_dart(),
             crate::api::sync::SyncEvent::Finished { outcome } => {
-                [1.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
+                [2.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -18588,8 +18592,11 @@ impl SseEncode for crate::api::sync::SyncEvent {
                 <u32>::sse_encode(height, serializer);
                 <u32>::sse_encode(time, serializer);
             }
-            crate::api::sync::SyncEvent::Finished { outcome } => {
+            crate::api::sync::SyncEvent::Transparent => {
                 <i32>::sse_encode(1, serializer);
+            }
+            crate::api::sync::SyncEvent::Finished { outcome } => {
+                <i32>::sse_encode(2, serializer);
                 <crate::api::sync::SyncOutcome>::sse_encode(outcome, serializer);
             }
             _ => {

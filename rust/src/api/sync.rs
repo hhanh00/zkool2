@@ -138,6 +138,9 @@ pub enum SyncOutcome {
 #[derive(Clone, Debug)]
 pub enum SyncEvent {
     Progress { height: u32, time: u32 },
+    /// The transparent addresses are being looked up through Transparent
+    /// PIR, after the shielded scan of the range.
+    Transparent,
     Finished { outcome: SyncOutcome },
 }
 

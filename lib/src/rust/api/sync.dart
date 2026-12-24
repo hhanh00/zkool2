@@ -89,6 +89,10 @@ sealed class SyncEvent with _$SyncEvent {
     required int height,
     required int time,
   }) = SyncEvent_Progress;
+
+  /// The transparent addresses are being looked up through Transparent
+  /// PIR, after the shielded scan of the range.
+  const factory SyncEvent.transparent() = SyncEvent_Transparent;
   const factory SyncEvent.finished({
     required SyncOutcome outcome,
   }) = SyncEvent_Finished;

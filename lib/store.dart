@@ -108,6 +108,8 @@ sealed class SyncState with _$SyncState {
     @Default(0) int attempt,
     /// How long the current backoff wait is, for the page to show.
     @Default(0) int retryInSeconds,
+    /// The transparent addresses are being looked up through Transparent PIR.
+    @Default(false) bool transparent,
   }) = _SyncState;
 }
 
@@ -128,6 +130,7 @@ class SyncStateAccount extends _$SyncStateAccount {
         end: ss.end,
         height: max(ss.height, account.height),
         time: max(ss.time, account.time),
+        transparent: ss.transparent,
       );
     } else {
       return SyncProgressAccount(
@@ -155,6 +158,8 @@ sealed class SyncProgressAccount with _$SyncProgressAccount {
     required int end,
     required int height,
     required int time,
+    /// The transparent addresses are being looked up through Transparent PIR.
+    @Default(false) bool transparent,
   }) = _SyncProgressAccount;
 
   double progress() => (height - start) / (end - start);
@@ -240,7 +245,9 @@ class HeroProgressWidget extends StatelessWidget {
         TextSpan(
           children: [
             TextSpan(text: "${status.height}", style: t.bodyLarge!.merge(style)),
-            if (status.end - status.height > 0)
+            if (status.transparent)
+              TextSpan(text: " Transparent", style: t.labelSmall)
+            else if (status.end - status.height > 0)
               TextSpan(
                 text: " tip-${status.end - status.height}",
                 style: t.labelSmall,
@@ -958,7 +965,12 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
   }
 
   void update(int height, int time) {
-    state = state.copyWith(height: height, time: time);
+    state = state.copyWith(height: height, time: time, transparent: false);
+  }
+
+  /// The Transparent PIR lookups of a range started; the next height ends them.
+  void transparent() {
+    state = state.copyWith(transparent: true);
   }
 
   void end() {
@@ -1070,6 +1082,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
               case SyncEvent_Progress(:final height, :final time):
                 retryCount = 0;
                 update(height, time);
+              case SyncEvent_Transparent():
+                transparent();
               case SyncEvent_Finished(outcome: final finished):
                 outcome = finished;
             }

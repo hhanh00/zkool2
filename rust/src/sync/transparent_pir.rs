@@ -1,0 +1,383 @@
+//! Transparent scan through Transparent PIR (#1788): the accounts' stored
+//! addresses are looked up without naming them, and what the engine finds
+//! is recorded through the chain log, as the public scan records it.
+//!
+//! The wallet's tables stay the source of truth. The engine's store only
+//! remembers what it already retrieved, so the next pass asks for less; its
+//! events are written again on every pass, which the chain log takes as
+//! repeats.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use anyhow::{bail, Result};
+use sqlx::{Connection as _, SqliteConnection};
+use tokio_util::sync::CancellationToken;
+use tracing::debug;
+use zakura_pir_client::transparent::engine::{
+    Anchor, ScriptEntry, ScriptOrigin, StoredEvent, TableKey, WalletStore as _,
+};
+use zakura_pir_protocol::transparent::events::TransparentEvent;
+use zcash_keys::address::TransparentReceiver;
+use zcash_script::script::Evaluable as _;
+use zcash_transparent::bundle::OutPoint;
+
+use super::chain_log::{self, NoteKey, NoteRow, SpendRow, TransactionRow};
+use super::BlockHeader;
+use crate::account::get_birth_height;
+use crate::api::coin::{Coin, Network};
+use crate::net::pir::server_url;
+use crate::net::transparent_pir::{
+    display_hash, open_store, pass, store_key, Exchange, Pass, WalletChain,
+};
+use crate::pay::plan::get_transparent_receiver;
+
+/// How long one request may take. Setup blobs are megabytes, over Tor too.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The scripts of the accounts' stored addresses, and whose each one is.
+#[derive(Default)]
+pub(crate) struct Scripts {
+    pub entries: Vec<ScriptEntry>,
+    /// By table key: the account and address row of each script.
+    pub owners: HashMap<Vec<u8>, Vec<(u32, u32)>>,
+}
+
+impl Scripts {
+    /// Every stored address of `accounts`, each required from its account's
+    /// birth. Post-quantum addresses are left out.
+    pub async fn load(
+        network: &Network,
+        connection: &mut SqliteConnection,
+        accounts: &[u32],
+    ) -> Result<Self> {
+        let mut required: BTreeMap<Vec<u8>, (TableKey, u64)> = BTreeMap::new();
+        let mut scripts = Self::default();
+        for &account in accounts {
+            let birth = u64::from(get_birth_height(&mut *connection, account).await?);
+            let rows: Vec<(u32, String)> = sqlx::query_as(
+                "SELECT id_taddress, address FROM transparent_address_accounts
+                 WHERE account = ?1 ORDER BY scope, dindex",
+            )
+            .bind(account)
+            .fetch_all(&mut *connection)
+            .await?;
+            for (id_taddress, address) in rows {
+                let TransparentReceiver::Legacy(address) = get_transparent_receiver(network, &address)?
+                else {
+                    continue;
+                };
+                let key = TableKey::try_from(address.script().to_bytes())
+                    .map_err(|error| anyhow::anyhow!("{error}"))?;
+                let bytes = key.as_slice().to_vec();
+                scripts.owners.entry(bytes.clone()).or_default().push((account, id_taddress));
+                // A script two accounts share is required from the earlier birth.
+                let entry = required.entry(bytes).or_insert((key, birth));
+                entry.1 = entry.1.min(birth);
+            }
+        }
+        scripts.entries = required
+            .into_values()
+            .map(|(script, required_from)| ScriptEntry {
+                script,
+                origin: ScriptOrigin::Derived,
+                required_from,
+            })
+            .collect();
+        Ok(scripts)
+    }
+}
+
+/// Look up the transparent history of `accounts` through `range_end`, then
+/// record it and move their transparent checkpoint there. `tip` is the
+/// height the run syncs to, with its header: the chain the engine may rely
+/// on ends there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn transparent_pir_sync(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    accounts: &[u32],
+    range_end: &BlockHeader,
+    tip: &BlockHeader,
+    cancel: CancellationToken,
+) -> Result<()> {
+    let network = c.network();
+    let scripts = Scripts::load(&network, connection, accounts).await?;
+    if !scripts.entries.is_empty() {
+        let events = retrieve(c, connection, accounts, &scripts, range_end, tip, cancel).await?;
+        debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
+        record_events(connection, &scripts, &events, range_end.height).await?;
+    }
+    let mut db_tx = connection.begin().await?;
+    for &account in accounts {
+        chain_log::checkpoint(&mut db_tx, account, 0, range_end.height).await?;
+    }
+    db_tx.commit().await?;
+    Ok(())
+}
+
+/// Passes until the engine has covered every script, on a blocking thread;
+/// returns every event its store holds.
+#[allow(clippy::too_many_arguments)]
+async fn retrieve(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    accounts: &[u32],
+    scripts: &Scripts,
+    range_end: &BlockHeader,
+    tip: &BlockHeader,
+    cancel: CancellationToken,
+) -> Result<Vec<StoredEvent>> {
+    let key = store_key(connection).await?;
+    let server = server_url(connection).await?;
+    let mut known = BTreeMap::new();
+    for &account in accounts {
+        let headers: Vec<(u32, Vec<u8>)> =
+            sqlx::query_as("SELECT height, hash FROM headers WHERE account = ?1 AND height <= ?2")
+                .bind(account)
+                .bind(tip.height)
+                .fetch_all(&mut *connection)
+                .await?;
+        for (height, hash) in headers {
+            known.insert(u64::from(height), display_hash(&hash));
+        }
+    }
+    known.insert(u64::from(range_end.height), display_hash(&range_end.hash));
+    let handle = tokio::runtime::Handle::current();
+    let chain = WalletChain::new(
+        c.network(),
+        c.sync_client().await?,
+        Anchor {
+            height: u64::from(tip.height),
+            hash: display_hash(&tip.hash),
+        },
+        known,
+        handle.clone(),
+        cancel.clone(),
+    );
+    let exchange = Exchange::new(c.route(REQUEST_TIMEOUT)?, &server, handle, cancel.clone());
+    let target = Anchor {
+        height: u64::from(range_end.height),
+        hash: display_hash(&range_end.hash),
+    };
+    let db_path = PathBuf::from(&c.db_filepath);
+    let entries = scripts.entries.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut store = open_store(&db_path, &key)?;
+        loop {
+            if cancel.is_cancelled() {
+                bail!("Sync canceled");
+            }
+            if pass(&mut store, &exchange, &chain, entries.clone(), &target)? == Pass::Complete {
+                break;
+            }
+        }
+        Ok(store.events()?)
+    })
+    .await?
+}
+
+/// Record what the engine found for the accounts' scripts, up to `end`:
+/// the receives first, so a spend finds the note it spends.
+pub(crate) async fn record_events(
+    connection: &mut SqliteConnection,
+    scripts: &Scripts,
+    events: &[StoredEvent],
+    end: u32,
+) -> Result<()> {
+    let mut events: Vec<_> = events
+        .iter()
+        .filter_map(|stored| {
+            let owners = scripts.owners.get(&stored.script)?;
+            let (height, spend) = match &stored.event {
+                TransparentEvent::Receive(receive) => (receive.height, false),
+                TransparentEvent::Spend(spend) => (spend.height, true),
+            };
+            (height <= end).then_some((spend, height, owners, &stored.event))
+        })
+        .collect();
+    events.sort_by_key(|(spend, height, ..)| (*spend, *height));
+
+    let mut db_tx = connection.begin().await?;
+    for (_, _, owners, event) in events {
+        for &(account, id_taddress) in owners {
+            match event {
+                TransparentEvent::Receive(receive) => {
+                    let txid = receive.txid.0;
+                    chain_log::record_transaction(
+                        &mut db_tx,
+                        account,
+                        &TransactionRow::chain(&txid, receive.height, 0),
+                    )
+                    .await?;
+                    let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
+                    let nf = chain_log::outpoint_key(&OutPoint::new(txid, receive.output_index));
+                    chain_log::record_note(
+                        &mut db_tx,
+                        account,
+                        &NoteRow {
+                            id_tx,
+                            height: receive.height,
+                            pool: 0,
+                            nullifier: &nf,
+                            value: receive.value as i64,
+                            taddress: Some(id_taddress),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                }
+                TransparentEvent::Spend(spend) => {
+                    let nf = chain_log::outpoint_key(&OutPoint::new(
+                        spend.spent_txid.0,
+                        spend.spent_output_index,
+                    ));
+                    let Some((id_note, amount)) =
+                        chain_log::find_note(&mut db_tx, account, NoteKey::Nullifier(&nf)).await?
+                    else {
+                        continue;
+                    };
+                    let txid = spend.spending_txid.0;
+                    chain_log::record_transaction(
+                        &mut db_tx,
+                        account,
+                        &TransactionRow::chain(&txid, spend.height, 0),
+                    )
+                    .await?;
+                    let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
+                    chain_log::record_spend(
+                        &mut db_tx,
+                        account,
+                        &SpendRow {
+                            note: NoteKey::Id(id_note),
+                            id_tx,
+                            height: spend.height,
+                            pool: 0,
+                            value: -amount,
+                        },
+                    )
+                    .await?;
+                }
+            }
+        }
+    }
+    db_tx.commit().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pay::plan::tests::assembly::paid;
+    use zakura_pir_protocol::transparent::events::{ReceiveEvent, SpendEvent, Txid};
+
+    fn regtest() -> Network {
+        crate::api::coin::Coin::new(Some(2)).network()
+    }
+
+    /// An account born at 300 with the paid address as its only one.
+    async fn wallet() -> Result<SqliteConnection> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        sqlx::query(
+            "INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth, position,
+                use_internal, hidden, saved, hw)
+             VALUES (1, 'a', 0, 0, 0, 300, 1, FALSE, FALSE, FALSE, 0)",
+        )
+        .execute(&mut db)
+        .await?;
+        sqlx::query(
+            "INSERT INTO transparent_address_accounts(account, scope, dindex, pk, address)
+             VALUES (1, 0, 0, x'00', ?)",
+        )
+        .bind(paid().0)
+        .execute(&mut db)
+        .await?;
+        Ok(db)
+    }
+
+    fn stored(script: &[u8], event: TransparentEvent) -> StoredEvent {
+        StoredEvent {
+            script: script.to_vec(),
+            event,
+            shard_id: 0,
+            revision_digest: String::new(),
+        }
+    }
+
+    fn receive(height: u32, tx: u8, value: u64) -> TransparentEvent {
+        TransparentEvent::Receive(ReceiveEvent {
+            metadata: None,
+            height,
+            txid: Txid([tx; 32]),
+            transaction_index: 1,
+            output_index: 0,
+            value,
+            coinbase: false,
+            pq: false,
+        })
+    }
+
+    fn spend(height: u32, tx: u8, spent: u8) -> TransparentEvent {
+        TransparentEvent::Spend(SpendEvent {
+            metadata: None,
+            height,
+            spending_txid: Txid([tx; 32]),
+            transaction_index: 1,
+            input_index: 0,
+            spent_txid: Txid([spent; 32]),
+            spent_output_index: 0,
+            pq: false,
+        })
+    }
+
+    /// Every stored address is a script, required from its account's birth.
+    #[tokio::test]
+    async fn the_stored_addresses_are_the_scripts() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let [entry] = &scripts.entries[..] else {
+            panic!("one script expected");
+        };
+        assert_eq!(entry.required_from, 300);
+        assert_eq!(scripts.owners.get(entry.script.as_slice()), Some(&vec![(1, 1)]));
+        Ok(())
+    }
+
+    /// A receive is a note of the address, and a spend of it spends it;
+    /// events above the range and of other scripts are left alone, and
+    /// writing the same events again changes nothing.
+    #[tokio::test]
+    async fn events_are_recorded_as_notes_and_spends() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let events = [
+            // The spend first: the writer orders them.
+            stored(&ours, spend(320, 2, 1)),
+            stored(&ours, receive(310, 1, 1_000)),
+            stored(&ours, receive(400, 3, 2_000)),
+            stored(b"another script", receive(315, 4, 3_000)),
+        ];
+        for _ in 0..2 {
+            record_events(&mut db, &scripts, &events, 370).await?;
+        }
+
+        let notes: Vec<(u32, i64, u32, u32)> =
+            sqlx::query_as("SELECT pool, value, height, taddress FROM notes WHERE account = 1")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(notes, [(0, 1_000, 310, 1)]);
+        let spends: Vec<(u32, i64)> =
+            sqlx::query_as("SELECT height, value FROM spends WHERE account = 1")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(spends, [(320, -1_000)]);
+        let txs: Vec<(Vec<u8>, u32)> =
+            sqlx::query_as("SELECT txid, height FROM transactions WHERE account = 1 ORDER BY height")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(txs, [(vec![1; 32], 310), (vec![2; 32], 320)]);
+        Ok(())
+    }
+}
