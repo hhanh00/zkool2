@@ -13016,6 +13016,9 @@ impl SseDecode for crate::details::MissingReason {
             2 => {
                 return crate::details::MissingReason::PublicOnly;
             }
+            3 => {
+                return crate::details::MissingReason::RecipientPublicOnly;
+            }
             _ => {
                 unimplemented!("");
             }
@@ -15689,6 +15692,7 @@ impl flutter_rust_bridge::IntoDart for crate::details::MissingReason {
                 [1.into_dart(), error.into_into_dart().into_dart()].into_dart()
             }
             crate::details::MissingReason::PublicOnly => [2.into_dart()].into_dart(),
+            crate::details::MissingReason::RecipientPublicOnly => [3.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -17977,6 +17981,9 @@ impl SseEncode for crate::details::MissingReason {
             }
             crate::details::MissingReason::PublicOnly => {
                 <i32>::sse_encode(2, serializer);
+            }
+            crate::details::MissingReason::RecipientPublicOnly => {
+                <i32>::sse_encode(3, serializer);
             }
             _ => {
                 unimplemented!("");

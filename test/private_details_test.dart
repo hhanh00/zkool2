@@ -204,6 +204,7 @@ Tx _tx(int id) => Tx(
 
 const _notYet = MissingReason.notFetchedYet();
 const _publicOnly = MissingReason.publicOnly();
+const _recipientOnly = MissingReason.recipientPublicOnly();
 MissingReason _failed(String error) => MissingReason.failed(error: error);
 
 void main() {
@@ -311,6 +312,16 @@ void main() {
           '3 transactions without details (memo, recipient, fee)\n'
           '2: only available with a public request\n'
           '1: busy');
+    });
+
+    test('transparent payments lack only their recipient (#1788)', () {
+      expect(missingDetailsText([_recipientOnly, _recipientOnly]),
+          '2 transactions without details (recipient): only available with a public request');
+      expect(
+          missingDetailsText([_recipientOnly, _publicOnly]),
+          '2 transactions without details (memo, recipient, fee)\n'
+          '1: only available with a public request (recipient only)\n'
+          '1: only available with a public request');
     });
 
     test('failures that differ are counted together', () {

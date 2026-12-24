@@ -7,7 +7,7 @@
 //! events are written again on every pass, which the chain log takes as
 //! repeats.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
@@ -301,6 +301,7 @@ pub(crate) async fn record_events(
     events.sort_by_key(|(spend, height, ..)| (*spend, *height));
 
     let mut db_tx = connection.begin().await?;
+    let mut received = BTreeSet::new();
     for (_, _, owners, event) in events {
         for &(account, id_taddress) in owners {
             match event {
@@ -314,6 +315,7 @@ pub(crate) async fn record_events(
                     .await?;
                     let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
                     record_fee(&mut db_tx, id_tx, receive.metadata).await?;
+                    received.insert((account, id_tx));
                     let nf = chain_log::outpoint_key(&OutPoint::new(txid, receive.output_index));
                     chain_log::record_note(
                         &mut db_tx,
@@ -363,6 +365,26 @@ pub(crate) async fn record_events(
                     .await?;
                 }
             }
+        }
+    }
+    // A transparent payment received, which spends nothing of the account
+    // and has no shielded part, has every detail the wallet shows: no memo,
+    // the recipient is the account, the fee came with the event. Only once
+    // every event is in: a spend with change has a receive too.
+    for (account, id_tx) in received {
+        let (complete,): (bool,) = sqlx::query_as(
+            "SELECT NOT t.details
+                AND NOT EXISTS(SELECT 1 FROM spends WHERE tx = t.id_tx)
+                AND NOT EXISTS(SELECT 1 FROM notes WHERE tx = t.id_tx AND pool <> 0)
+                AND NOT EXISTS(SELECT 1 FROM outputs WHERE tx = t.id_tx AND pool <> 0)
+             FROM transactions t WHERE t.id_tx = ?1 AND t.account = ?2",
+        )
+        .bind(id_tx)
+        .bind(account)
+        .fetch_one(&mut *db_tx)
+        .await?;
+        if complete {
+            crate::memo::store_summary(&mut db_tx, id_tx, true).await?;
         }
     }
     db_tx.commit().await?;
@@ -491,6 +513,31 @@ mod tests {
             spent_output_index: 0,
             pq: false,
         })
+    }
+
+    /// A payment received is complete as recorded; one that spends the
+    /// account's coins, change included, still lacks its recipient.
+    #[tokio::test]
+    async fn a_payment_received_needs_no_more_details() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let events = [
+            stored(&ours, receive(310, 1, 1_000)),
+            stored(&ours, spend(320, 2, 1)),
+            stored(&ours, receive(320, 2, 400)),
+        ];
+        record_events(&mut db, &scripts, &events, 370).await?;
+        let txs: Vec<(Vec<u8>, bool, Option<u8>, i64)> = sqlx::query_as(
+            "SELECT txid, details, tpe, value FROM transactions WHERE account = 1 ORDER BY height",
+        )
+        .fetch_all(&mut db)
+        .await?;
+        assert_eq!(
+            txs,
+            [(vec![1; 32], true, Some(1), 1_000), (vec![2; 32], false, None, 0)]
+        );
+        Ok(())
     }
 
     /// The fee published with an event is the transaction's fee.

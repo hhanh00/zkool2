@@ -71,8 +71,9 @@ Future<void> restoreDb(
 /// Renames a wallet database and every file that belongs to it.
 ///
 /// Refuses an existing destination: `fs::rename` overwrites silently, and the
-/// destination here is another wallet. The voting sidecar moves with the
-/// wallet so its state stays attached to the wallet it describes, and the WAL
+/// destination here is another wallet. The voting sidecar and the Transparent
+/// PIR store move with the wallet so their state stays attached to the
+/// wallet it describes, and the WAL
 /// companions move too -- one left behind holds commits the renamed database
 /// would no longer see.
 Future<void> renameDb(

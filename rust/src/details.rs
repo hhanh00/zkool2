@@ -92,6 +92,9 @@ pub enum MissingReason {
     /// Only a public request can give them, and the setting does not allow
     /// it: the user decides.
     PublicOnly,
+    /// A transparent payment looked up privately (#1788): only its
+    /// recipient is missing, and only a public request can give it.
+    RecipientPublicOnly,
 }
 
 impl std::fmt::Display for MissingReason {
@@ -100,6 +103,9 @@ impl std::fmt::Display for MissingReason {
             Self::NotFetchedYet => f.write_str("not fetched yet"),
             Self::Failed { error } => f.write_str(error),
             Self::PublicOnly => f.write_str("only available with a public request"),
+            Self::RecipientPublicOnly => {
+                f.write_str("only available with a public request (recipient only)")
+            }
         }
     }
 }
@@ -309,8 +315,21 @@ impl MissingTx {
         }
     }
 
+    /// Spends transparent coins and has no shielded part: the lookup gave
+    /// everything but the recipient, the fee included.
+    fn transparent_spend(&self) -> bool {
+        !self.spends.is_empty()
+            && self.spends.iter().all(|(pool, _)| *pool == 0)
+            && self.notes.iter().all(|note| note.pool == 0)
+            && self.outputs.iter().all(|(pool, _)| *pool == 0)
+            && self.pending.iter().all(|(pool, _, _)| *pool == 0)
+    }
+
     fn reason(&self, c: &Coin, mode: PirMode, keys: &Keys, account: u32) -> MissingReason {
         match self.plan(mode, keys) {
+            Plan::AskUser if mode != PirMode::Off && self.transparent_spend() => {
+                MissingReason::RecipientPublicOnly
+            }
             Plan::AskUser => MissingReason::PublicOnly,
             _ => match c.details.failure(account, &self.txid) {
                 Some(error) => MissingReason::Failed { error },
@@ -1587,5 +1606,27 @@ mod tests {
         );
         let reasons = missing(&coin, ACCOUNT).await.unwrap();
         assert_eq!(reasons, [(ids[1], MissingReason::PublicOnly)]);
+    }
+
+    /// With the setting on, a transparent payment misses only its
+    /// recipient; one with a shielded part misses more (#1788).
+    #[tokio::test]
+    async fn a_transparent_payment_misses_only_its_recipient() {
+        let (coin, ours) = wallet().await;
+        let mut db = coin.get_connection().await.unwrap();
+        let note = seal(1, &ours, 70_000, None, "", Shape::default());
+        let (transparent, _) = scanned(&mut db, 1, &[(0, 80_000)], &[]).await;
+        let (mixed, _) = scanned(&mut db, 2, &[(0, 80_000)], &[(&note, true)]).await;
+        for mode in [PirMode::WhenPossible, PirMode::Always] {
+            set_private_details(&coin, mode, "").await.unwrap();
+            assert_eq!(
+                missing(&coin, ACCOUNT).await.unwrap(),
+                [
+                    (transparent, MissingReason::RecipientPublicOnly),
+                    (mixed, MissingReason::PublicOnly)
+                ],
+                "{mode:?}"
+            );
+        }
     }
 }

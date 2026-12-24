@@ -584,7 +584,9 @@ pub async fn apply_summaries(connection: &mut Held<'_>, account: u32) -> Result<
     Ok(())
 }
 
-async fn store_summary(
+/// Store the summary of transaction `id_tx` from its notes and spends, and
+/// whether its details are done.
+pub(crate) async fn store_summary(
     connection: &mut SqliteConnection,
     id_tx: u32,
     details: bool,

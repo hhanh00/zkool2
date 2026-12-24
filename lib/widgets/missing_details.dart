@@ -13,8 +13,13 @@ import 'package:zkool/widgets/error_display.dart';
 String missingReasonText(MissingReason reason) => switch (reason) {
       MissingReason_NotFetchedYet() => "not fetched yet",
       MissingReason_Failed(:final error) => compactAnyhowError(error),
-      MissingReason_PublicOnly() => "only available with a public request",
+      MissingReason_PublicOnly() || MissingReason_RecipientPublicOnly() => "only available with a public request",
     };
+
+/// What a transaction lacks: a transparent payment looked up privately
+/// lacks only its recipient.
+String missingWhat(MissingReason reason) =>
+    reason is MissingReason_RecipientPublicOnly ? "recipient" : "memo, recipient, fee";
 
 String _transactions(int n) => n == 1 ? "1 transaction" : "$n transactions";
 
@@ -23,17 +28,21 @@ String missingDetailsSummary(int count) => "${_transactions(count)} without deta
 
 /// What the open banner says of [reasons]: how many transactions have no details,
 /// counted by reason. Failures that differ are counted together; each
-/// transaction shows its own.
+/// transaction shows its own. What they lack is said once when they all lack
+/// the same, and of each reason otherwise.
 String missingDetailsText(Iterable<MissingReason> reasons) {
   final errors = reasons.whereType<MissingReason_Failed>().map(missingReasonText).toSet();
+  final whats = reasons.map(missingWhat).toSet();
   final counts = <String, int>{};
   for (final reason in reasons) {
-    final text = reason is MissingReason_Failed && errors.length > 1
+    var text = reason is MissingReason_Failed && errors.length > 1
         ? "failed, for different reasons: see each transaction"
         : missingReasonText(reason);
+    if (whats.length > 1 && reason is MissingReason_RecipientPublicOnly) text = "$text (recipient only)";
     counts.update(text, (n) => n + 1, ifAbsent: () => 1);
   }
-  final head = "${missingDetailsSummary(reasons.length)} (memo, recipient, fee)";
+  final what = whats.length == 1 ? whats.single : "memo, recipient, fee";
+  final head = "${missingDetailsSummary(reasons.length)} ($what)";
   if (counts.length == 1) return "$head: ${counts.keys.single}";
   return [head, for (final MapEntry(key: text, value: n) in counts.entries) "$n: $text"].join("\n");
 }
@@ -131,7 +140,7 @@ class MissingDetailsNotice extends ConsumerWidget {
     if (reason == null) return const SizedBox.shrink();
     final settings = ref.watch(appSettingsProvider).value;
     return AttentionBanner(
-      "Details not fetched (memo, recipient, fee): ${missingReasonText(reason)}",
+      "Details not fetched (${missingWhat(reason)}): ${missingReasonText(reason)}",
       action: settings?.offline ?? true ? null : "Fetch publicly",
       actionBelow: true,
       busy: ref.watch(publicDetailsFetchProvider(account)),

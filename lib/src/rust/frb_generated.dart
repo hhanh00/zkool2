@@ -8488,6 +8488,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 2:
         return MissingReason_PublicOnly();
+      case 3:
+        return MissingReason_RecipientPublicOnly();
       default:
         throw Exception("unreachable");
     }
@@ -11007,6 +11009,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return MissingReason_Failed(error: var_error);
       case 2:
         return MissingReason_PublicOnly();
+      case 3:
+        return MissingReason_RecipientPublicOnly();
       default:
         throw UnimplementedError('');
     }
@@ -13521,6 +13525,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(error, serializer);
       case MissingReason_PublicOnly():
         sse_encode_i_32(2, serializer);
+      case MissingReason_RecipientPublicOnly():
+        sse_encode_i_32(3, serializer);
     }
   }
 
