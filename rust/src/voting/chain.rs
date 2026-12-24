@@ -3,12 +3,11 @@
 //! The voting crate asks the host for its own HTTP mechanism so privacy
 //! routing can fail closed. This module supplies one route implementation the
 //! four host transport traits share: direct connections and externally
-//! configured proxies use the wallet's standard reqwest setup, Tor uses the
-//! wallet's Arti HTTP adapter, and Nym deliberately fails closed until it has
-//! a native HTTP adapter.
+//! configured proxies use the wallet's standard reqwest setup, and Tor and
+//! Nym use the wallet's own HTTP over an Arti stream or a mixnet stream.
 //!
-//! Transport selectors: `0` direct, `1` Tor, `2` Nym (fails closed), `3`
-//! external proxy.
+//! Transport selectors: `0` direct, `1` Tor, `2` Nym, `3` external proxy.
+//! In a build without the `nym` feature, Nym fails before anything is sent.
 
 use std::time::Duration;
 
@@ -83,8 +82,11 @@ impl RouteFailure {
 fn route_kind(transport: u8) -> Result<(), RouteFailure> {
     match transport {
         0 | 1 | 3 => Ok(()),
+        #[cfg(feature = "nym")]
+        2 => Ok(()),
+        #[cfg(not(feature = "nym"))]
         2 => Err(RouteFailure::BeforeSend(anyhow::anyhow!(
-            "Nym transport is unavailable"
+            "Nym transport is not enabled in this build"
         ))),
         _ => Err(RouteFailure::BeforeSend(anyhow::anyhow!(
             "unsupported transport"
@@ -118,31 +120,35 @@ async fn route_request(
     dispatch: Option<&ChainPostDispatch>,
 ) -> Result<zcash_voting::TransportResponse, RouteFailure> {
     route_kind(transport)?;
-    if transport == 1 {
+    if transport == 1 || transport == 2 {
         if let Some(dispatch) = dispatch {
             dispatch.mark_possible();
         }
-        return crate::net::http::tor_request(
-            method, url, body, headers, timeout, max_response_bytes,
-        )
-        .await
-        .map(|response| zcash_voting::TransportResponse {
-            status: response.status,
-            headers: response
-                .content_type
-                .map(|value| vec![("content-type".to_owned(), value)])
-                .unwrap_or_default(),
-            body: response.body,
-        })
-        .map_err(|error| {
-            if error.to_string().contains("timed out") {
-                RouteFailure::Timeout
-            } else {
-                // A failure reported by Hyper after route construction may
-                // have reached the server. Conservatively ambiguous.
-                RouteFailure::Ambiguous(error)
-            }
-        });
+        let response = if transport == 1 {
+            crate::net::http::tor_request(method, url, body, headers, timeout, max_response_bytes)
+                .await
+        } else {
+            crate::net::http::nym_request(method, url, body, headers, timeout, max_response_bytes)
+                .await
+        };
+        return response
+            .map(|response| zcash_voting::TransportResponse {
+                status: response.status,
+                headers: response
+                    .content_type
+                    .map(|value| vec![("content-type".to_owned(), value)])
+                    .unwrap_or_default(),
+                body: response.body,
+            })
+            .map_err(|error| {
+                if error.to_string().contains("timed out") {
+                    RouteFailure::Timeout
+                } else {
+                    // A failure reported by Hyper after route construction may
+                    // have reached the server. Conservatively ambiguous.
+                    RouteFailure::Ambiguous(error)
+                }
+            });
     }
 
     let proxy = if transport == 3 { proxy } else { "" };
@@ -477,10 +483,18 @@ mod tests {
 
     use super::{route_kind, route_request, RouteFailure, ZkoolHelperTransport};
 
+    /// Without the `nym` feature, a Nym request is definitely unsent.
+    #[cfg(not(feature = "nym"))]
     #[test]
-    fn nym_route_fails_closed() {
+    fn nym_route_fails_closed_without_the_feature() {
         let error = route_kind(2).unwrap_err().chain_error();
         assert!(error.is_definitely_unsent(), "{error}");
+    }
+
+    #[cfg(feature = "nym")]
+    #[test]
+    fn nym_route_is_accepted() {
+        assert!(route_kind(2).is_ok());
     }
 
     #[test]
@@ -491,6 +505,7 @@ mod tests {
         assert!(route_kind(3).is_ok());
     }
 
+    #[cfg(not(feature = "nym"))]
     #[tokio::test]
     async fn nym_helper_route_fails_closed_as_a_definite_failure() {
         let error = ZkoolHelperTransport::new(2, "")

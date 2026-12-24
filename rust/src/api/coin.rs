@@ -808,8 +808,17 @@ impl Coin {
     /// While the server is reached over the mixnet, a `nym://` server
     /// included, HTTP goes over Nym too and never leaves directly (#1790).
     pub(crate) fn route(&self, timeout: std::time::Duration) -> Result<crate::net::http::Route> {
-        let transport = if self.is_mixnet() { 2 } else { self.transport };
-        crate::net::http::Route::new(transport, &self.proxy, timeout)
+        crate::net::http::Route::new(self.http_transport(), &self.proxy, timeout)
+    }
+
+    /// The transport selector HTTP requests use: Nym while the server is
+    /// reached over the mixnet, the selected transport otherwise.
+    pub(crate) fn http_transport(&self) -> u8 {
+        if self.is_mixnet() {
+            2
+        } else {
+            self.transport
+        }
     }
 
     #[cfg_attr(feature = "flutter", frb(sync))]
@@ -911,5 +920,8 @@ mod route_tests {
     fn a_nym_server_sends_http_over_nym() {
         assert!(crate::net::nym_service::parse_nym_url(NYM_SERVER).is_some());
         assert!(matches!(route(0, NYM_SERVER), Route::Nym { .. }));
+        // Voting, which takes the selector, follows it too.
+        let coin = Coin::new(None).set_lwd(0, NYM_SERVER.to_owned()).unwrap();
+        assert_eq!(coin.http_transport(), 2);
     }
 }
