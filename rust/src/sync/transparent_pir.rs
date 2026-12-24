@@ -45,6 +45,9 @@ pub(crate) struct Scripts {
     pub entries: Vec<ScriptEntry>,
     /// By table key: the account and address row of each script.
     pub owners: HashMap<Vec<u8>, Vec<(u32, u32)>>,
+    /// By account: its birth height. What came before it is not the
+    /// account's history, as with the public lookup.
+    pub births: HashMap<u32, u32>,
 }
 
 impl Scripts {
@@ -60,7 +63,9 @@ impl Scripts {
         let mut scripts = Self::default();
         let nu8 = post_quantum_start(network).map(u64::from);
         for &account in accounts {
-            let birth = u64::from(get_birth_height(&mut *connection, account).await?);
+            let birth = get_birth_height(&mut *connection, account).await?;
+            scripts.births.insert(account, birth);
+            let birth = u64::from(birth);
             let rows: Vec<(u32, String)> = sqlx::query_as(
                 "SELECT id_taddress, address FROM transparent_address_accounts
                  WHERE account = ?1 ORDER BY scope, dindex",
@@ -156,33 +161,73 @@ fn pq_lookup_key(receiver: &PqP2shReceiver) -> LookupKey {
     LookupKey::pq(0, bytes[0], *receiver.commitment())
 }
 
-/// Look up the transparent history of `accounts` through `range_end`, then
-/// record it and move their transparent checkpoint there. `tip` is the
-/// height the run syncs to, with its header: the chain the engine may rely
-/// on ends there.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn transparent_pir_sync(
+/// What the engine found for the scripts of a range's accounts, to be
+/// recorded once the shielded scan of the range has run.
+pub(crate) struct Lookup {
+    scripts: Scripts,
+    events: Vec<StoredEvent>,
+}
+
+/// Look up the transparent history of `accounts` through `range_end`. `tip`
+/// is the height the run syncs to, with its header: the chain the engine
+/// may rely on ends there. Runs before the shielded scan of the range, so
+/// the scan stores the headers of [`Lookup::heights`] from its own blocks.
+pub(crate) async fn transparent_pir_lookup(
     c: &Coin,
     connection: &mut SqliteConnection,
     accounts: &[u32],
     range_end: &BlockHeader,
     tip: &BlockHeader,
     cancel: CancellationToken,
-) -> Result<()> {
-    let network = c.network();
-    let scripts = Scripts::load(&network, connection, accounts).await?;
-    if !scripts.entries.is_empty() {
-        let events =
-            retrieve(c, connection, accounts, &scripts.entries, range_end, tip, cancel).await?;
-        debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
-        record_events(connection, &scripts, &events, range_end.height).await?;
+) -> Result<Lookup> {
+    let scripts = Scripts::load(&c.network(), connection, accounts).await?;
+    let events = if scripts.entries.is_empty() {
+        vec![]
+    } else {
+        retrieve(c, connection, accounts, &scripts.entries, range_end, tip, cancel).await?
+    };
+    debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
+    Ok(Lookup { scripts, events })
+}
+
+impl Lookup {
+    /// The heights from `start` through `end` that have something to
+    /// record, each with the accounts it is recorded for.
+    pub fn heights(&self, start: u32, end: u32) -> BTreeMap<u32, Vec<u32>> {
+        let mut heights: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for stored in &self.events {
+            let height = stored.event.height();
+            if !(start..=end).contains(&height) {
+                continue;
+            }
+            for &(account, _) in self.scripts.owners.get(&stored.script).into_iter().flatten() {
+                let owed = self.scripts.births.get(&account).is_none_or(|birth| height >= *birth);
+                let accounts = heights.entry(height).or_default();
+                if owed && !accounts.contains(&account) {
+                    accounts.push(account);
+                }
+            }
+        }
+        heights.retain(|_, accounts| !accounts.is_empty());
+        heights
     }
-    let mut db_tx = connection.begin().await?;
-    for &account in accounts {
-        chain_log::checkpoint(&mut db_tx, account, 0, range_end.height).await?;
+
+    /// Record it through `range_end`, then move the accounts' transparent
+    /// checkpoint there.
+    pub async fn record(
+        &self,
+        connection: &mut SqliteConnection,
+        accounts: &[u32],
+        range_end: u32,
+    ) -> Result<()> {
+        record_events(connection, &self.scripts, &self.events, range_end).await?;
+        let mut db_tx = connection.begin().await?;
+        for &account in accounts {
+            chain_log::checkpoint(&mut db_tx, account, 0, range_end).await?;
+        }
+        db_tx.commit().await?;
+        Ok(())
     }
-    db_tx.commit().await?;
-    Ok(())
 }
 
 /// Passes until the engine has covered every script, on a blocking thread;
@@ -301,21 +346,19 @@ pub(crate) async fn record_events(
     events.sort_by_key(|(spend, height, ..)| (*spend, *height));
 
     let mut db_tx = connection.begin().await?;
-    let mut received = BTreeSet::new();
-    for (_, _, owners, event) in events {
+    let mut touched = BTreeSet::new();
+    for (_, height, owners, event) in events {
         for &(account, id_taddress) in owners {
+            if scripts.births.get(&account).is_some_and(|birth| height < *birth) {
+                continue;
+            }
             match event {
                 TransparentEvent::Receive(receive) => {
                     let txid = receive.txid.0;
-                    chain_log::record_transaction(
-                        &mut db_tx,
-                        account,
-                        &TransactionRow::chain(&txid, receive.height, 0),
-                    )
-                    .await?;
+                    record_at(&mut db_tx, account, &txid, receive.height).await?;
                     let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
                     record_fee(&mut db_tx, id_tx, receive.metadata).await?;
-                    received.insert((account, id_tx));
+                    touched.insert((account, id_tx));
                     let nf = chain_log::outpoint_key(&OutPoint::new(txid, receive.output_index));
                     chain_log::record_note(
                         &mut db_tx,
@@ -343,14 +386,10 @@ pub(crate) async fn record_events(
                         continue;
                     };
                     let txid = spend.spending_txid.0;
-                    chain_log::record_transaction(
-                        &mut db_tx,
-                        account,
-                        &TransactionRow::chain(&txid, spend.height, 0),
-                    )
-                    .await?;
+                    record_at(&mut db_tx, account, &txid, spend.height).await?;
                     let (id_tx, _) = chain_log::transaction_ref(&mut db_tx, account, &txid).await?;
                     record_fee(&mut db_tx, id_tx, spend.metadata).await?;
+                    touched.insert((account, id_tx));
                     chain_log::record_spend(
                         &mut db_tx,
                         account,
@@ -367,16 +406,20 @@ pub(crate) async fn record_events(
             }
         }
     }
-    // A transparent payment received, which spends nothing of the account
-    // and has no shielded part, has every detail the wallet shows: no memo,
-    // the recipient is the account, the fee came with the event. Only once
-    // every event is in: a spend with change has a receive too.
-    for (account, id_tx) in received {
+    // A transparent transaction with no shielded part has every detail the
+    // wallet shows when nothing left the account: a payment received, which
+    // spends nothing of it, or a transfer to itself, whose spends are its
+    // change and its published fee. No memo, the recipient is the account.
+    // Only once every event is in: a spend with change has a receive too.
+    for (account, id_tx) in touched {
         let (complete,): (bool,) = sqlx::query_as(
             "SELECT NOT t.details
-                AND NOT EXISTS(SELECT 1 FROM spends WHERE tx = t.id_tx)
+                AND NOT EXISTS(SELECT 1 FROM spends WHERE tx = t.id_tx AND pool <> 0)
                 AND NOT EXISTS(SELECT 1 FROM notes WHERE tx = t.id_tx AND pool <> 0)
                 AND NOT EXISTS(SELECT 1 FROM outputs WHERE tx = t.id_tx AND pool <> 0)
+                AND (NOT EXISTS(SELECT 1 FROM spends WHERE tx = t.id_tx)
+                    OR (t.fee > 0 AND -(SELECT SUM(value) FROM spends WHERE tx = t.id_tx)
+                        = COALESCE((SELECT SUM(value) FROM notes WHERE tx = t.id_tx), 0) + t.fee))
              FROM transactions t WHERE t.id_tx = ?1 AND t.account = ?2",
         )
         .bind(id_tx)
@@ -388,6 +431,32 @@ pub(crate) async fn record_events(
         }
     }
     db_tx.commit().await?;
+    Ok(())
+}
+
+/// Record the transaction `txid` of `account` at `height`, with the time of
+/// the block there when the account holds its header: the scan stores it
+/// for a height of the range. Otherwise it has no time until its details
+/// are fetched: a block asked for by its height would tell the server
+/// where the transaction is.
+async fn record_at(
+    connection: &mut SqliteConnection,
+    account: u32,
+    txid: &[u8; 32],
+    height: u32,
+) -> Result<()> {
+    let time: Option<u32> =
+        sqlx::query_scalar("SELECT time FROM headers WHERE account = ?1 AND height = ?2")
+            .bind(account)
+            .bind(height)
+            .fetch_optional(&mut *connection)
+            .await?;
+    let time = time.unwrap_or_default();
+    chain_log::record_transaction(connection, account, &TransactionRow::chain(txid, height, time))
+        .await?;
+    if time != 0 {
+        chain_log::set_block_time(connection, account, height, time, true).await?;
+    }
     Ok(())
 }
 
@@ -537,6 +606,106 @@ mod tests {
             txs,
             [(vec![1; 32], true, Some(1), 1_000), (vec![2; 32], false, None, 0)]
         );
+        Ok(())
+    }
+
+    /// `event` with its published fee.
+    fn with_fee(event: TransparentEvent, fee: u64) -> TransparentEvent {
+        let metadata = Some(TransactionMetadata {
+            fee: FeeState::Exact(fee),
+            transparent_input_count: 1,
+            has_shielded_components: false,
+        });
+        match event {
+            TransparentEvent::Receive(r) => TransparentEvent::Receive(ReceiveEvent { metadata, ..r }),
+            TransparentEvent::Spend(s) => TransparentEvent::Spend(SpendEvent { metadata, ..s }),
+        }
+    }
+
+    /// A transfer to the account itself is complete as recorded: its
+    /// change and its fee are all it spends.
+    #[tokio::test]
+    async fn a_transfer_to_itself_needs_no_more_details() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let events = [
+            stored(&ours, receive(310, 1, 1_000)),
+            stored(&ours, with_fee(spend(320, 2, 1), 10)),
+            stored(&ours, with_fee(receive(320, 2, 990), 10)),
+        ];
+        record_events(&mut db, &scripts, &events, 370).await?;
+        let (details, tpe): (bool, Option<u8>) =
+            sqlx::query_as("SELECT details, tpe FROM transactions WHERE txid = ?")
+                .bind(vec![2u8; 32])
+                .fetch_one(&mut db)
+                .await?;
+        assert!(details);
+        assert_eq!(tpe, Some(12), "a transparent self-transfer");
+        Ok(())
+    }
+
+    /// What happened before the account's birth is not recorded, as the
+    /// public lookup does not ask for it.
+    #[tokio::test]
+    async fn nothing_before_the_birth_is_recorded() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let events = [
+            stored(&ours, receive(290, 1, 1_000)),
+            stored(&ours, spend(295, 2, 1)),
+            stored(&ours, receive(300, 3, 2_000)),
+        ];
+        record_events(&mut db, &scripts, &events, 370).await?;
+        let heights: Vec<u32> =
+            sqlx::query_scalar("SELECT height FROM transactions WHERE account = 1")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(heights, [300]);
+        Ok(())
+    }
+
+    /// A transaction takes its time from the header the scan stored at its
+    /// height; with none there, it has no time rather than an asked-for one.
+    #[tokio::test]
+    async fn a_transaction_takes_the_time_of_the_stored_header() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        sqlx::query("INSERT INTO headers(account, height, hash, time) VALUES (1, 310, x'00', 1234)")
+            .execute(&mut db)
+            .await?;
+        let events = [stored(&ours, receive(310, 1, 1_000)), stored(&ours, receive(320, 2, 2_000))];
+        record_events(&mut db, &scripts, &events, 370).await?;
+        let times: Vec<(u32, u32)> =
+            sqlx::query_as("SELECT height, time FROM transactions WHERE account = 1 ORDER BY height")
+                .fetch_all(&mut db)
+                .await?;
+        assert_eq!(times, [(310, 1234), (320, 0)]);
+        Ok(())
+    }
+
+    /// The heights the scan stores headers for: those of the range with
+    /// something to record, for the accounts it is recorded for.
+    #[tokio::test]
+    async fn the_heights_to_record_are_those_of_the_range_from_the_birth() -> Result<()> {
+        let mut db = wallet().await?;
+        let scripts = Scripts::load(&regtest(), &mut db, &[1]).await?;
+        let ours = scripts.entries[0].script.as_slice().to_vec();
+        let lookup = Lookup {
+            events: vec![
+                stored(&ours, receive(290, 1, 1_000)),
+                stored(&ours, receive(310, 2, 1_000)),
+                stored(&ours, spend(320, 3, 2)),
+                stored(&ours, receive(320, 3, 500)),
+                stored(&ours, receive(400, 4, 1_000)),
+                stored(b"another script", receive(330, 5, 1_000)),
+            ],
+            scripts,
+        };
+        let heights = lookup.heights(280, 370);
+        assert_eq!(heights, BTreeMap::from([(310, vec![1]), (320, vec![1])]));
         Ok(())
     }
 

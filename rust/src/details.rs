@@ -379,6 +379,7 @@ impl MissingTx {
             outputs: vec![],
             memos: vec![],
             incomplete: None,
+            block: None,
         };
         let mut server_fee = None;
         let mut transparent = false;
@@ -620,7 +621,13 @@ async fn fetch_public(c: &Coin, account: u32, ask: Ask) -> Result<Tally> {
                 Some(client) => client,
                 None => client.insert(c.client().await?),
             };
-            match decrypt_tx(&network, &mut connection, client, account, txid).await {
+            let fetched = async {
+                let mut tx = decrypt_tx(&network, &mut connection, client, account, txid).await?;
+                tx.block = untimed_block(&network, &mut connection, client, account, &tx).await?;
+                Ok::<_, anyhow::Error>(tx)
+            }
+            .await;
+            match fetched {
                 Ok(tx) => txs.push(tx),
                 Err(e) => {
                     c.details.failed(account, txid, format!("{e:#}"));
@@ -642,6 +649,29 @@ async fn fetch_public(c: &Coin, account: u32, ask: Ask) -> Result<Tally> {
         }
     }
     Ok(tally)
+}
+
+/// The hash and time of the block of `tx`, when the account has no time for it: a
+/// transaction found through Transparent PIR outside a scanned range
+/// (#1788). Asked for with its details, so the server learns nothing more.
+async fn untimed_block(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    client: &mut Client,
+    account: u32,
+    tx: &DecryptedTx,
+) -> Result<Option<(Vec<u8>, u32)>> {
+    let time: Option<u32> =
+        sqlx::query_scalar("SELECT time FROM transactions WHERE account = ?1 AND txid = ?2")
+            .bind(account)
+            .bind(&tx.txid)
+            .fetch_optional(&mut *connection)
+            .await?;
+    if time != Some(0) {
+        return Ok(None);
+    }
+    let block = client.block(network, tx.height).await?;
+    Ok(Some((block.hash, block.time)))
 }
 
 /// Fetch the missing details of the account publicly, of one transaction or
@@ -1465,8 +1495,13 @@ mod tests {
         async fn latest_height(&mut self) -> Result<u32> {
             unimplemented!()
         }
-        async fn block(&mut self, _: &Network, _: u32) -> Result<crate::lwd::CompactBlock> {
-            unimplemented!()
+        async fn block(&mut self, _: &Network, height: u32) -> Result<crate::lwd::CompactBlock> {
+            Ok(crate::lwd::CompactBlock {
+                height: height.into(),
+                hash: vec![height as u8; 32],
+                time: 1_700_000_000 + height,
+                ..Default::default()
+            })
         }
         async fn block_range(
             &mut self,
@@ -1536,6 +1571,35 @@ mod tests {
             let asked: Vec<u8> = asked.lock().unwrap().iter().map(|txid| txid[0]).collect();
             assert_eq!(asked, expected);
         }
+    }
+
+    /// A transaction fetched without a time is fetched with its block; one
+    /// with a time is not (#1788).
+    #[tokio::test]
+    async fn a_transaction_without_a_time_is_fetched_with_its_block() {
+        let (coin, _) = wallet().await;
+        let mut db = coin.get_connection().await.unwrap();
+        let (untimed, _) = scanned(&mut db, 1, &[(0, 1)], &[]).await;
+        let tx = |txid: u8| DecryptedTx {
+            txid: vec![txid; 32],
+            height: HEIGHT,
+            fee: 0,
+            outputs: vec![],
+            memos: vec![],
+            incomplete: None,
+            block: None,
+        };
+        let mut client: Client = Box::new(NoTransactions(Default::default()));
+        let block = untimed_block(&coin.network(), &mut db, &mut client, ACCOUNT, &tx(1)).await.unwrap();
+        assert_eq!(block, Some((vec![HEIGHT as u8; 32], 1_700_000_000 + HEIGHT)));
+
+        sqlx::query("UPDATE transactions SET time = 5 WHERE id_tx = ?")
+            .bind(untimed)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        let block = untimed_block(&coin.network(), &mut db, &mut client, ACCOUNT, &tx(1)).await.unwrap();
+        assert_eq!(block, None);
     }
 
     /// #1514: the background pass reads its backlog a batch at a time.

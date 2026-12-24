@@ -297,7 +297,37 @@ async fn run_range(
 
     let pir = PirMode::load(&network, connection).await?;
     run.check_cancelled()?;
-    if pir == PirMode::Off {
+    // Through Transparent PIR, before the scan: the scan stores the headers
+    // of the heights it found from its own blocks, so their times need no
+    // request by height. Recorded after the scan, which finds the shielded
+    // parts of the same transactions first (#1788).
+    let private = match pir {
+        PirMode::Off => None,
+        _ => {
+            let _ = tx_step.send(SyncEvent::Transparent).await;
+            let tip = server_headers.get(&mut *client, &network, params.current_height).await?;
+            let lookup = transparent_pir::transparent_pir_lookup(
+                c,
+                connection,
+                &account_ids,
+                &end_header,
+                &tip,
+                run.cancellation(),
+            )
+            .await;
+            match lookup {
+                Ok(lookup) => Some(lookup),
+                Err(e) if run.was_cancelled() => return Err(e),
+                // A public lookup of what a private one could not give.
+                Err(e) if pir == PirMode::WhenPossible => {
+                    info!("transparent PIR failed, looking addresses up publicly: {e:#}");
+                    None
+                }
+                Err(e) => return Err(e.context("Cannot look up transparent addresses privately")),
+            }
+        }
+    };
+    if private.is_none() {
         transparent_sync(
             &network,
             connection,
@@ -310,6 +340,10 @@ async fn run_range(
         )
         .await?;
     }
+    let headers_for = private
+        .as_ref()
+        .map(|lookup| lookup.heights(range.start, range.end))
+        .unwrap_or_default();
     continuity::record_range_end(connection, &account_ids, &end_header).await?;
 
     // Over the mixnet, download blocks in small chunks so each
@@ -340,6 +374,7 @@ async fn run_range(
         tx_progress.clone(),
         run.cancellation(),
         more_clients,
+        &headers_for,
     )
     .await?;
     if let ShieldedEnd::Rewound { .. } = end {
@@ -348,44 +383,18 @@ async fn run_range(
         return Ok(end);
     }
 
-    if pir != PirMode::Off {
+    if let Some(lookup) = &private {
         run.check_cancelled()?;
-        let _ = tx_step.send(SyncEvent::Transparent).await;
-        let tip = server_headers.get(&mut *client, &network, params.current_height).await?;
-        let private = transparent_pir::transparent_pir_sync(
-            c,
-            connection,
-            &account_ids,
-            &end_header,
-            &tip,
-            run.cancellation(),
-        )
-        .await;
-        match private {
-            Ok(()) => {}
-            Err(e) if run.was_cancelled() => return Err(e),
-            // A public lookup of what a private one could not give.
-            Err(e) if pir == PirMode::WhenPossible => {
-                info!("transparent PIR failed, looking addresses up publicly: {e:#}");
-                transparent_sync(
-                    &network,
-                    connection,
-                    &mut client,
-                    &c.url,
-                    &account_ids,
-                    range.start,
-                    range.end,
-                    run.cancellation(),
-                )
-                .await?;
-            }
-            Err(e) => return Err(e.context("Cannot look up transparent addresses privately")),
-        }
+        lookup.record(connection, &account_ids, range.end).await?;
     }
 
-    debug!("heights_without_time");
-    let heights_without_time =
-        get_heights_without_time(connection, &account_ids, range.start, range.end).await?;
+    // The times of the transactions found publicly. Those found through
+    // Transparent PIR have the scan's, or none until their details are
+    // fetched: asking for their blocks would tell the server where they are.
+    let heights_without_time = match private {
+        Some(_) => Default::default(),
+        None => get_heights_without_time(connection, &account_ids, range.start, range.end).await?,
+    };
     for h in heights_without_time {
         run.check_cancelled()?;
         debug!("fetch block @{h}");
