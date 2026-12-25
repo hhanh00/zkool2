@@ -34,6 +34,7 @@ pub use shielded::{
     shielded_sync_with, AccountKeyCache, ShieldedEnd, MIXNET_SYNC_CHUNK,
 };
 pub use sweep::transparent_sweep;
+pub use transparent_pir::PrivateLookupFailed;
 pub(crate) use transparent::transparent_sync;
 
 pub use zcash_trees::types::SyncError;
@@ -55,6 +56,11 @@ pub struct NoteExtended {
 /// lookups, which take too long to hold the session. Progress streams through
 /// `progress`; the returned outcome says how the run ended. An error is a
 /// failed run; the work committed before it stays.
+///
+/// A private lookup of the transparent addresses that fails ends the run
+/// with [`PrivateLookupFailed`], before the shielded scan of its range.
+/// `public_lookup` is the user's agreement to look them up publicly in this
+/// run, where the setting leaves the choice.
 #[allow(clippy::too_many_arguments)]
 pub async fn synchronize_within<S: Sink<SyncEvent> + Send + 'static>(
     run: &mut SyncRun<'_>,
@@ -63,6 +69,7 @@ pub async fn synchronize_within<S: Sink<SyncEvent> + Send + 'static>(
     current_height: u32,
     checkpoint_age: u32,
     skip_details: bool,
+    public_lookup: bool,
     c: &Coin,
 ) -> Result<SyncOutcome> {
     let accounts = normalize_accounts(accounts);
@@ -75,6 +82,7 @@ pub async fn synchronize_within<S: Sink<SyncEvent> + Send + 'static>(
         current_height,
         checkpoint_age,
         skip_details,
+        public_lookup,
     };
     let result = run_sync(progress, &accounts, &params, run, c).await;
 
@@ -112,6 +120,7 @@ struct SyncParams {
     current_height: u32,
     checkpoint_age: u32,
     skip_details: bool,
+    public_lookup: bool,
 }
 
 /// Where each account stands, read from the database. Accounts without a
@@ -247,8 +256,8 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
 
 /// Scan one range for its accounts: the continuity check, transparent,
 /// then shielded, then the block times of the transactions found, then the
-/// detail pass. With Private details on, the transparent scan goes through
-/// Transparent PIR and comes after the shielded one.
+/// detail pass. With Private details on, the transparent lookup goes through
+/// Transparent PIR, and what it found is recorded after the shielded scan.
 #[allow(clippy::too_many_arguments)]
 async fn run_range(
     connection: &mut SqliteConnection,
@@ -296,6 +305,7 @@ async fn run_range(
     let end_header = server_headers.get(&mut *client, &network, range.end).await?;
 
     let pir = PirMode::load(&network, connection).await?;
+    let pir = transparent_pir::run_mode(pir, params.public_lookup);
     run.check_cancelled()?;
     // Through Transparent PIR, before the scan: the scan stores the headers
     // of the heights it found from its own blocks, so their times need no
@@ -318,12 +328,9 @@ async fn run_range(
             match lookup {
                 Ok(lookup) => Some(lookup),
                 Err(e) if run.was_cancelled() => return Err(e),
-                // A public lookup of what a private one could not give.
-                Err(e) if pir == PirMode::WhenPossible => {
-                    info!("transparent PIR failed, looking addresses up publicly: {e:#}");
-                    None
-                }
-                Err(e) => return Err(e.context("Cannot look up transparent addresses privately")),
+                // The whole run stops: an account whose shielded part went
+                // on without the transparent one would be half synced.
+                Err(e) => return Err(PrivateLookupFailed::new(pir, &e).into()),
             }
         }
     };

@@ -211,11 +211,12 @@ abstract class RustLibApi extends BaseApi {
 
   Future<TransparentScanner> crateApiSweepTransparentScannerNew();
 
-  Stream<String> crateApiSweepTransparentScannerRun(
+  Stream<ScanEvent> crateApiSweepTransparentScannerRun(
       {required TransparentScanner that,
       required int endHeight,
       required int gapLimit,
       required int account,
+      required bool publicLookup,
       required Coin c});
 
   void crateApiVotingDriveVotingDriveCancel({required VotingDrive that});
@@ -745,6 +746,7 @@ abstract class RustLibApi extends BaseApi {
       required int currentHeight,
       required int checkpointAge,
       required bool fast,
+      required bool publicLookup,
       required Coin c});
 
   TxPlan crateApiPayToPlan({required PcztPackage package, required Coin c});
@@ -1733,22 +1735,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Stream<String> crateApiSweepTransparentScannerRun(
+  Stream<ScanEvent> crateApiSweepTransparentScannerRun(
       {required TransparentScanner that,
       required int endHeight,
       required int gapLimit,
       required int account,
+      required bool publicLookup,
       required Coin c}) {
-    final addressStream = RustStreamSink<String>();
+    final events = RustStreamSink<ScanEvent>();
     unawaited(handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransparentScanner(
             that, serializer);
-        sse_encode_StreamSink_String_Sse(addressStream, serializer);
+        sse_encode_StreamSink_scan_event_Sse(events, serializer);
         sse_encode_u_32(endHeight, serializer);
         sse_encode_u_32(gapLimit, serializer);
         sse_encode_u_32(account, serializer);
+        sse_encode_bool(publicLookup, serializer);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
@@ -1759,10 +1763,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiSweepTransparentScannerRunConstMeta,
-      argValues: [that, addressStream, endHeight, gapLimit, account, c],
+      argValues: [that, events, endHeight, gapLimit, account, publicLookup, c],
       apiImpl: this,
     )));
-    return addressStream.stream;
+    return events.stream;
   }
 
   TaskConstMeta get kCrateApiSweepTransparentScannerRunConstMeta =>
@@ -1770,10 +1774,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "TransparentScanner_run",
         argNames: [
           "that",
-          "addressStream",
+          "events",
           "endHeight",
           "gapLimit",
           "account",
+          "publicLookup",
           "c"
         ],
       );
@@ -6453,6 +6458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       required int currentHeight,
       required int checkpointAge,
       required bool fast,
+      required bool publicLookup,
       required Coin c}) {
     final progress = RustStreamSink<SyncEvent>();
     unawaited(handler.executeNormal(NormalTask(
@@ -6463,6 +6469,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_u_32(currentHeight, serializer);
         sse_encode_u_32(checkpointAge, serializer);
         sse_encode_bool(fast, serializer);
+        sse_encode_bool(publicLookup, serializer);
         sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
             c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
@@ -6473,7 +6480,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiSyncSynchronizeConstMeta,
-      argValues: [progress, accounts, currentHeight, checkpointAge, fast, c],
+      argValues: [
+        progress,
+        accounts,
+        currentHeight,
+        checkpointAge,
+        fast,
+        publicLookup,
+        c
+      ],
       apiImpl: this,
     )));
     return progress.stream;
@@ -6487,6 +6502,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "currentHeight",
           "checkpointAge",
           "fast",
+          "publicLookup",
           "c"
         ],
       );
@@ -7517,12 +7533,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<String> dco_decode_StreamSink_String_Sse(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    throw UnimplementedError();
-  }
-
-  @protected
   RustStreamSink<LogMessage> dco_decode_StreamSink_log_message_Sse(
       dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -7546,6 +7556,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   RustStreamSink<ProtocolStatus> dco_decode_StreamSink_protocol_status_Sse(
       dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<ScanEvent> dco_decode_StreamSink_scan_event_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -8978,6 +8994,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ScanEvent dco_decode_scan_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return ScanEvent_Address(
+          address: dco_decode_String(raw[1]),
+        );
+      case 1:
+        return ScanEvent_PrivateLookupFailed(
+          reason: dco_decode_String(raw[1]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   Seed dco_decode_seed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -9186,6 +9219,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return SyncEvent_Transparent();
       case 2:
+        return SyncEvent_PrivateLookupFailed(
+          reason: dco_decode_String(raw[1]),
+        );
+      case 3:
         return SyncEvent_Finished(
           outcome: dco_decode_box_autoadd_sync_outcome(raw[1]),
         );
@@ -9794,13 +9831,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<String> sse_decode_StreamSink_String_Sse(
-      SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    throw UnimplementedError('Unreachable ()');
-  }
-
-  @protected
   RustStreamSink<LogMessage> sse_decode_StreamSink_log_message_Sse(
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -9823,6 +9853,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<ProtocolStatus> sse_decode_StreamSink_protocol_status_Sse(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<ScanEvent> sse_decode_StreamSink_scan_event_Sse(
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
@@ -11633,6 +11670,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ScanEvent sse_decode_scan_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_address = sse_decode_String(deserializer);
+        return ScanEvent_Address(address: var_address);
+      case 1:
+        var var_reason = sse_decode_String(deserializer);
+        return ScanEvent_PrivateLookupFailed(reason: var_reason);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   Seed sse_decode_seed(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_mnemonic = sse_decode_String(deserializer);
@@ -11852,6 +11906,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return SyncEvent_Transparent();
       case 2:
+        var var_reason = sse_decode_String(deserializer);
+        return SyncEvent_PrivateLookupFailed(reason: var_reason);
+      case 3:
         var var_outcome = sse_decode_box_autoadd_sync_outcome(deserializer);
         return SyncEvent_Finished(outcome: var_outcome);
       default:
@@ -12533,19 +12590,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_StreamSink_String_Sse(
-      RustStreamSink<String> self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(
-        self.setupAndSerialize(
-            codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_AnyhowException,
-        )),
-        serializer);
-  }
-
-  @protected
   void sse_encode_StreamSink_log_message_Sse(
       RustStreamSink<LogMessage> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -12592,6 +12636,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         self.setupAndSerialize(
             codec: SseCodec(
           decodeSuccessData: sse_decode_protocol_status,
+          decodeErrorData: sse_decode_AnyhowException,
+        )),
+        serializer);
+  }
+
+  @protected
+  void sse_encode_StreamSink_scan_event_Sse(
+      RustStreamSink<ScanEvent> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+        self.setupAndSerialize(
+            codec: SseCodec(
+          decodeSuccessData: sse_decode_scan_event,
           decodeErrorData: sse_decode_AnyhowException,
         )),
         serializer);
@@ -14070,6 +14127,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_scan_event(ScanEvent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case ScanEvent_Address(address: final address):
+        sse_encode_i_32(0, serializer);
+        sse_encode_String(address, serializer);
+      case ScanEvent_PrivateLookupFailed(reason: final reason):
+        sse_encode_i_32(1, serializer);
+        sse_encode_String(reason, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_seed(Seed self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.mnemonic, serializer);
@@ -14233,8 +14303,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_u_32(time, serializer);
       case SyncEvent_Transparent():
         sse_encode_i_32(1, serializer);
-      case SyncEvent_Finished(outcome: final outcome):
+      case SyncEvent_PrivateLookupFailed(reason: final reason):
         sse_encode_i_32(2, serializer);
+        sse_encode_String(reason, serializer);
+      case SyncEvent_Finished(outcome: final outcome):
+        sse_encode_i_32(3, serializer);
         sse_encode_box_autoadd_sync_outcome(outcome, serializer);
     }
   }
@@ -14797,17 +14870,20 @@ class TransparentScannerImpl extends RustOpaque implements TransparentScanner {
   /// Runs the scan to its end, or to a cancel, and returns its result:
   /// a failure reaches the Dart side as the stream's error, and the
   /// stream closes when the scan ends (#1502). Takes `&self` so that
-  /// `cancel` is not locked out while the scan runs.
-  Stream<String> run(
+  /// `cancel` is not locked out while the scan runs. `public_lookup` is
+  /// the user's agreement to look the addresses up publicly in this scan.
+  Stream<ScanEvent> run(
           {required int endHeight,
           required int gapLimit,
           required int account,
+          required bool publicLookup,
           required Coin c}) =>
       RustLib.instance.api.crateApiSweepTransparentScannerRun(
           that: this,
           endHeight: endHeight,
           gapLimit: gapLimit,
           account: account,
+          publicLookup: publicLookup,
           c: c);
 }
 

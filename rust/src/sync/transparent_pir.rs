@@ -28,13 +28,45 @@ use super::chain_log::{self, NoteKey, NoteRow, SpendRow, TransactionRow};
 use super::BlockHeader;
 use crate::account::get_birth_height;
 use crate::api::coin::{Coin, Network};
-use crate::net::pir::server_url;
+use crate::net::pir::{server_url, PirMode};
 use crate::net::transparent_pir::{
     display_hash, existing_store_key, open_store, pass, remove_store, rollback_store, store_key,
     Exchange, Pass, WalletChain,
 };
 use crate::pay::plan::get_transparent_receiver;
 use crate::transparent_keys::post_quantum_start;
+
+/// The transparent addresses could not be looked up privately, and nothing
+/// was asked publicly instead: a public lookup shows the server which
+/// addresses are the wallet's, so only the user can ask for one, each time
+/// (#1800).
+#[derive(Debug, thiserror::Error)]
+#[error("Cannot look up transparent addresses privately: {reason}")]
+pub struct PrivateLookupFailed {
+    pub reason: String,
+    /// The setting leaves the choice of a public lookup to the user; Always
+    /// does not.
+    pub can_go_public: bool,
+}
+
+impl PrivateLookupFailed {
+    pub(crate) fn new(mode: PirMode, error: &anyhow::Error) -> Self {
+        Self {
+            reason: format!("{error:#}"),
+            can_go_public: mode == PirMode::WhenPossible,
+        }
+    }
+}
+
+/// How one run looks the transparent addresses up under the setting `mode`,
+/// `public` being the user's agreement to a public lookup for that run.
+/// Always has no such choice.
+pub(crate) fn run_mode(mode: PirMode, public: bool) -> PirMode {
+    match mode {
+        PirMode::WhenPossible if public => PirMode::Off,
+        mode => mode,
+    }
+}
 
 /// How long one request may take. Setup blobs are megabytes, over Tor too.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);

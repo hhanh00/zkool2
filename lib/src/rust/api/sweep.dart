@@ -6,6 +6,10 @@
 import '../frb_generated.dart';
 import 'coin.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+part 'sweep.freezed.dart';
+
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransparentScanner>>
 abstract class TransparentScanner implements RustOpaqueInterface {
@@ -18,10 +22,29 @@ abstract class TransparentScanner implements RustOpaqueInterface {
   /// Runs the scan to its end, or to a cancel, and returns its result:
   /// a failure reaches the Dart side as the stream's error, and the
   /// stream closes when the scan ends (#1502). Takes `&self` so that
-  /// `cancel` is not locked out while the scan runs.
-  Stream<String> run(
+  /// `cancel` is not locked out while the scan runs. `public_lookup` is
+  /// the user's agreement to look the addresses up publicly in this scan.
+  Stream<ScanEvent> run(
       {required int endHeight,
       required int gapLimit,
       required int account,
+      required bool publicLookup,
       required Coin c});
+}
+
+@freezed
+sealed class ScanEvent with _$ScanEvent {
+  const ScanEvent._();
+
+  /// The address being tried.
+  const factory ScanEvent.address({
+    required String address,
+  }) = ScanEvent_Address;
+
+  /// The scan stopped because the addresses could not be looked up
+  /// privately, and nothing was asked publicly: the user is to say what to
+  /// do. What it had found is kept. The last event.
+  const factory ScanEvent.privateLookupFailed({
+    required String reason,
+  }) = ScanEvent_PrivateLookupFailed;
 }

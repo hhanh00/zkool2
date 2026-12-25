@@ -204,9 +204,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
           dynamic raw);
 
   @protected
-  RustStreamSink<String> dco_decode_StreamSink_String_Sse(dynamic raw);
-
-  @protected
   RustStreamSink<LogMessage> dco_decode_StreamSink_log_message_Sse(dynamic raw);
 
   @protected
@@ -219,6 +216,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   RustStreamSink<ProtocolStatus> dco_decode_StreamSink_protocol_status_Sse(
       dynamic raw);
+
+  @protected
+  RustStreamSink<ScanEvent> dco_decode_StreamSink_scan_event_Sse(dynamic raw);
 
   @protected
   RustStreamSink<SigningEvent> dco_decode_StreamSink_signing_event_Sse(
@@ -677,6 +677,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedSwap dco_decode_saved_swap(dynamic raw);
 
   @protected
+  ScanEvent dco_decode_scan_event(dynamic raw);
+
+  @protected
   Seed dco_decode_seed(dynamic raw);
 
   @protected
@@ -915,10 +918,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
           SseDeserializer deserializer);
 
   @protected
-  RustStreamSink<String> sse_decode_StreamSink_String_Sse(
-      SseDeserializer deserializer);
-
-  @protected
   RustStreamSink<LogMessage> sse_decode_StreamSink_log_message_Sse(
       SseDeserializer deserializer);
 
@@ -932,6 +931,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<ProtocolStatus> sse_decode_StreamSink_protocol_status_Sse(
+      SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<ScanEvent> sse_decode_StreamSink_scan_event_Sse(
       SseDeserializer deserializer);
 
   @protected
@@ -1421,6 +1424,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedSwap sse_decode_saved_swap(SseDeserializer deserializer);
 
   @protected
+  ScanEvent sse_decode_scan_event(SseDeserializer deserializer);
+
+  @protected
   Seed sse_decode_seed(SseDeserializer deserializer);
 
   @protected
@@ -1672,10 +1678,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
           VotingDrive self, SseSerializer serializer);
 
   @protected
-  void sse_encode_StreamSink_String_Sse(
-      RustStreamSink<String> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_StreamSink_log_message_Sse(
       RustStreamSink<LogMessage> self, SseSerializer serializer);
 
@@ -1690,6 +1692,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_protocol_status_Sse(
       RustStreamSink<ProtocolStatus> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_scan_event_Sse(
+      RustStreamSink<ScanEvent> self, SseSerializer serializer);
 
   @protected
   void sse_encode_StreamSink_signing_event_Sse(
@@ -2213,6 +2219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_saved_swap(SavedSwap self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_scan_event(ScanEvent self, SseSerializer serializer);
 
   @protected
   void sse_encode_seed(Seed self, SseSerializer serializer);

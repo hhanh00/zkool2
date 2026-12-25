@@ -35,6 +35,7 @@ import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/transaction_table.dart';
 import 'package:zkool/widgets/whats_new.dart';
+import 'package:zkool/widgets/private_lookup.dart';
 
 /// Upgrade a legacy FROST group to ZIP 2005: create the sibling account
 /// (or find the existing one), then, when the legacy account still holds
@@ -488,6 +489,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                         child: Container(
                             color: Theme.of(context).colorScheme.surface,
                             child: Column(children: [
+                              PrivateLookupNotice(account: widget.account),
                               ..._attentionBanners(context, account, b, ironwoodActive, migrate),
                               MissingDetailsBanner(
                                 account: widget.account,

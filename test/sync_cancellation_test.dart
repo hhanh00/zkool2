@@ -16,6 +16,7 @@ class _FakeCoin implements Coin {
 class _Api implements RustLibApi {
   final streams = <StreamController<SyncEvent>>[];
   final requests = <(List<int>, int)>[];
+  final public = <bool>[];
   int cancels = 0;
 
   @override
@@ -27,11 +28,13 @@ class _Api implements RustLibApi {
     required int currentHeight,
     required int checkpointAge,
     required bool fast,
+    required bool publicLookup,
     required Coin c,
   }) {
     final stream = StreamController<SyncEvent>();
     streams.add(stream);
     requests.add((accounts, currentHeight));
+    public.add(publicLookup);
     return stream.stream;
   }
 
@@ -118,6 +121,7 @@ void main() {
   Future<ProviderContainer> setup({String interval = '', List<Account> accounts = const []}) async {
     api.streams.clear();
     api.requests.clear();
+    api.public.clear();
     api.cancels = 0;
     final container = ProviderContainer(overrides: [
       appSettingsProvider.overrideWith(() => _Settings(interval)),
@@ -206,6 +210,27 @@ void main() {
     await first;
     expect(notifier.syncInProgress, isFalse);
     expect(api.streams, hasLength(2));
+  });
+
+  test('an agreement to a public lookup does not extend to the accounts of another request', () async {
+    final container = await setup();
+    addTearDown(container.dispose);
+    final notifier = container.read(synchronizerProvider.notifier);
+    final first = notifier.startSynchronize([_account(1)], currentHeight: 100);
+    await Future<void>.delayed(Duration.zero);
+    await notifier.startSynchronize([_account(2)], currentHeight: 100);
+    await notifier.startSynchronize([_account(3)], currentHeight: 100, publicLookup: true);
+    await notifier.startSynchronize([_account(4)], currentHeight: 100);
+    for (var run = 1; run <= 3; run++) {
+      for (var i = 0; i < 5 && api.streams.length < run; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(api.streams, hasLength(run));
+      unawaited(api.streams.last.close());
+    }
+    await first;
+    expect(api.requests.map((r) => r.$1).toList(), [[1], [2, 4], [3]]);
+    expect(api.public, [false, false, true]);
   });
 
   test('requested cancellation closes normally without retrying', () async {

@@ -154,6 +154,7 @@ pub async fn sync(
                 current_height,
                 checkpoint_age: 10_000,
                 skip_details,
+                public_lookup: false,
             },
             progress,
         )

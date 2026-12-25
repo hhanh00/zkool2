@@ -112,6 +112,7 @@ class _Api implements RustLibApi {
     required int currentHeight,
     required int checkpointAge,
     required bool fast,
+    required bool publicLookup,
     required Coin c,
   }) =>
       (sync = StreamController<SyncEvent>()).stream;

@@ -910,6 +910,66 @@ abstract class _$MempoolNotifier extends $Notifier<MempoolState> {
   }
 }
 
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+
+@ProviderFor(FailedPrivateLookup)
+final failedPrivateLookupProvider = FailedPrivateLookupProvider._();
+
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+final class FailedPrivateLookupProvider
+    extends $NotifierProvider<FailedPrivateLookup, PrivateLookupFailure?> {
+  /// The failure waiting for the user, until a sync of its accounts succeeds;
+  /// null when there is none.
+  FailedPrivateLookupProvider._()
+      : super(
+          from: null,
+          argument: null,
+          retry: null,
+          name: r'failedPrivateLookupProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$failedPrivateLookupHash();
+
+  @$internal
+  @override
+  FailedPrivateLookup create() => FailedPrivateLookup();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(PrivateLookupFailure? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<PrivateLookupFailure?>(value),
+    );
+  }
+}
+
+String _$failedPrivateLookupHash() =>
+    r'c3763d997a91c214ea1135415f4d896039e77a41';
+
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+
+abstract class _$FailedPrivateLookup extends $Notifier<PrivateLookupFailure?> {
+  PrivateLookupFailure? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<PrivateLookupFailure?, PrivateLookupFailure?>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<PrivateLookupFailure?, PrivateLookupFailure?>,
+        PrivateLookupFailure?,
+        Object?,
+        Object?>;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SynchronizerNotifier)
 final synchronizerProvider = SynchronizerNotifierProvider._();
 
@@ -943,7 +1003,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'a2b2d20cf1ccd8a128eaf81054d231172147d349';
+    r'b8aa561afce9455fdcc43df5e9d9775eed36df4e';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();
@@ -989,7 +1049,7 @@ final class TransparentScanProvider
   }
 }
 
-String _$transparentScanHash() => r'2c76ee51aabbaecc5f1dc65c1de22ce80e57a185';
+String _$transparentScanHash() => r'caf5c4d070b2276b5e6da6ada598732901174599';
 
 abstract class _$TransparentScan extends $Notifier<String> {
   String build();

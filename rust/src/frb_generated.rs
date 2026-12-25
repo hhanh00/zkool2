@@ -1586,13 +1586,14 @@ fn wire__crate__api__sweep__TransparentScanner_run_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransparentScanner>,
             >>::sse_decode(&mut deserializer);
-            let api_address_stream = <StreamSink<
-                String,
+            let api_events = <StreamSink<
+                crate::api::sweep::ScanEvent,
                 flutter_rust_bridge::for_generated::SseCodec,
             >>::sse_decode(&mut deserializer);
             let api_end_height = <u32>::sse_decode(&mut deserializer);
             let api_gap_limit = <u32>::sse_decode(&mut deserializer);
             let api_account = <u32>::sse_decode(&mut deserializer);
+            let api_public_lookup = <bool>::sse_decode(&mut deserializer);
             let api_c = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
             >>::sse_decode(&mut deserializer);
@@ -1627,10 +1628,11 @@ fn wire__crate__api__sweep__TransparentScanner_run_impl(
                         let api_c_guard = api_c_guard.unwrap();
                         let output_ok = crate::api::sweep::TransparentScanner::run(
                             &*api_that_guard,
-                            api_address_stream,
+                            api_events,
                             api_end_height,
                             api_gap_limit,
                             api_account,
+                            api_public_lookup,
                             &*api_c_guard,
                         )
                         .await?;
@@ -10315,6 +10317,7 @@ fn wire__crate__api__sync__synchronize_impl(
             let api_current_height = <u32>::sse_decode(&mut deserializer);
             let api_checkpoint_age = <u32>::sse_decode(&mut deserializer);
             let api_fast = <bool>::sse_decode(&mut deserializer);
+            let api_public_lookup = <bool>::sse_decode(&mut deserializer);
             let api_c = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
             >>::sse_decode(&mut deserializer);
@@ -10342,6 +10345,7 @@ fn wire__crate__api__sync__synchronize_impl(
                             api_current_height,
                             api_checkpoint_age,
                             api_fast,
+                            api_public_lookup,
                             &*api_c_guard,
                         )
                         .await?;
@@ -11842,14 +11846,6 @@ impl SseDecode
     }
 }
 
-impl SseDecode for StreamSink<String, flutter_rust_bridge::for_generated::SseCodec> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <String>::sse_decode(deserializer);
-        return StreamSink::deserialize(inner);
-    }
-}
-
 impl SseDecode
     for StreamSink<crate::api::init::LogMessage, flutter_rust_bridge::for_generated::SseCodec>
 {
@@ -11885,6 +11881,16 @@ impl SseDecode
 
 impl SseDecode
     for StreamSink<crate::api::frost::ProtocolStatus, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
+    for StreamSink<crate::api::sweep::ScanEvent, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13705,6 +13711,28 @@ impl SseDecode for crate::near_intents::SavedSwap {
     }
 }
 
+impl SseDecode for crate::api::sweep::ScanEvent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_address = <String>::sse_decode(deserializer);
+                return crate::api::sweep::ScanEvent::Address {
+                    address: var_address,
+                };
+            }
+            1 => {
+                let mut var_reason = <String>::sse_decode(deserializer);
+                return crate::api::sweep::ScanEvent::PrivateLookupFailed { reason: var_reason };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for crate::api::account::Seed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13981,6 +14009,10 @@ impl SseDecode for crate::api::sync::SyncEvent {
                 return crate::api::sync::SyncEvent::Transparent;
             }
             2 => {
+                let mut var_reason = <String>::sse_decode(deserializer);
+                return crate::api::sync::SyncEvent::PrivateLookupFailed { reason: var_reason };
+            }
+            3 => {
                 let mut var_outcome = <crate::api::sync::SyncOutcome>::sse_decode(deserializer);
                 return crate::api::sync::SyncEvent::Finished {
                     outcome: var_outcome,
@@ -16263,6 +16295,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::near_intents::SavedSwap>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sweep::ScanEvent {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::sweep::ScanEvent::Address { address } => {
+                [0.into_dart(), address.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::sweep::ScanEvent::PrivateLookupFailed { reason } => {
+                [1.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::sweep::ScanEvent {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sweep::ScanEvent>
+    for crate::api::sweep::ScanEvent
+{
+    fn into_into_dart(self) -> crate::api::sweep::ScanEvent {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::account::Seed {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -16559,8 +16615,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::sync::SyncEvent {
             ]
             .into_dart(),
             crate::api::sync::SyncEvent::Transparent => [1.into_dart()].into_dart(),
+            crate::api::sync::SyncEvent::PrivateLookupFailed { reason } => {
+                [2.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
             crate::api::sync::SyncEvent::Finished { outcome } => {
-                [2.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
+                [3.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -17193,13 +17252,6 @@ impl SseEncode
     }
 }
 
-impl SseEncode for StreamSink<String, flutter_rust_bridge::for_generated::SseCodec> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        unimplemented!("")
-    }
-}
-
 impl SseEncode
     for StreamSink<crate::api::init::LogMessage, flutter_rust_bridge::for_generated::SseCodec>
 {
@@ -17232,6 +17284,15 @@ impl SseEncode
 
 impl SseEncode
     for StreamSink<crate::api::frost::ProtocolStatus, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<crate::api::sweep::ScanEvent, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -18593,6 +18654,25 @@ impl SseEncode for crate::near_intents::SavedSwap {
     }
 }
 
+impl SseEncode for crate::api::sweep::ScanEvent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::sweep::ScanEvent::Address { address } => {
+                <i32>::sse_encode(0, serializer);
+                <String>::sse_encode(address, serializer);
+            }
+            crate::api::sweep::ScanEvent::PrivateLookupFailed { reason } => {
+                <i32>::sse_encode(1, serializer);
+                <String>::sse_encode(reason, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseEncode for crate::api::account::Seed {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -18804,8 +18884,12 @@ impl SseEncode for crate::api::sync::SyncEvent {
             crate::api::sync::SyncEvent::Transparent => {
                 <i32>::sse_encode(1, serializer);
             }
-            crate::api::sync::SyncEvent::Finished { outcome } => {
+            crate::api::sync::SyncEvent::PrivateLookupFailed { reason } => {
                 <i32>::sse_encode(2, serializer);
+                <String>::sse_encode(reason, serializer);
+            }
+            crate::api::sync::SyncEvent::Finished { outcome } => {
+                <i32>::sse_encode(3, serializer);
                 <crate::api::sync::SyncOutcome>::sse_encode(outcome, serializer);
             }
             _ => {

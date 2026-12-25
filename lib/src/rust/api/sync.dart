@@ -15,21 +15,25 @@ part 'sync.freezed.dart';
 
 /// Synchronize `accounts` up to `current_height`, streaming progress and
 /// finally the outcome. A failure is delivered as the stream's error; the
-/// stream never ends without either a `Finished` event or an error.
+/// stream never ends without a `Finished` event, a `PrivateLookupFailed`
+/// one, or an error.
 ///
 /// `fast` skips the memo and transaction-detail pass; the caller fetches
-/// details afterwards.
+/// details afterwards. `public_lookup` is the user's agreement to look the
+/// transparent addresses up publicly in this sync.
 Stream<SyncEvent> synchronize(
         {required List<int> accounts,
         required int currentHeight,
         required int checkpointAge,
         required bool fast,
+        required bool publicLookup,
         required Coin c}) =>
     RustLib.instance.api.crateApiSyncSynchronize(
         accounts: accounts,
         currentHeight: currentHeight,
         checkpointAge: checkpointAge,
         fast: fast,
+        publicLookup: publicLookup,
         c: c);
 
 /// Whether the current server can see payments to post-quantum addresses, as
@@ -91,8 +95,14 @@ sealed class SyncEvent with _$SyncEvent {
   }) = SyncEvent_Progress;
 
   /// The transparent addresses are being looked up through Transparent
-  /// PIR, after the shielded scan of the range.
+  /// PIR, before the shielded scan of the range.
   const factory SyncEvent.transparent() = SyncEvent_Transparent;
+
+  /// The sync stopped because that lookup failed, and nothing was asked
+  /// publicly: the user is to say what to do. The last event.
+  const factory SyncEvent.privateLookupFailed({
+    required String reason,
+  }) = SyncEvent_PrivateLookupFailed;
   const factory SyncEvent.finished({
     required SyncOutcome outcome,
   }) = SyncEvent_Finished;

@@ -633,8 +633,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
           "transparent address, so it can tell which ones are yours.",
       PirMode.whenPossible => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
           "up without revealing which ones are yours. What can't be, such as the details of Sapling and Orchard "
-          "payments, is requested from the server by id, and the history of the addresses by address when its "
-          "private lookup fails. A transparent payment whose private lookup can't name every recipient, such as "
+          "payments, is requested from the server by id. When the private lookup of the addresses fails, the sync "
+          "stops and the wallet asks you before a public one. A transparent payment whose private lookup can't name every recipient, such as "
           "one to more than two addresses, waits for you to fetch it yourself.",
       PirMode.always => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
           "up without revealing which ones are yours. Transactions that can't be, such as Sapling and Orchard "
