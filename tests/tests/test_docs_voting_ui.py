@@ -180,5 +180,4 @@ async def test_docs_voting_flutter_ui(rpc_url, seed, zkool_binary):
         rendezvous.cleanup()
         if os.path.exists(ui_db_path):
             os.remove(ui_db_path)
-        if os.path.exists(ui_db_path + ".voting"):
-            os.remove(ui_db_path + ".voting")
+        shutil.rmtree(ui_db_path + ".votes", ignore_errors=True)

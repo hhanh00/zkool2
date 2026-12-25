@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
@@ -102,10 +102,11 @@ impl Coin {
             crate::account::backfill_transparent_change_addresses(&network, &mut connection).await?;
             crate::transparent_keys::backfill_pq_addresses(&network, &mut connection).await?;
 
-            // Voting state lives in a sidecar database beside the wallet file, not
-            // in this pool, so its schema is created here rather than by
-            // `create_schema`.
-            crate::voting::sidecar::create_voting_db(PathBuf::from(&db_filepath)).await?;
+            // The voting pages report a voting store that does not open, and
+            // it is not a reason to keep the wallet closed (#1795).
+            if let Err(e) = crate::voting::store::encrypt_plain(&mut connection, Path::new(&db_filepath)).await {
+                tracing::warn!("Cannot encrypt the voting data: {e:#}");
+            }
 
             drop(connection);
             Ok(Coin {

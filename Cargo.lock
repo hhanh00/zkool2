@@ -13761,7 +13761,7 @@ checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
 [[package]]
 name = "vote-commitment-tree"
 version = "0.9.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
 dependencies = [
  "imt-tree",
  "incrementalmerkletree 0.8.2",
@@ -13772,7 +13772,7 @@ dependencies = [
 [[package]]
 name = "vote-commitment-tree-client"
 version = "0.11.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -15668,7 +15668,7 @@ dependencies = [
 [[package]]
 name = "zcash_voting"
 version = "5.4.1"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=575bcac03d296d66fe0f51e3c89bbe2a04f2c208#575bcac03d296d66fe0f51e3c89bbe2a04f2c208"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -1,7 +1,7 @@
 //! Async adapter over the voting crate's blocking sidecar API.
 //!
-//! `zcash_voting` is synchronous and owns its own rusqlite sidecar database
-//! next to the wallet file. Every call therefore runs on a blocking thread:
+//! `zcash_voting` is synchronous and owns its own rusqlite sidecar database,
+//! on an encrypted connection from [`super::store`]. Every call therefore runs on a blocking thread:
 //! the crate's HTTP transport drives its own Tokio runtime internally, and
 //! `Runtime::block_on` panics inside an async task but is fine on a
 //! `spawn_blocking` thread.
@@ -10,17 +10,17 @@
 //! keys and Merkle witnesses, so only the caller-supplied half of the crate's
 //! API is used here.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use zcash_voting::delegate::{ensure_round_context, DelegationLwdInputs};
 use zcash_voting::prelude::{
     bundle_notes_for_index_for_round, BundlePolicy, Decision, DelegationKeys, DraftVote, Network,
     NoteInfo, PreparedDelegationBundle, VotingDb, VotingError, WitnessData,
 };
+
+use super::store;
+use crate::api::coin::Coin;
 
 /// One wallet's handle on the voting sidecar database.
 ///
@@ -33,27 +33,28 @@ pub struct VotingSidecar {
     db: Arc<VotingDb>,
 }
 
-/// Names the voting sidecar for a wallet database without opening anything.
-///
-/// The suffix is the voting crate's to choose, so callers that need to move or
-/// remove the file alongside its wallet ask here rather than spelling it out.
-pub fn voting_db_path(wallet_db_path: &Path) -> PathBuf {
-    VotingDb::wallet_sidecar_path(wallet_db_path)
+/// Why the voting store of a wallet does not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreProblem {
+    /// Another program holds it: nothing is wrong with the store.
+    pub in_use: bool,
+    pub message: String,
 }
 
-/// Creates the voting sidecar beside `wallet_db_path` and applies its schema.
-///
-/// The sidecar is `wallet_db_path` with a `.voting` suffix; call
-/// `VotingDb::wallet_sidecar_path` to name it without opening it. `open_path`
-/// creates the file if it is missing and runs the crate's migrations either
-/// way, so this is the whole of voting database initialization -- there is no
-/// separate schema step. No wallet id is involved: the handle opened here is
-/// unscoped and dropped immediately, since only wallet-scoped row access needs
-/// one. Blocking, like every other call into the crate.
-pub async fn create_voting_db(wallet_db_path: PathBuf) -> Result<()> {
-    let path = VotingDb::wallet_sidecar_path(&wallet_db_path);
-    tokio::task::spawn_blocking(move || VotingDb::open_path(&path)).await??;
-    Ok(())
+/// Opens the voting store of `c`'s wallet to see that it can be, and tells
+/// what is wrong if not.
+pub async fn store_problem(c: &Coin) -> Result<Option<StoreProblem>> {
+    // The handle is dropped at once, so the id it is scoped to is not used.
+    let Err(error) = VotingSidecar::open(c, "check".to_string()).await else {
+        return Ok(None);
+    };
+    let in_use = error
+        .downcast_ref::<VotingError>()
+        .is_some_and(|e| matches!(e, VotingError::DbBusy { .. }));
+    Ok(Some(StoreProblem {
+        in_use,
+        message: format!("{error:#}"),
+    }))
 }
 
 impl VotingSidecar {
@@ -68,16 +69,30 @@ impl VotingSidecar {
         Self { db: Arc::new(db) }
     }
 
-    /// Opens the sidecar beside `wallet_db_path` and binds it to `wallet_id`.
+    /// Opens the voting store of `c`'s wallet and binds it to `wallet_id`,
+    /// creating the store on first use.
     ///
-    /// The crate derives the sidecar filename from the wallet path and runs
-    /// migrations on first open, both of which touch the filesystem, so this
+    /// The open and the crate's migrations touch the filesystem, so this
     /// runs off the async executor like every other call here.
-    pub async fn open(wallet_db_path: PathBuf, wallet_id: String) -> Result<Self> {
+    pub async fn open(c: &Coin, wallet_id: String) -> Result<Self> {
+        let wallet = PathBuf::from(&c.db_filepath);
+        let path = store::store_path(&wallet);
+        let context = format!("Cannot open the voting data in {}", path.display());
+        let mut connection = c.get_connection().await?;
+        let key = store::store_key(&mut connection, &wallet)
+            .await
+            .with_context(|| context.clone())?;
+        drop(connection);
         let db = tokio::task::spawn_blocking(move || {
-            VotingDb::open_wallet_sidecar(&wallet_db_path, &wallet_id)
+            // The crate names a store by its canonical path, which needs
+            // the folder.
+            let _ = std::fs::create_dir_all(store::store_dir(&wallet));
+            VotingDb::open_sidecar_with(&path, &wallet_id, || {
+                store::open_connection(&wallet, &key)
+            })
         })
-        .await??;
+        .await?
+        .context(context)?;
         Ok(Self { db })
     }
 

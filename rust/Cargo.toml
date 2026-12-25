@@ -18,9 +18,9 @@ zcash-trees = { git = "https://github.com/hhanh00/zcash-trees.git", rev = "2d12c
 # a round snapshotted on the NU7 branch; 5.1.0 accepted NU6.3 only. Kept in the
 # build although zkool's voting modules are cut out, so dependency breakage
 # surfaces now rather than at re-enable time.
-zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "575bcac03d296d66fe0f51e3c89bbe2a04f2c208", default-features = false, features = ["lrz"] }
+zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "cab2ff7943c56b5370580a8e24126a274f48a1dd", default-features = false, features = ["lrz"] }
 # Tree-sync HTTP transport from the same pinned revision as zcash_voting.
-vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "575bcac03d296d66fe0f51e3c89bbe2a04f2c208", default-features = false }
+vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "cab2ff7943c56b5370580a8e24126a274f48a1dd", default-features = false }
 # Private lookup of transaction details (Enhance PIR, #1769). `enhance` alone
 # brings no Zcash crate. Pinned exactly: the server speaks one protocol
 # revision, and this release is the one that matches it.

@@ -8,7 +8,6 @@
 //! its status. The holder keeps the handle for as long as the run should
 //! live and cancels it cooperatively.
 
-use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::{anyhow, ensure, Result};
@@ -214,7 +213,7 @@ struct GatheredRound {
 async fn resolve_round_config(round_id: &str, account: u32, c: &Coin) -> Result<RoundConfig> {
     let network = voting_network(c)?;
     let wallet = wallet_id(account, c).await?;
-    let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
+    let sidecar = VotingSidecar::open(c, wallet).await?;
 
     let route = voting_route(c)?;
 
@@ -580,7 +579,7 @@ pub async fn voting_drive_status(
 ) -> Result<VotingDriveStatus> {
     with_context("Cannot read the voting status", async {
         let wallet = wallet_id(account, c).await?;
-        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
+        let sidecar = VotingSidecar::open(c, wallet).await?;
         let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
         Ok(VotingDriveStatus {
             shares_confirmed,
@@ -622,7 +621,7 @@ pub async fn voting_round_standing(
 ) -> Result<VotingRoundStanding> {
     with_context("Cannot read the voting round", async {
         let wallet = wallet_id(account, c).await?;
-        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet).await?;
+        let sidecar = VotingSidecar::open(c, wallet).await?;
         let (shares_confirmed, shares_total) = drive::share_counts(sidecar.db(), round_id).await?;
         let round = round_id.to_owned();
         let plan = sidecar
