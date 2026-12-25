@@ -42,6 +42,9 @@ class _Mempool implements Mempool {
 
 class _Api implements RustLibApi {
   @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
+  @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _Wallet({});
   @override
   Future<void> crateApiDbPutProp({required String key, required String value, required Coin c}) async =>
@@ -101,5 +104,16 @@ void main() {
     expect(first["transport"], "2");
     expect(await SharedPreferencesAsync().getInt("transport"), 1, reason: "the preference is no longer written");
     expect((await _open({})).$2.transport, 1, reason: "another wallet is not changed");
+  });
+
+  test("a nym:// server stored with another transport loads as Nym, and is saved so (#1803)", () async {
+    useInMemoryPrefs({});
+    for (final stored in ["0", "1", "3"]) {
+      final props = {"lwd": "nym://a.b@c", "transport": stored};
+      final (container, settings) = await _open(props);
+      expect(settings.transport, 2);
+      await container.read(appSettingsProvider.notifier).save(settings);
+      expect(props["transport"], "2");
+    }
   });
 }

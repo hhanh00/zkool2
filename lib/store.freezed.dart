@@ -2675,7 +2675,7 @@ class __$AppSettingsCopyWithImpl<$Res> implements _$AppSettingsCopyWith<$Res> {
 mixin _$ServerChoice {
   String get url;
 
-  /// 1 for a Tor (.onion) server, 0 for a Nym endpoint, null to keep the
+  /// 1 for a Tor (.onion) server, 2 for a Nym endpoint, null to keep the
   /// draft's transport.
   int? get transport;
 
@@ -2909,7 +2909,7 @@ class _ServerChoice extends ServerChoice {
   @override
   final String url;
 
-  /// 1 for a Tor (.onion) server, 0 for a Nym endpoint, null to keep the
+  /// 1 for a Tor (.onion) server, 2 for a Nym endpoint, null to keep the
   /// draft's transport.
   @override
   final int? transport;

@@ -620,6 +620,25 @@ void main() {
       expect(find.textContaining('Transport selection is disabled'), findsOneWidget);
     });
 
+    testWidgets('an ordinary server entered after a Nym one stays on Nym, never Direct (#1803)', (tester) async {
+      final c = container(_draft(transport: 1, details: off));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      final lwd = find.byWidgetPredicate((w) => w is FormBuilderTextField && w.name == 'lwd', skipOffstage: false);
+      final transport = find.byType(SegmentedButton<int>, skipOffstage: false);
+      await tester.ensureVisible(lwd);
+      await tester.enterText(lwd, 'nym://a.b@c');
+      await settle(tester);
+      expect(tester.widget<SegmentedButton<int>>(transport).selected, {2}, reason: 'the selector shows Nym');
+      await tester.enterText(lwd, 'https://zec.rocks');
+      await settle(tester);
+      router.pop();
+      await settle(tester);
+      expect(api.props['lwd'], 'https://zec.rocks');
+      expect(api.props['transport'], '2');
+    });
+
     testWidgets('a preset does not keep an address that would be refused', (tester) async {
       final c = container(_draft(details: whenPossible));
       final router = await open(tester, c, '/account');

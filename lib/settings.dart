@@ -448,7 +448,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   }
 
   /// Mixnet-native server address (nym:// URL): the mixnet is the
-  /// transport, so the transport selector is forced to Direct.
+  /// transport, so the transport selector is held on Nym.
   bool get isNymServer => isValidNymUrl(url: settings.lwd);
 
   void onChangedLWD(String? value) async {
@@ -456,8 +456,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     setState(() {
       settings = settings.copyWith(
         lwd: value,
-        // Force Direct when a Nym service address is entered.
-        transport: isValidNymUrl(url: value) ? 0 : settings.transport,
+        // Stays Nym when an ordinary server is entered later (#1803).
+        transport: transportInUse(lwd: value, transport: settings.transport),
       );
       widget.onChanged(settings);
     });
@@ -582,7 +582,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
               ButtonSegment(value: 2, label: Text("Nym")),
               ButtonSegment(value: 3, label: Text("Proxy")),
             ],
-            selected: {isNymServer ? 0 : settings.transport},
+            selected: {transportInUse(lwd: settings.lwd, transport: settings.transport)},
             onSelectionChanged: isNymServer ? null : onChangedTransport,
           ),
         ),

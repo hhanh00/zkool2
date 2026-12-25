@@ -63,6 +63,9 @@ class _Mempool implements Mempool {
 }
 
 class _Api implements RustLibApi {
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
   /// The properties and accounts of each wallet.
   final props = <String, Map<String, String>>{};
   final accounts = <String, List<Account>>{};

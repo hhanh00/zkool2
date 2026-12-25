@@ -87,6 +87,14 @@ class CoinContext {
 
 final coinContext = CoinContext();
 
+/// The transport setting for the Nym mixnet.
+const nymTransport = 2;
+
+/// The transport in use with the server `lwd`: a `nym://` server is only
+/// reached over the mixnet, whatever `transport` says; any other one over
+/// `transport` (#1803).
+int transportInUse({required String lwd, required int transport}) => isValidNymUrl(url: lwd) ? nymTransport : transport;
+
 /// `c` with the connection the settings choose. Until this is applied, the
 /// wallet handle refuses every connection, and it does so offline too: no
 /// caller can reach the network over a transport the user did not choose
@@ -438,7 +446,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     // before: the app-wide preference, no longer written, then the legacy
     // use_tor bool / proxy-implies-proxy behavior.
     final storedTransport = hasDb ? await getProp(key: "transport", c: c) : null;
-    final transport = int.tryParse(storedTransport ?? "") ??
+    final savedTransport = int.tryParse(storedTransport ?? "") ??
         await prefs.getInt("transport") ??
         ((await prefs.getBool("use_tor") ?? false)
             ? 1
@@ -451,6 +459,9 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final net = (hasDb ? await getNetworkName(c: c) : null) ?? "mainnet";
     final isLightNode = (hasDb ? await getProp(key: "is_light_node", c: c) : null) ?? "true";
     final lwd = (hasDb ? await getProp(key: "lwd", c: c) : null) ?? defaultServerFor(net);
+    // Wallets used to store Direct with a nym:// server, and connected
+    // directly once they had another one (#1803). The next save stores Nym.
+    final transport = transportInUse(lwd: lwd, transport: savedTransport);
     final syncInterval = (hasDb ? await getProp(key: "sync_interval", c: c) : null) ?? "30";
     final votingConfigUrl =
         (hasDb ? await getProp(key: "voting_config_url", c: c) : null) ?? "";
@@ -751,7 +762,7 @@ sealed class ServerChoice with _$ServerChoice {
 
   const factory ServerChoice({
     required String url,
-    /// 1 for a Tor (.onion) server, 0 for a Nym endpoint, null to keep the
+    /// 1 for a Tor (.onion) server, 2 for a Nym endpoint, null to keep the
     /// draft's transport.
     int? transport,
   }) = _ServerChoice;
@@ -767,9 +778,9 @@ sealed class ServerChoice with _$ServerChoice {
     return ServerChoice(url: url, transport: server.isTor ? 1 : null);
   }
 
-  /// A mixnet-native (nym://) endpoint: the mixnet is the transport, so the
-  /// transport setting is Direct.
-  factory ServerChoice.nym(String url) => ServerChoice(url: url, transport: 0);
+  /// A mixnet-native (nym://) endpoint: the transport is Nym, and stays Nym
+  /// when an ordinary server is picked later, rather than Direct (#1803).
+  factory ServerChoice.nym(String url) => ServerChoice(url: url, transport: nymTransport);
 
   /// The draft with this choice applied. The list only has light nodes, so
   /// the light node switch goes on with the URL: a lightwalletd URL saved

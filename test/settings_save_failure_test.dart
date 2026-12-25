@@ -17,6 +17,9 @@ class _FakeCoin implements Coin {
 
 /// A Rust API whose `proxy` property write fails; every other write lands.
 class _Api implements RustLibApi {
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
   final written = <String, String>{};
 
   @override

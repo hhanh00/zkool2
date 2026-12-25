@@ -33,8 +33,8 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
     Navigator.of(context).pop(ServerChoice.forServer(server));
   }
 
-  /// A mixnet-native (nym://) endpoint: the choice carries the Direct
-  /// transport, since the mixnet is the transport.
+  /// A mixnet-native (nym://) endpoint: the choice carries the Nym
+  /// transport.
   void _onSelectNym(String url) {
     Navigator.of(context).pop(ServerChoice.nym(url));
   }
