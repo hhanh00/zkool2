@@ -465,8 +465,6 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final collapsePoolBalances =
         (hasDb ? await getProp(key: "collapse_pool_balances", c: c) : null) == "true";
     final currency = (hasDb ? await getProp(key: "currency", c: c) : null) ?? "usd";
-    final price = ref.watch(priceProvider.notifier);
-    price.setAutoFetchFx(getFx, coingecko, currency);
 
     return AppSettings(
       dbName: dbName,
@@ -600,11 +598,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
     coinContext.set(coin: withConnection(c, settings));
-    ref.read(priceProvider.notifier).setAutoFetchFx(
-      settings.getFx,
-      settings.coingecko,
-      settings.currency,
-    );
+    ref.read(priceProvider.notifier).follow(settings);
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.
     ref.invalidate(missingDetailsProvider);
@@ -647,7 +641,13 @@ class PriceNotifier extends _$PriceNotifier {
   String _lastApi = "";
   String _lastCurrency = "usd";
 
-  /// Every call replaces the timer: the settings build and every save
+  /// Fetches the price as `settings` say. Called when a wallet opens and at
+  /// every save, once the connection they choose is applied: loading the
+  /// settings used to fetch it, ahead of the transport (#1785).
+  void follow(AppSettings settings) =>
+      setAutoFetchFx(settings.getFx && !settings.offline, settings.coingecko, settings.currency);
+
+  /// Every call replaces the timer: the opening of a wallet and every save
   /// call this, and each used to add a periodic fetch that ran until the
   /// process exited. The timer is installed before the first fetch, so a
   /// disable that lands during that fetch cancels the timer that exists

@@ -239,6 +239,8 @@ Future<void> primeProviders(WidgetTester tester, ProviderContainer container) as
     timeout: const Duration(seconds: 30),
     what: "app settings to load",
   );
+  // The splash, which these tests skip, starts the price fetch.
+  container.read(priceProvider.notifier).follow(container.read(appSettingsProvider).requireValue);
 }
 
 Finder fieldNamed(String name) =>

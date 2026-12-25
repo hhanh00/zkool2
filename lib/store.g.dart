@@ -665,7 +665,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'50a8c71efd173cfe396e05cbd5b3fe942a4b9ae0';
+    r'88e3e2b477c968fc0e2fab81402b77f21f41ff23';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -714,7 +714,7 @@ final class PriceNotifierProvider
   }
 }
 
-String _$priceNotifierHash() => r'bb5f1e553f482ae09a3c8012282ec4ed77f3deaa';
+String _$priceNotifierHash() => r'4c3b883a5a0cb7514c713384fbb8009844e04a90';
 
 abstract class _$PriceNotifier extends $Notifier<double?> {
   double? build();
