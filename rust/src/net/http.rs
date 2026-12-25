@@ -179,8 +179,10 @@ where
             Ok::<_, anyhow::Error>(StreamConnection(TokioIo::new(stream)))
         }
     });
+    // The roots built into the app, as for the wallet's server: the system's
+    // are not found on Android, where they are not in an OpenSSL folder.
     let https = HttpsConnectorBuilder::new()
-        .with_native_roots()?
+        .with_webpki_roots()
         .https_or_http()
         .enable_http1()
         .enable_http2()

@@ -222,9 +222,11 @@ impl HttpExchange for Exchange {
     }
 }
 
-/// What a request that got no reply failed of, as the engine counts it.
+/// What a request that got no reply failed of, as the engine counts it. The
+/// engine's error does not keep the cause, so it is logged here.
 fn failure(error: &anyhow::Error) -> HttpFailure {
     let message = format!("{error:#}");
+    warn!("private lookup request failed: {message}");
     if message.contains("body limit") {
         HttpFailure::TooLarge
     } else if message.contains("timed out") {
