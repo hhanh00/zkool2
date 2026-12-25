@@ -65,9 +65,13 @@ runs:
         rm $HOME/Library/MobileDevice/Provisioning\ Profiles/*.provisionprofile
         openssl enc -pbkdf2 -aes-256-cbc -salt -d -in misc/ios.mobileprovision.enc -out $HOME/Library/MobileDevice/Provisioning\ Profiles/ios.mobileprovision -pass pass:$JKS_PASSWORD
         xcode-project use-profiles
-        flutter build ipa --export-options-plist=ios/export_options.plist
+        # App Store Connect takes at most three integers as the version, and
+        # Flutter makes 6.42.0.4 of 6.42.0-rc.4: the release candidates are
+        # told apart by the build number.
+        flutter build ipa --build-name="${VERSION%%[-+]*}" --export-options-plist=ios/export_options.plist
       env:
         JKS_PASSWORD: ${{ inputs.jks }}
+        VERSION: ${{ inputs.version }}
     - name: Move to outdir
       id: out
       shell: bash
