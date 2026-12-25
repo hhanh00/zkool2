@@ -258,9 +258,13 @@ async fn retrieve(
     }
     known.insert(u64::from(range_end.height), display_hash(&range_end.hash));
     let handle = tokio::runtime::Handle::current();
+    let coin = c.clone();
     let chain = WalletChain::new(
         c.network(),
-        c.sync_client().await?,
+        Box::new(move || {
+            let coin = coin.clone();
+            Box::pin(async move { coin.sync_client().await })
+        }),
         Anchor {
             height: u64::from(tip.height),
             hash: display_hash(&tip.hash),
@@ -282,8 +286,12 @@ async fn retrieve(
             if cancel.is_cancelled() {
                 bail!("Sync canceled");
             }
-            if pass(&mut store, &exchange, &chain, entries.clone(), &target)? == Pass::Complete {
-                break;
+            match pass(&mut store, &exchange, &chain, entries.clone(), &target) {
+                Ok(Pass::Complete) => break,
+                Ok(Pass::More) => {}
+                // A block that could not be checked is the cause of
+                // whatever the pass ended with.
+                Err(e) => return Err(chain.failure().map_or(e, |failure| anyhow!(failure))),
             }
         }
         Ok(store.events()?)
