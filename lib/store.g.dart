@@ -170,6 +170,69 @@ abstract class _$WhatsNewOffer extends $Notifier<WhatsNew?> {
   }
 }
 
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+
+@ProviderFor(ConnectionInUse)
+final connectionInUseProvider = ConnectionInUseProvider._();
+
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+final class ConnectionInUseProvider
+    extends $NotifierProvider<ConnectionInUse, AppSettings?> {
+  /// The settings whose connection the open wallet uses; null until one is
+  /// applied. Not the settings themselves: those load before the wallet's own
+  /// are known, and may be reloaded without being applied (#1803).
+  ConnectionInUseProvider._()
+      : super(
+          from: null,
+          argument: null,
+          retry: null,
+          name: r'connectionInUseProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$connectionInUseHash();
+
+  @$internal
+  @override
+  ConnectionInUse create() => ConnectionInUse();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AppSettings? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AppSettings?>(value),
+    );
+  }
+}
+
+String _$connectionInUseHash() => r'3018f6e45cec20291dc4cf3c2a9d1b2951bdb6e3';
+
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+
+abstract class _$ConnectionInUse extends $Notifier<AppSettings?> {
+  AppSettings? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<AppSettings?, AppSettings?>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<AppSettings?, AppSettings?>,
+        AppSettings?,
+        Object?,
+        Object?>;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SyncStateAccount)
 final syncStateAccountProvider = SyncStateAccountFamily._();
 
@@ -665,7 +728,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'5d80d9ea447d79bfa9c9bb95c2862111b4e160ba';
+    r'c94299d858f64d4541dbde6b0beedd5a938c7ab3';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();

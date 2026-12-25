@@ -105,6 +105,21 @@ Coin withConnection(Coin c, AppSettings settings) => c
     .setTransport(transport: settings.transport)
     .setOffline(offline: settings.offline);
 
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+@Riverpod(keepAlive: true)
+class ConnectionInUse extends _$ConnectionInUse {
+  @override
+  AppSettings? build() => null;
+
+  /// Makes `c` the open wallet, with the connection of `settings`.
+  void apply(Coin c, AppSettings settings) {
+    coinContext.set(coin: withConnection(c, settings));
+    state = settings;
+  }
+}
+
 final blockHeightService = BlockHeightService(
   fetchHeight: () => getCurrentHeight(c: coinContext.coin),
 );
@@ -624,7 +639,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
-    coinContext.set(coin: withConnection(c, settings));
+    ref.read(connectionInUseProvider.notifier).apply(c, settings);
     ref.read(priceProvider.notifier).follow(settings);
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.

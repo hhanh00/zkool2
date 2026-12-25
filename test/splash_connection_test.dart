@@ -280,6 +280,7 @@ void main() {
       final container = await start(tester, asks: true);
       await tester.pump(const Duration(minutes: 1));
       expect(api.requests, isEmpty);
+      expect(container.read(connectionInUseProvider), isNull, reason: 'none is chosen yet (#1803)');
       return container;
     }
 
@@ -298,6 +299,7 @@ void main() {
       expect(api.requests, ['price new 1']);
       final settings = container.read(appSettingsProvider).requireValue;
       expect(settings.transport, 1);
+      expect(container.read(connectionInUseProvider), settings);
       expect(settings.privateDetails.mode, PirMode.always);
       await stop(tester, container);
     });

@@ -378,7 +378,7 @@ void main() {
       await pumpUntil(tester, () => find.text("Proxy").evaluate().isNotEmpty, timeout: shortTimeout, what: "the transport selector");
       await tester.ensureVisible(find.text("Proxy"));
       await tester.pump();
-      await shots.take("recipe/images/19.tor", annots: () => [shots.boxAround([find.text("Direct").last, find.text("Proxy")]), ...noPath()]);
+      await shots.take("recipe/images/19.tor", annots: () => [shots.boxAround([find.descendant(of: find.byType(SegmentedButton<int>), matching: find.text("Direct")), find.text("Proxy")]), ...noPath()]);
       await tester.ensureVisible(fieldNamed("autosync").first);
       await tester.pump();
       await shots.take("recipe/images/11.autosync", annots: () => [shots.box(fieldNamed("autosync")), ...noPath()]);

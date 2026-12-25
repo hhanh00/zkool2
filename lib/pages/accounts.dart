@@ -87,10 +87,6 @@ class AccountListPageState extends ConsumerState<AccountListPage> {
               const Gap(8),
               if (pageData.price != null) ExchangeRateButton(),
               const Gap(8),
-              if (pageData.settings.offline) ...[
-                Text("Wallet is in offline mode", style: tt.labelSmall),
-                const Gap(8),
-              ],
               const PrivateLookupNotice(),
             ],
             builder: (context, index, account, {selected, onSelectChanged}) {

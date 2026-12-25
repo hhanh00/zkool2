@@ -65,6 +65,8 @@ void main() {
     expect(api.written['transport'], '3', reason: 'writes before the failure landed');
     expect(api.written.containsKey('currency'), isFalse, reason: 'writes after the failure did not run');
 
+    expect(container.read(connectionInUseProvider), isNull, reason: 'what was not applied is not in use (#1803)');
+
     notifier.reload();
     final reloaded = await container.read(appSettingsProvider.future);
     expect(reloaded.transport, 0, reason: 'with no database open the loader falls back to the default');

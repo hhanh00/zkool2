@@ -102,6 +102,8 @@ void main() {
     final (container, settings) = await _open(first);
     await container.read(appSettingsProvider.notifier).save(settings.copyWith(transport: 2, offline: true));
     expect(first["transport"], "2");
+    expect(container.read(connectionInUseProvider)?.transport, 2, reason: "a save applies the connection (#1803)");
+    expect(container.read(connectionInUseProvider)?.offline, isTrue);
     expect(await SharedPreferencesAsync().getInt("transport"), 1, reason: "the preference is no longer written");
     expect((await _open({})).$2.transport, 1, reason: "another wallet is not changed");
   });

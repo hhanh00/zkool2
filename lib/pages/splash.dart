@@ -125,8 +125,7 @@ class SplashPageState extends ConsumerState<SplashPage> {
       await ref.read(vaultProvider.future);
     }
     logger.i("LWD ${settings.lwd}, account ${account?.id}");
-    c = withConnection(c, settings);
-    coinContext.set(coin: c);
+    ref.read(connectionInUseProvider.notifier).apply(c, settings);
     ref.read(walletBackgroundProvider).open(settings);
     setState(() => openDatabaseSuccess = true);
   }
