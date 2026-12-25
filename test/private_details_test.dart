@@ -25,6 +25,7 @@ import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/missing_details.dart';
+import 'package:zkool/widgets/connection_line.dart';
 
 import 'platform_fakes.dart';
 
@@ -611,6 +612,22 @@ void main() {
       unawaited(router.push('/settings'));
       await settle(tester);
       expect(button(tester).selected, {PrivacyPreset.private}, reason: 'worked out again, not stored');
+    });
+
+    testWidgets('warns about the performance of Nym while it is chosen', (tester) async {
+      final warning = find.text(nymWarning, skipOffstage: false);
+      await open(tester, container(_draft(transport: 1, details: off)), '/settings');
+      expect(warning, findsNothing);
+      for (final (label, matcher) in [('Nym', findsOneWidget), ('Tor', findsNothing)]) {
+        final segment = find.descendant(of: find.byType(SegmentedButton<int>), matching: find.text(label));
+        await tester.ensureVisible(segment);
+        await tester.tap(segment);
+        await settle(tester);
+        expect(warning, matcher, reason: label);
+      }
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
+      expect(warning, findsOneWidget, reason: 'a Nym server');
     });
 
     testWidgets('with a Nym server it is Custom and disabled', (tester) async {

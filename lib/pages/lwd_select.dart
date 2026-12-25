@@ -4,6 +4,7 @@ import 'package:data_table_2/data_table_2.dart';
 import 'package:zkool/src/rust/api/network.dart';
 import 'package:gap/gap.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/connection_line.dart';
 
 import '../main.dart';
 
@@ -87,7 +88,13 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
       child: ListTile(
         leading: const Icon(Icons.hub, color: Colors.teal),
         title: const Text("Zcash over Nym mixnet (nym-rpc)"),
-        subtitle: Text(shortAddr, style: tt.bodySmall, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(shortAddr, style: tt.bodySmall, overflow: TextOverflow.ellipsis),
+            Text(nymWarning, style: tt.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error)),
+          ],
+        ),
         trailing: IconButton(
           tooltip: "Paste a Nym service address",
           icon: const Icon(Icons.edit),

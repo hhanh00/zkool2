@@ -22,6 +22,8 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/attention_banner.dart';
+import 'package:zkool/widgets/connection_line.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/vault_account_picker.dart';
@@ -588,6 +590,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
         ),
       ),
     ),
+    if (transportInUse(lwd: settings.lwd, transport: settings.transport) == nymTransport) const AttentionBanner(nymWarning),
     if (isNymServer)
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),

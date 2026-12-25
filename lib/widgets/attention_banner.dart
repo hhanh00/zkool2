@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 
-/// A warning card for what needs the user's attention on an account or a
-/// transaction, with the action that settles it.
+/// A warning card for what needs the user's attention on an account, a
+/// transaction or a setting, with the action that settles it.
 class AttentionBanner extends StatelessWidget {
   final String text;
 

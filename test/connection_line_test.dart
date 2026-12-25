@@ -216,6 +216,18 @@ void main() {
     expect(find.byType(ConnectionDialog), findsOneWidget, reason: 'it opens again');
   });
 
+  testWidgets('the dialog warns about the performance of Nym only', (tester) async {
+    final c = await pump(tester);
+    for (final (transport, matcher) in [(1, findsNothing), (2, findsOneWidget)]) {
+      await apply(tester, c, _settings(transport: transport));
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(nymWarning), matcher);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+  });
+
   test('a long server address loses its middle', () {
     expect(shortServer('https://zec.rocks:443'), 'https://zec.rocks:443');
     final short = shortServer('nym://${'a' * 44}.${'b' * 44}@${'c' * 44}');

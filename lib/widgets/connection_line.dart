@@ -9,6 +9,10 @@ import 'package:zkool/store.dart';
 /// One half of the line: what it shows, and what it means.
 typedef ConnectionFact = ({IconData icon, String label, String explanation});
 
+/// Said wherever Nym is chosen or explained.
+const nymWarning = "Nym currently has low performance, which can cause many issues: "
+    "requests time out, and a sync can stop before it is done.";
+
 /// How the wallet reaches its server.
 ConnectionFact connectionFact(AppSettings settings) {
   if (settings.offline) {
@@ -32,7 +36,7 @@ ConnectionFact connectionFact(AppSettings settings) {
     nymTransport => (
         icon: Icons.shuffle,
         label: "Nym",
-        explanation: "Connects through the Nym mixnet. The server can't see your IP address.",
+        explanation: "Connects through the Nym mixnet. The server can't see your IP address. $nymWarning",
       ),
     3 => (
         icon: Icons.alt_route,
