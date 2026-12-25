@@ -1,19 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_form_builder/flutter_form_builder.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zkool/main.dart';
 import 'package:zkool/src/rust/api/contacts.dart';
-import 'package:zkool/src/rust/api/openalias.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/validators.dart';
 import 'package:zkool/widgets/contact_picker.dart';
+import 'package:zkool/widgets/openalias_lookup.dart';
 import 'package:zkool/widgets/scanner.dart';
 
 class ContactEditPage extends ConsumerStatefulWidget {
@@ -275,39 +275,35 @@ class ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   void onImportOpenalias() async {
-    print("Importing OpenAlias");
-    final alias = await inputText(context, title: "Enter OpenAlias name");
-    if (alias == null || alias.trim().isEmpty) return;
+    final alias = (await inputText(context, title: "Enter OpenAlias name"))?.trim();
+    if (alias == null || alias.isEmpty || !mounted) return;
 
-    try {
-      final result = await resolveOpenalias(alias: alias.trim(), c: c);
-      if (result.recipients.isEmpty) {
-        showMessage(context, "No Zcash addresses were found for '$alias'.", title: "No address found");
-        return;
-      }
-      if (result.dnssecStatus != 'verified') {
-        final (title, message) = switch (result.dnssecStatus) {
-          'unsigned' => (
-              'DNSSEC not available',
-              'The domain for $alias does not support DNSSEC. '
-                  'The response could not be cryptographically verified. '
-                  'Proceed anyway?',
-            ),
-          _ => ('Untrusted response', 'Proceed anyway?'),
-        };
-        final confirmed = await confirmDialog(
-          context,
-          title: title,
-          message: message,
-        );
-        if (!confirmed) return;
-      }
-      _addAddresses(result.recipients.map((r) => r.address));
-    } on AnyhowException catch (e) {
-      showMessage(context, e.message, title: "OpenAlias Error");
-    } catch (e) {
-      showMessage(context, e.toString(), title: "OpenAlias Error");
-    }
+    final lookup = OpenaliasLookup(alias);
+    BuildContext? progress;
+    // Closing the dialog in any other way cancels too.
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) {
+          progress = context;
+          return Dialog(child: OpenaliasProgress(alias: alias, onCancel: () => Navigator.of(context).pop()));
+        },
+      ).whenComplete(() {
+        progress = null;
+        lookup.cancel();
+      }),
+    );
+    final recipients = await openaliasRecipients(
+      context,
+      lookup,
+      active: () => mounted && !(ref.read(lifecycleProvider).value ?? false),
+      onDone: () {
+        final dialog = progress;
+        if (dialog != null && dialog.mounted) Navigator.of(dialog).pop();
+      },
+    );
+    if (recipients != null && mounted) _addAddresses(recipients.map((r) => r.address));
   }
 
   void onImportFromContacts() async {
