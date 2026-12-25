@@ -28,6 +28,7 @@ import 'api/transaction.dart';
 import 'api/vault.dart';
 import 'api/voting.dart';
 import 'api/voting_drive.dart';
+import 'api/voting_store.dart';
 import 'api/zsa.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -325,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VotingDriveStatus dco_decode_box_autoadd_voting_drive_status(dynamic raw);
 
   @protected
+  VotingStoreProblem dco_decode_box_autoadd_voting_store_problem(dynamic raw);
+
+  @protected
   Candle dco_decode_candle(dynamic raw);
 
   @protected
@@ -610,6 +614,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       dynamic raw);
 
   @protected
+  VotingStoreProblem? dco_decode_opt_box_autoadd_voting_store_problem(
+      dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
@@ -776,6 +784,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VotingSelection dco_decode_voting_selection(dynamic raw);
+
+  @protected
+  VotingStoreProblem dco_decode_voting_store_problem(dynamic raw);
 
   @protected
   ZsaHolding dco_decode_zsa_holding(dynamic raw);
@@ -1036,6 +1047,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VotingDriveStatus sse_decode_box_autoadd_voting_drive_status(
+      SseDeserializer deserializer);
+
+  @protected
+  VotingStoreProblem sse_decode_box_autoadd_voting_store_problem(
       SseDeserializer deserializer);
 
   @protected
@@ -1340,6 +1355,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  VotingStoreProblem? sse_decode_opt_box_autoadd_voting_store_problem(
+      SseDeserializer deserializer);
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
@@ -1515,6 +1534,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VotingSelection sse_decode_voting_selection(SseDeserializer deserializer);
+
+  @protected
+  VotingStoreProblem sse_decode_voting_store_problem(
+      SseDeserializer deserializer);
 
   @protected
   ZsaHolding sse_decode_zsa_holding(SseDeserializer deserializer);
@@ -1790,6 +1813,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_voting_drive_status(
       VotingDriveStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_voting_store_problem(
+      VotingStoreProblem self, SseSerializer serializer);
 
   @protected
   void sse_encode_candle(Candle self, SseSerializer serializer);
@@ -2115,6 +2142,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       VotingDriveStatus? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_voting_store_problem(
+      VotingStoreProblem? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -2300,6 +2331,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_voting_selection(
       VotingSelection self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_voting_store_problem(
+      VotingStoreProblem self, SseSerializer serializer);
 
   @protected
   void sse_encode_zsa_holding(ZsaHolding self, SseSerializer serializer);

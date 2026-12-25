@@ -24,4 +24,5 @@ pub mod vault;
 #[path = "voting_list.rs"]
 pub mod voting;
 pub mod voting_drive;
+pub mod voting_store;
 pub mod zsa;

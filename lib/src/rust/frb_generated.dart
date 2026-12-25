@@ -28,6 +28,7 @@ import 'api/transaction.dart';
 import 'api/vault.dart';
 import 'api/voting.dart';
 import 'api/voting_drive.dart';
+import 'api/voting_store.dart';
 import 'api/zsa.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -102,7 +103,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1242598738;
+  int get rustContentHash => -731179962;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -831,6 +832,11 @@ abstract class RustLibApi extends BaseApi {
       required int numOptions,
       required int account,
       required Coin c});
+
+  Future<VotingStoreProblem?> crateApiVotingStoreVotingStoreCheck(
+      {required Coin c});
+
+  Future<void> crateApiVotingStoreVotingStoreErase({required Coin c});
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_Coin;
 
@@ -7171,6 +7177,59 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         ],
       );
 
+  @override
+  Future<VotingStoreProblem?> crateApiVotingStoreVotingStoreCheck(
+      {required Coin c}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 223, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_opt_box_autoadd_voting_store_problem,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiVotingStoreVotingStoreCheckConstMeta,
+      argValues: [c],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiVotingStoreVotingStoreCheckConstMeta =>
+      const TaskConstMeta(
+        debugName: "voting_store_check",
+        argNames: ["c"],
+      );
+
+  @override
+  Future<void> crateApiVotingStoreVotingStoreErase({required Coin c}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 224, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiVotingStoreVotingStoreEraseConstMeta,
+      argValues: [c],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiVotingStoreVotingStoreEraseConstMeta =>
+      const TaskConstMeta(
+        debugName: "voting_store_erase",
+        argNames: ["c"],
+      );
+
   Future<void> Function(int, dynamic)
       encode_DartFn_Inputs_list_prim_u_8_strict_Output_unit_AnyhowException(
           FutureOr<void> Function(Uint8List) raw) {
@@ -7757,6 +7816,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   VotingDriveStatus dco_decode_box_autoadd_voting_drive_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_voting_drive_status(raw);
+  }
+
+  @protected
+  VotingStoreProblem dco_decode_box_autoadd_voting_store_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_voting_store_problem(raw);
   }
 
   @protected
@@ -8644,6 +8709,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VotingStoreProblem? dco_decode_opt_box_autoadd_voting_store_problem(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_voting_store_problem(raw);
+  }
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
@@ -9474,6 +9548,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VotingStoreProblem dco_decode_voting_store_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return VotingStoreProblem(
+      inUse: dco_decode_bool(arr[0]),
+      message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   ZsaHolding dco_decode_zsa_holding(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -10051,6 +10137,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_voting_drive_status(deserializer));
+  }
+
+  @protected
+  VotingStoreProblem sse_decode_box_autoadd_voting_store_problem(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_voting_store_problem(deserializer));
   }
 
   @protected
@@ -11245,6 +11338,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VotingStoreProblem? sse_decode_opt_box_autoadd_voting_store_problem(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_voting_store_problem(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -12156,6 +12261,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  VotingStoreProblem sse_decode_voting_store_problem(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_inUse = sse_decode_bool(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return VotingStoreProblem(inUse: var_inUse, message: var_message);
+  }
+
+  @protected
   ZsaHolding sse_decode_zsa_holding(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_idAsset = sse_decode_i_64(deserializer);
@@ -12772,6 +12886,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       VotingDriveStatus self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_voting_drive_status(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_voting_store_problem(
+      VotingStoreProblem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_voting_store_problem(self, serializer);
   }
 
   @protected
@@ -13731,6 +13852,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_voting_store_problem(
+      VotingStoreProblem? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_voting_store_problem(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_String(
       List<String>? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -14376,6 +14508,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.proposalId, serializer);
     sse_encode_decision(self.decision, serializer);
+  }
+
+  @protected
+  void sse_encode_voting_store_problem(
+      VotingStoreProblem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.inUse, serializer);
+    sse_encode_String(self.message, serializer);
   }
 
   @protected
