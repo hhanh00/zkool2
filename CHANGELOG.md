@@ -1,6 +1,29 @@
 # Changelog
 
 
+## [6.42.0-rc.4](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.3...zkool-v6.42.0-rc.4) (2026-12-25)
+
+
+### Features
+
+* **openalias:** look names up over HTTPS on the wallet's connection ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([0d007a1](https://github.com/hhanh00/zkool2/commit/0d007a1aa28cc59667e18165238df0993c537dc6))
+* **openalias:** show a failed lookup, and let it be cancelled ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([ff19ca4](https://github.com/hhanh00/zkool2/commit/ff19ca41e64c802ce3d3fe6e7d4e5fc9b3e9ed37))
+* **privacy:** ask before looking addresses up publicly ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([7b8d291](https://github.com/hhanh00/zkool2/commit/7b8d29191ed46456ef70e9e2e2358585489e9091))
+* **privacy:** ask before opening a block explorer link ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([ab95533](https://github.com/hhanh00/zkool2/commit/ab955338e05c0e25a6ead64805ba2d8c2113efff))
+* **privacy:** ask before opening a link in a memo ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([3431dd7](https://github.com/hhanh00/zkool2/commit/3431dd72fc698b37c607c52cfad8fbff46aea168))
+* **privacy:** Private never looks addresses up publicly ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([77a8191](https://github.com/hhanh00/zkool2/commit/77a8191a61fc6ddf1c38e66209cc42ba1efa1413))
+* **sync:** retry a failed block check of a private lookup ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([46cc89f](https://github.com/hhanh00/zkool2/commit/46cc89fd682cfb1bde51db154328f02e8df90871))
+* **ui:** show how the wallet connects under every page ([#1803](https://github.com/hhanh00/zkool2/issues/1803)) ([1148fff](https://github.com/hhanh00/zkool2/commit/1148fff0206558b31c62d47d33cd8a5755f577da))
+* **ui:** show the attempts of a sync and of its private lookup ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([6bc944b](https://github.com/hhanh00/zkool2/commit/6bc944b3f984b62f3c4db0c1fc1a25d2705d23a4))
+* **ui:** warn that Nym currently has low performance ([7f1edf8](https://github.com/hhanh00/zkool2/commit/7f1edf8b7eaa3ab0ac84b448f68efbec0938a60a))
+
+
+### Bug Fixes
+
+* **net:** trust the built-in roots for web requests over Tor and Nym ([21e01a8](https://github.com/hhanh00/zkool2/commit/21e01a8d88bbc7afea9b8340458d610d9c633b80))
+* **privacy:** keep Nym as the transport of a nym:// server ([#1803](https://github.com/hhanh00/zkool2/issues/1803)) ([2a0e179](https://github.com/hhanh00/zkool2/commit/2a0e1791f6c6c9f63917c60d5daf72185c60ee2f))
+* **privacy:** say whose IP address a link reveals ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([198f670](https://github.com/hhanh00/zkool2/commit/198f670717f7bb0d00ffe62c11c78d187144b48e))
+
 ## [6.42.0-rc.3](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.2...zkool-v6.42.0-rc.3) (2026-12-25)
 
 
