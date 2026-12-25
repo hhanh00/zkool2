@@ -665,7 +665,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'88e3e2b477c968fc0e2fab81402b77f21f41ff23';
+    r'af570eaea25e0e41ef4020535b4abbf8cc20a946';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -943,7 +943,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'bf3e2f401188d60c99da7b3255483fdf1334d75c';
+    r'a2b2d20cf1ccd8a128eaf81054d231172147d349';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();

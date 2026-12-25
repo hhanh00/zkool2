@@ -1230,7 +1230,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     // next tick, and a positive one (re)starts autoSync while 0 stops it.
     final interval = int.tryParse(value) ?? 0;
     await ref.read(appSettingsProvider.notifier).setSyncInterval(value);
-    ref.read(synchronizerProvider.notifier).autoSync(interval: interval);
+    ref.read(walletBackgroundProvider).setSyncInterval(interval);
   }
 
   void onDatabaseManager() async {

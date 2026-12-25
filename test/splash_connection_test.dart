@@ -160,10 +160,10 @@ void main() {
     }
   }
 
-  void addWallet(String name, {required int transport}) {
+  void addWallet(String name, {required int transport, bool hasAccount = true}) {
     File('${dir.path}/$name.db').writeAsStringSync('');
     api.props[name] = {'transport': '$transport'};
-    api.accounts[name] = [_account(1)];
+    api.accounts[name] = [if (hasAccount) _account(1)];
   }
 
   Future<ProviderContainer> start(WidgetTester tester) async {
@@ -183,8 +183,7 @@ void main() {
   /// Ends the timers, which the test must not leave behind.
   Future<void> stop(WidgetTester tester, ProviderContainer container) async {
     container.read(priceProvider.notifier).setAutoFetchFx(false, '', '');
-    // Not awaited: under the test clock a stream's cancel never completes.
-    unawaited(container.read(synchronizerProvider.notifier).autoSync(interval: 0));
+    container.read(synchronizerProvider.notifier).stopAutoSync();
     await tester.pump(const Duration(seconds: 10));
   }
 
@@ -206,6 +205,45 @@ void main() {
     addWallet('direct', transport: 0);
     final container = await start(tester);
     await tester.pump(const Duration(minutes: 1));
+    expect(api.requests, isEmpty);
+    await stop(tester, container);
+  });
+
+  testWidgets('the poll and the mempool listener use the transport of the wallet', (tester) async {
+    useInMemoryPrefs({'database': 'tor'});
+    addWallet('tor', transport: 1);
+    final container = await start(tester);
+    expect(api.requests, unorderedEquals(['height tor 1', 'mempool tor 1']));
+    await tester.pump(const Duration(seconds: 10));
+    expect(api.of('height'), ['height tor 1', 'height tor 1'], reason: 'the poll runs');
+    expect(api.of('mempool'), hasLength(1));
+    await stop(tester, container);
+  });
+
+  testWidgets('nothing runs before the first account, nor after the last', (tester) async {
+    useInMemoryPrefs({'database': 'empty'});
+    addWallet('empty', transport: 1, hasAccount: false);
+    final container = await start(tester);
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.requests, isEmpty);
+
+    // Neither a new sync interval nor another connection starts them.
+    final settings = await container.read(appSettingsProvider.future);
+    await container.read(appSettingsProvider.notifier).save(settings.copyWith(proxy: 'socks5h://p:1'));
+    container.read(walletBackgroundProvider).setSyncInterval(10);
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.requests, isEmpty);
+
+    api.accounts['empty'] = [_account(1)];
+    container.invalidate(getAccountsProvider);
+    await settle(tester);
+    expect(api.requests.toSet(), {'height empty 1', 'mempool empty 1'});
+
+    api.accounts['empty'] = [];
+    container.invalidate(getAccountsProvider);
+    await settle(tester);
+    api.requests.clear();
+    await tester.pump(const Duration(seconds: 30));
     expect(api.requests, isEmpty);
     await stop(tester, container);
   });

@@ -606,10 +606,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     // old transport (#1785): the sync ends, and the height poll, stopped
     // while offline, starts the next one.
     if (previous == null || !previous.sameConnection(settings)) {
-      final synchronizer = ref.read(synchronizerProvider.notifier);
-      unawaited(synchronizer.cancelSynchronization());
-      unawaited(synchronizer.autoSync());
-      unawaited(ref.read(mempoolProvider.notifier).runMempoolListener());
+      ref.read(walletBackgroundProvider).reconnect();
     }
   }
 
@@ -1225,8 +1222,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     final effectiveInterval = interval ?? (int.tryParse(settings.syncInterval) ?? 0);
 
     if (settings.offline || effectiveInterval <= 0) {
-      await _autoSyncSubscription?.cancel();
-      _autoSyncSubscription = null;
+      stopAutoSync();
       return;
     }
 
@@ -1246,6 +1242,12 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
       final height = blockHeightService.lastHeight ?? await blockHeightService.fetchCurrent();
       _queueAutoSync(height, force: true);
     }
+  }
+
+  /// Ends the height poll.
+  void stopAutoSync() {
+    unawaited(_autoSyncSubscription?.cancel());
+    _autoSyncSubscription = null;
   }
 
   /// Autosync requests go through the same queue as manual ones: a request
@@ -1305,6 +1307,56 @@ Future<void> cancelSyncFromPage(BuildContext context, WidgetRef ref) async {
   if (!disable) return;
   await ref.read(appSettingsProvider.notifier).setSyncInterval("0");
   await ref.read(synchronizerProvider.notifier).autoSync(interval: 0);
+}
+
+final walletBackgroundProvider = Provider((ref) => WalletBackground(ref));
+
+/// What runs on its own for the open wallet: the height poll with its auto
+/// syncs, the mempool listener and the price fetch. The splash opens it once
+/// the wallet's connection is applied. The poll and the listener wait for the
+/// first account: a wallet without one has nothing to look for (#1785).
+class WalletBackground {
+  final Ref _ref;
+  WalletBackground(this._ref);
+
+  bool _running = false;
+
+  void open(AppSettings settings) {
+    _ref.read(priceProvider.notifier).follow(settings);
+    _ref.container.listen(getAccountsProvider, fireImmediately: true, (_, accounts) {
+      final list = accounts.value;
+      if (list == null || accounts.isLoading) return;
+      _follow(list.isNotEmpty);
+    });
+  }
+
+  void _follow(bool hasAccounts) {
+    if (hasAccounts == _running) return;
+    _running = hasAccounts;
+    final synchronizer = _ref.read(synchronizerProvider.notifier);
+    final mempool = _ref.read(mempoolProvider.notifier);
+    if (hasAccounts) {
+      unawaited(synchronizer.autoSync());
+      unawaited(mempool.runMempoolListener());
+    } else {
+      synchronizer.stopAutoSync();
+      unawaited(mempool.stopMempoolListener());
+    }
+  }
+
+  /// The connection changed: what runs starts over on the new one.
+  void reconnect() {
+    if (!_running) return;
+    final synchronizer = _ref.read(synchronizerProvider.notifier);
+    unawaited(synchronizer.cancelSynchronization());
+    unawaited(synchronizer.autoSync());
+    unawaited(_ref.read(mempoolProvider.notifier).runMempoolListener());
+  }
+
+  /// The auto sync interval changed: 0 ends the height poll.
+  void setSyncInterval(int interval) {
+    if (_running) unawaited(_ref.read(synchronizerProvider.notifier).autoSync(interval: interval));
+  }
 }
 
 @Riverpod(keepAlive: true)

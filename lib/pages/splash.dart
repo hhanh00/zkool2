@@ -117,11 +117,7 @@ class SplashPageState extends ConsumerState<SplashPage> {
     logger.i("LWD ${settings.lwd}, account ${account?.id}");
     c = withConnection(c, settings);
     coinContext.set(coin: c);
-    ref.read(priceProvider.notifier).follow(settings);
-    final synchronizer = ref.read(synchronizerProvider.notifier);
-    synchronizer.autoSync();
-    final mempool = ref.read(mempoolProvider.notifier);
-    unawaited(mempool.runMempoolListener());
+    ref.read(walletBackgroundProvider).open(settings);
     setState(() => openDatabaseSuccess = true);
   }
 }

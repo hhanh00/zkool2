@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/mempool.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
@@ -60,6 +61,11 @@ class _Api implements RustLibApi {
   int syncsCancelled = 0;
 
   @override
+  Future<List<Account>> crateApiAccountListAccounts({required Coin c}) async => [_account()];
+  @override
+  Future<int> crateApiNetworkGetCurrentHeight({required Coin c}) async => 100;
+
+  @override
   Future<void> crateApiSyncCancelSync({required Coin c}) async => syncsCancelled++;
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin("none");
@@ -75,6 +81,30 @@ class _Api implements RustLibApi {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+/// Synced to the tip, so that no sync starts.
+Account _account() => Account(
+      coin: 0,
+      id: 1,
+      name: "a",
+      aindex: 0,
+      dindex: 0,
+      useInternal: false,
+      birth: 1,
+      folder: const Folder(id: 0, name: ""),
+      position: 0,
+      hidden: false,
+      saved: true,
+      enabled: true,
+      internal: false,
+      incomingOnly: false,
+      fixedInternalChange: false,
+      hw: 0,
+      frost: false,
+      height: 100,
+      time: 0,
+      balance: BigInt.zero,
+    );
 
 MempoolMsg _tx(String id) => MempoolMsg.txId(
       MempoolTx(txid: id, amounts: [MempoolAmount(account: 1, name: "a", value: 1000)], notes: [], size: 250),
@@ -99,6 +129,7 @@ void main() {
     listener = container.read(mempoolProvider.notifier);
   });
   tearDown(() async {
+    container.read(synchronizerProvider.notifier).stopAutoSync();
     await listener.stopMempoolListener();
     container.dispose();
   });
@@ -133,10 +164,11 @@ void main() {
   });
 
   test("a saved connection setting restarts the listener, another does not", () async {
-    unawaited(listener.runMempoolListener());
-    await pumpEventQueue();
     final notifier = container.read(appSettingsProvider.notifier);
     var settings = await container.read(appSettingsProvider.future);
+    container.read(walletBackgroundProvider).open(settings);
+    await pumpEventQueue();
+    expect(fake.runs, hasLength(1));
 
     settings = settings.copyWith(darkMode: !settings.darkMode);
     await notifier.save(settings);
@@ -163,6 +195,8 @@ void main() {
     final notifier = container.read(appSettingsProvider.notifier);
     final synchronizer = container.read(synchronizerProvider.notifier);
     final settings = await container.read(appSettingsProvider.future);
+    container.read(walletBackgroundProvider).open(settings);
+    await pumpEventQueue();
     synchronizer.syncInProgress = true;
     addTearDown(() => synchronizer.syncInProgress = false);
 
