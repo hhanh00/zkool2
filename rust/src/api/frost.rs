@@ -170,6 +170,7 @@ pub(crate) async fn sync_frost_accounts(
         height,
         100,
         false,
+        false,
         c,
     )
     .await?;

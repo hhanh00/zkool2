@@ -17,6 +17,9 @@ class _FakeCoin implements Coin {
 
 /// A Rust API whose `proxy` property write fails; every other write lands.
 class _Api implements RustLibApi {
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
   final written = <String, String>{};
 
   @override
@@ -61,6 +64,8 @@ void main() {
     expect(api.written['lwd'], 'https://new.example', reason: 'writes before the failure landed');
     expect(api.written['transport'], '3', reason: 'writes before the failure landed');
     expect(api.written.containsKey('currency'), isFalse, reason: 'writes after the failure did not run');
+
+    expect(container.read(connectionInUseProvider), isNull, reason: 'what was not applied is not in use (#1803)');
 
     notifier.reload();
     final reloaded = await container.read(appSettingsProvider.future);

@@ -8,6 +8,8 @@ use crate::db::calculate_balance;
 use crate::io::SyncHeight;
 #[cfg(feature = "flutter")]
 use crate::sync::driver::SyncRequest;
+#[cfg(feature = "flutter")]
+use crate::sync::PrivateLookupFailed;
 use crate::sync::driver::Rewind;
 use crate::sync::BlockHeader;
 use crate::with_context;
@@ -19,10 +21,12 @@ use flutter_rust_bridge::frb;
 
 /// Synchronize `accounts` up to `current_height`, streaming progress and
 /// finally the outcome. A failure is delivered as the stream's error; the
-/// stream never ends without either a `Finished` event or an error.
+/// stream never ends without a `Finished` event, a `PrivateLookupFailed`
+/// one, or an error.
 ///
 /// `fast` skips the memo and transaction-detail pass; the caller fetches
-/// details afterwards.
+/// details afterwards. `public_lookup` is the user's agreement to look the
+/// transparent addresses up publicly in this sync.
 #[cfg(feature = "flutter")]
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "flutter", frb)]
@@ -32,6 +36,7 @@ pub async fn synchronize(
     current_height: u32,
     checkpoint_age: u32,
     fast: bool,
+    public_lookup: bool,
     c: &Coin,
 ) -> Result<()> {
     // The driver reports through a channel; forward it to the stream.
@@ -47,6 +52,7 @@ pub async fn synchronize(
         current_height,
         checkpoint_age,
         skip_details: fast,
+        public_lookup,
     };
     let result = match c.driver() {
         Ok(driver) => driver.sync(c, request, events).await,
@@ -54,7 +60,15 @@ pub async fn synchronize(
     };
     match result {
         Ok(outcome) => progress.send(SyncEvent::Finished { outcome }).await,
-        Err(e) => progress.send_error(e.context("Cannot synchronize")).await,
+        Err(e) => match e.downcast_ref::<PrivateLookupFailed>() {
+            Some(failed) => {
+                let event = SyncEvent::PrivateLookupFailed {
+                    reason: failed.reason.clone(),
+                };
+                progress.send(event).await
+            }
+            None => progress.send_error(e.context("Cannot synchronize")).await,
+        },
     }
     Ok(())
 }
@@ -139,8 +153,15 @@ pub enum SyncOutcome {
 pub enum SyncEvent {
     Progress { height: u32, time: u32 },
     /// The transparent addresses are being looked up through Transparent
-    /// PIR, after the shielded scan of the range.
-    Transparent,
+    /// PIR, before the shielded scan of the range. Sent again with each
+    /// attempt at a block check that failed, from the second on, and with the
+    /// first once one worked.
+    PrivateLookup { attempt: u32, attempts: u32 },
+    /// The sync stopped because that lookup failed, and nothing was asked
+    /// publicly: the user is to say what to do. The last event.
+    PrivateLookupFailed {
+        reason: String,
+    },
     Finished { outcome: SyncOutcome },
 }
 

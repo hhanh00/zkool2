@@ -25,6 +25,7 @@ import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/missing_details.dart';
+import 'package:zkool/widgets/connection_line.dart';
 
 import 'platform_fakes.dart';
 
@@ -112,6 +113,7 @@ class _Api implements RustLibApi {
     required int currentHeight,
     required int checkpointAge,
     required bool fast,
+    required bool publicLookup,
     required Coin c,
   }) =>
       (sync = StreamController<SyncEvent>()).stream;
@@ -540,18 +542,20 @@ void main() {
       await settle(tester);
     }
 
+    const always = PrivateDetails(mode: PirMode.always, server: '');
     const whenPossible = PrivateDetails(mode: PirMode.whenPossible, server: '');
     const off = PrivateDetails(mode: PirMode.off, server: '');
 
     testWidgets('shows what the settings amount to', (tester) async {
       final cases = <(AppSettings, PrivacyPreset?)>[
-        (_draft(transport: 1, details: whenPossible), PrivacyPreset.private),
+        (_draft(transport: 1, details: always), PrivacyPreset.private),
         (_draft(transport: 0, details: off), PrivacyPreset.direct),
         (_draft(transport: 1, details: off), null),
-        (_draft(transport: 0, details: whenPossible), null),
-        (_draft(transport: 2, details: whenPossible), null),
+        (_draft(transport: 0, details: always), null),
+        (_draft(transport: 2, details: always), null),
         (_draft(transport: 3, details: off), null),
-        (_draft(transport: 1, details: const PrivateDetails(mode: PirMode.always, server: '')), null),
+        // It may ask the server publicly: not what Private promises.
+        (_draft(transport: 1, details: whenPossible), null),
         (_draft(net: 'testnet', transport: 1), PrivacyPreset.private),
         (_draft(net: 'testnet', transport: 0), PrivacyPreset.direct),
       ];
@@ -576,7 +580,7 @@ void main() {
       await settle(tester);
       expect(c.read(appSettingsProvider).requireValue.transport, 1);
       expect(api.props['transport'], '1');
-      expect(api.stored, const PrivateDetails(mode: PirMode.whenPossible, server: server), reason: 'the address stays');
+      expect(api.stored, const PrivateDetails(mode: PirMode.always, server: server), reason: 'the address stays');
 
       unawaited(router.push('/settings'));
       await settle(tester);
@@ -589,7 +593,7 @@ void main() {
     });
 
     testWidgets('Custom shows the controls and changes nothing', (tester) async {
-      final c = container(_draft(transport: 1, details: whenPossible));
+      final c = container(_draft(transport: 1, details: always));
       final router = await open(tester, c, '/account');
       unawaited(router.push('/settings'));
       await settle(tester);
@@ -597,9 +601,9 @@ void main() {
       expect(button(tester).selected, {null});
       expect(controls, findsOneWidget);
       // They stay while they are used, even once they amount to a preset.
-      await tester.tap(mode('Always'));
-      await settle(tester);
       await tester.tap(mode('When possible'));
+      await settle(tester);
+      await tester.tap(mode('Always'));
       await settle(tester);
       expect(controls, findsOneWidget);
       router.pop();
@@ -610,6 +614,22 @@ void main() {
       expect(button(tester).selected, {PrivacyPreset.private}, reason: 'worked out again, not stored');
     });
 
+    testWidgets('warns about the performance of Nym while it is chosen', (tester) async {
+      final warning = find.text(nymWarning, skipOffstage: false);
+      await open(tester, container(_draft(transport: 1, details: off)), '/settings');
+      expect(warning, findsNothing);
+      for (final (label, matcher) in [('Nym', findsOneWidget), ('Tor', findsNothing)]) {
+        final segment = find.descendant(of: find.byType(SegmentedButton<int>), matching: find.text(label));
+        await tester.ensureVisible(segment);
+        await tester.tap(segment);
+        await settle(tester);
+        expect(warning, matcher, reason: label);
+      }
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
+      expect(warning, findsOneWidget, reason: 'a Nym server');
+    });
+
     testWidgets('with a Nym server it is Custom and disabled', (tester) async {
       await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
       expect(button(tester).selected, {null});
@@ -617,8 +637,27 @@ void main() {
       expect(find.textContaining('Transport selection is disabled'), findsOneWidget);
     });
 
+    testWidgets('an ordinary server entered after a Nym one stays on Nym, never Direct (#1803)', (tester) async {
+      final c = container(_draft(transport: 1, details: off));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      final lwd = find.byWidgetPredicate((w) => w is FormBuilderTextField && w.name == 'lwd', skipOffstage: false);
+      final transport = find.byType(SegmentedButton<int>, skipOffstage: false);
+      await tester.ensureVisible(lwd);
+      await tester.enterText(lwd, 'nym://a.b@c');
+      await settle(tester);
+      expect(tester.widget<SegmentedButton<int>>(transport).selected, {2}, reason: 'the selector shows Nym');
+      await tester.enterText(lwd, 'https://zec.rocks');
+      await settle(tester);
+      router.pop();
+      await settle(tester);
+      expect(api.props['lwd'], 'https://zec.rocks');
+      expect(api.props['transport'], '2');
+    });
+
     testWidgets('a preset does not keep an address that would be refused', (tester) async {
-      final c = container(_draft(details: const PrivateDetails(mode: PirMode.always, server: '')));
+      final c = container(_draft(details: whenPossible));
       final router = await open(tester, c, '/account');
       unawaited(router.push('/settings'));
       await settle(tester);
@@ -627,7 +666,7 @@ void main() {
       await pick(tester, 'Private');
       router.pop();
       await settle(tester);
-      expect(api.stored, whenPossible);
+      expect(api.stored, always);
     });
   });
 

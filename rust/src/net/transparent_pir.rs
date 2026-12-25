@@ -21,15 +21,18 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
+use futures::future::BoxFuture;
 use hyper::Method;
 use rusqlite::Connection;
 use sha2::{Digest as _, Sha256};
 use sqlx::SqliteConnection;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
+use tracing::warn;
 use zakura_pir_client::transparent::engine::transport::{FilterSource, ShardTransport};
 use zakura_pir_client::transparent::engine::{
     parse_init, sync_into, Acceptance, Anchor, ChainView, Completion, IncompleteReason,
@@ -219,9 +222,11 @@ impl HttpExchange for Exchange {
     }
 }
 
-/// What a request that got no reply failed of, as the engine counts it.
+/// What a request that got no reply failed of, as the engine counts it. The
+/// engine's error does not keep the cause, so it is logged here.
 fn failure(error: &anyhow::Error) -> HttpFailure {
     let message = format!("{error:#}");
+    warn!("private lookup request failed: {message}");
     if message.contains("body limit") {
         HttpFailure::TooLarge
     } else if message.contains("timed out") {
@@ -231,14 +236,37 @@ fn failure(error: &anyhow::Error) -> HttpFailure {
     }
 }
 
+/// Opens a new connection to the wallet's own server.
+pub type Connect = Box<dyn Fn() -> BoxFuture<'static, Result<Client>> + Send + Sync>;
+
+/// Told which attempt at a block check is about to be made: the second and
+/// the third as they come, and the first again once one has worked.
+pub type OnAttempt = Arc<dyn Fn(u32) + Send + Sync>;
+
+/// How many times a block is asked for before the lookup fails.
+pub const CHECK_ATTEMPTS: u32 = RETRY_DELAYS.len() as u32 + 1;
+
+/// The waits before the second and the third request for a block (#1800).
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
 /// The wallet's view of the chain, which the engine checks the shards it
 /// relies on against: the headers the wallet stored, and the other heights
 /// from the wallet's own server. Nothing above `tip` is accepted yet.
+///
+/// A request that fails is made again on a new connection. One that keeps
+/// failing ends the lookup: no other height is asked for, and
+/// [`WalletChain::failure`] says why.
 pub struct WalletChain {
     network: Network,
     tip: Anchor,
     hashes: Mutex<BTreeMap<u64, String>>,
-    client: Mutex<Client>,
+    connect: Connect,
+    /// The connection in use; none before the first request, and after one
+    /// that failed.
+    client: Mutex<Option<Client>>,
+    failure: Mutex<Option<String>>,
+    retry_delays: [Duration; 2],
+    on_attempt: OnAttempt,
     handle: Handle,
     cancel: CancellationToken,
 }
@@ -247,9 +275,10 @@ impl WalletChain {
     /// `known` maps heights to display hashes; `tip` is among them.
     pub fn new(
         network: Network,
-        client: Client,
+        connect: Connect,
         tip: Anchor,
         mut known: BTreeMap<u64, String>,
+        on_attempt: OnAttempt,
         handle: Handle,
         cancel: CancellationToken,
     ) -> Self {
@@ -258,10 +287,19 @@ impl WalletChain {
             network,
             tip,
             hashes: Mutex::new(known),
-            client: Mutex::new(client),
+            connect,
+            client: Mutex::new(None),
+            failure: Mutex::new(None),
+            retry_delays: RETRY_DELAYS,
+            on_attempt,
             handle,
             cancel,
         }
+    }
+
+    /// Why a block could not be checked, if one could not.
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().ok()?.clone()
     }
 
     fn lookup(&self, height: u64) -> Option<String> {
@@ -271,18 +309,67 @@ impl WalletChain {
         if let Some(hash) = self.hashes.lock().ok()?.get(&height) {
             return Some(hash.clone());
         }
+        if self.failure.lock().ok()?.is_some() {
+            return None;
+        }
         let height32 = u32::try_from(height).ok()?;
         let mut client = self.client.lock().ok()?;
-        let block = self.handle.block_on(async {
+        let hash = self.handle.block_on(async {
             tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => None,
-                block = client.block(&self.network, height32) => block.ok(),
+                hash = self.fetch(&mut client, height32) => Some(hash),
             }
         })?;
-        let hash = display_hash(&block.hash);
-        self.hashes.lock().ok()?.insert(height, hash.clone());
-        Some(hash)
+        match hash {
+            Ok(hash) => {
+                self.hashes.lock().ok()?.insert(height, hash.clone());
+                Some(hash)
+            }
+            Err(error) => {
+                *self.failure.lock().ok()? = Some(format!(
+                    "block {height} could not be checked with the wallet's server: {error:#}"
+                ));
+                None
+            }
+        }
+    }
+
+    /// The hash of the block at `height`, from the server.
+    async fn fetch(&self, client: &mut Option<Client>, height: u32) -> Result<String> {
+        let mut delays = self.retry_delays.iter();
+        let mut attempt = 1;
+        loop {
+            let error = match self.try_fetch(client, height).await {
+                Ok(hash) => {
+                    if attempt > 1 {
+                        (self.on_attempt)(1);
+                    }
+                    return Ok(hash);
+                }
+                Err(error) => error,
+            };
+            warn!(
+                "checking block {height} failed (attempt {attempt} of {CHECK_ATTEMPTS}): {error:#}"
+            );
+            let Some(delay) = delays.next() else {
+                return Err(error);
+            };
+            attempt += 1;
+            (self.on_attempt)(attempt);
+            tokio::time::sleep(*delay).await;
+        }
+    }
+
+    /// One request. The connection is kept only if it succeeds.
+    async fn try_fetch(&self, client: &mut Option<Client>, height: u32) -> Result<String> {
+        let mut connection = match client.take() {
+            Some(connection) => connection,
+            None => (self.connect)().await?,
+        };
+        let block = connection.block(&self.network, height).await?;
+        *client = Some(connection);
+        Ok(display_hash(&block.hash))
     }
 }
 
@@ -436,7 +523,10 @@ pub fn display_entry<E: HttpExchange>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio_stream::wrappers::ReceiverStream;
+    use tonic::async_trait;
+    use zcash_primitives::transaction::Transaction;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use zakura_pir_client::transparent::engine::{ScriptOrigin, StaticChain, TableKey};
     use zakura_pir_client::transparent::testing::service::{
@@ -545,6 +635,145 @@ mod tests {
             height: END,
             hash: synthetic(END).to_display_hex(),
         }
+    }
+
+    /// A server that only answers block requests, and fails the first ones.
+    struct Blocks {
+        fail: usize,
+        requests: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl crate::net::LwdServer for Blocks {
+        type CompactBlockStream = ReceiverStream<Result<crate::lwd::CompactBlock>>;
+        type TransactionStream = ReceiverStream<Result<(u32, Transaction, usize)>>;
+
+        async fn latest_height(&mut self) -> Result<u32> {
+            unimplemented!()
+        }
+        async fn block(&mut self, _: &Network, height: u32) -> Result<crate::lwd::CompactBlock> {
+            let request = self.requests.fetch_add(1, Ordering::SeqCst) + 1;
+            ensure!(request > self.fail, "server error {request}");
+            Ok(crate::lwd::CompactBlock {
+                height: u64::from(height),
+                hash: vec![height as u8; 32],
+                ..Default::default()
+            })
+        }
+        async fn block_range(
+            &mut self,
+            _: &Network,
+            _: u32,
+            _: u32,
+        ) -> Result<Self::CompactBlockStream> {
+            unimplemented!()
+        }
+        async fn transaction(&mut self, _: &Network, _: &[u8]) -> Result<(u32, Transaction)> {
+            unimplemented!()
+        }
+        async fn post_transaction(&mut self, _: u32, _: &[u8]) -> Result<String> {
+            unimplemented!()
+        }
+        async fn taddress_txs(
+            &mut self,
+            _: &Network,
+            _: &str,
+            _: u32,
+            _: u32,
+        ) -> Result<Self::TransactionStream> {
+            unimplemented!()
+        }
+        async fn mempool_stream(&mut self, _: &Network) -> Result<Self::TransactionStream> {
+            unimplemented!()
+        }
+        async fn tree_state(&mut self, _: u32) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+            unimplemented!()
+        }
+    }
+
+    /// A chain over a server failing its first `fail` block requests, with
+    /// the connections opened, the requests received and the attempts told.
+    fn chain(
+        fail: usize,
+        delay: Duration,
+        cancel: CancellationToken,
+    ) -> (WalletChain, Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<Mutex<Vec<u32>>>) {
+        let attempts = Arc::new(Mutex::new(vec![]));
+        let told = attempts.clone();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let connect: Connect = {
+            let (connections, requests) = (connections.clone(), requests.clone());
+            Box::new(move || {
+                connections.fetch_add(1, Ordering::SeqCst);
+                let requests = requests.clone();
+                Box::pin(async move { Ok(Box::new(Blocks { fail, requests }) as Client) })
+            })
+        };
+        let mut chain = WalletChain::new(
+            Network::Main,
+            connect,
+            target(),
+            BTreeMap::new(),
+            Arc::new(move |attempt| told.lock().unwrap().push(attempt)),
+            Handle::current(),
+            cancel,
+        );
+        chain.retry_delays = [delay; 2];
+        (chain, connections, requests, attempts)
+    }
+
+    /// A block request that fails is made again, on a new connection, and
+    /// the connection that worked is kept (#1800).
+    #[tokio::test]
+    async fn a_failed_block_check_is_tried_again() {
+        let (chain, connections, requests, attempts) = chain(2, Duration::ZERO, CancellationToken::new());
+        let chain = tokio::task::spawn_blocking(move || {
+            assert_eq!(chain.hash_at(START), Some(hex::encode([START as u8; 32])));
+            assert!(chain.hash_at(START + 1).is_some());
+            chain
+        })
+        .await
+        .unwrap();
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+        assert_eq!(requests.load(Ordering::SeqCst), 4);
+        assert_eq!(chain.failure(), None);
+        assert_eq!(*attempts.lock().unwrap(), [2, 3, 1]);
+    }
+
+    /// After the third failure the server's last error is reported, and no
+    /// other height is asked for.
+    #[tokio::test]
+    async fn a_block_check_that_keeps_failing_reports_the_servers_error() {
+        let (chain, _, requests, attempts) = chain(usize::MAX, Duration::ZERO, CancellationToken::new());
+        let chain = tokio::task::spawn_blocking(move || {
+            assert_eq!(chain.is_accepted(START, "00"), Acceptance::Unknown);
+            assert_eq!(chain.is_accepted(START + 1, "00"), Acceptance::Unknown);
+            chain
+        })
+        .await
+        .unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+        assert_eq!(*attempts.lock().unwrap(), [2, 3]);
+        assert_eq!(
+            chain.failure().unwrap(),
+            format!("block {START} could not be checked with the wallet's server: server error 3")
+        );
+    }
+
+    /// A cancel during the wait ends it, and is not a failure.
+    #[tokio::test]
+    async fn a_cancel_stops_the_block_check() {
+        let cancel = CancellationToken::new();
+        let (chain, _, requests, _) = chain(usize::MAX, Duration::from_secs(3600), cancel.clone());
+        let check = tokio::task::spawn_blocking(move || (chain.hash_at(START), chain.failure()));
+        while requests.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(10), check).await;
+        assert_eq!(result.unwrap().unwrap(), (None, None));
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 
     /// Passes until the engine is done, as the sync does.

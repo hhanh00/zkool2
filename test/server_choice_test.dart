@@ -63,10 +63,10 @@ void main() {
     });
   });
 
-  test('a Nym endpoint carries the Direct transport', () {
+  test('a Nym endpoint carries the Nym transport', () {
     final choice = ServerChoice.nym('nym://id.enc@gateway');
     expect(choice.url, 'nym://id.enc@gateway');
-    expect(choice.transport, 0);
+    expect(choice.transport, 2);
   });
 
   group('applyTo', () {
@@ -84,7 +84,12 @@ void main() {
 
     test('sets the transport the choice carries', () {
       expect(ServerChoice.forServer(server('abc.onion', isTor: true)).applyTo(draft(transport: 3)).transport, 1);
-      expect(ServerChoice.nym('nym://id.enc@gateway').applyTo(draft(transport: 1)).transport, 0);
+      expect(ServerChoice.nym('nym://id.enc@gateway').applyTo(draft(transport: 1)).transport, 2);
+    });
+
+    test('an ordinary server after a Nym one stays on Nym, never Direct (#1803)', () {
+      final nym = ServerChoice.nym('nym://id.enc@gateway').applyTo(draft(transport: 1));
+      expect(ServerChoice.forServer(server('zec.rocks:443')).applyTo(nym).transport, 2);
     });
   });
 }

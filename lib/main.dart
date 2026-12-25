@@ -15,6 +15,7 @@ import 'package:zkool/src/rust/api/plugin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/connection_line.dart';
 import 'package:zkool/widgets/error_display.dart';
 
 final logger = Logger(filter: ProductionFilter(), printer: ErrorLogPrinter());
@@ -118,10 +119,8 @@ class ZkoolApp extends StatelessWidget {
               key: appKey,
               title: appName,
               routerConfig: router,
-              builder: (context, child) => SafeArea(
-                top: false,
-                left: false,
-                right: false,
+              builder: (context, child) => ConnectionFrame(
+                navigatorKey: router.routerDelegate.navigatorKey,
                 child: child!,
               ),
               themeMode: settings?.darkMode == true ? ThemeMode.dark : ThemeMode.light,

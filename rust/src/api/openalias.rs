@@ -4,7 +4,8 @@ use flutter_rust_bridge::frb;
 use zcash_protocol::consensus::Parameters;
 
 use crate::api::coin::Coin;
-use crate::openalias::{self, DnssecStatus};
+use crate::net::doh::DnssecStatus;
+use crate::openalias;
 use crate::pay::Recipient;
 use crate::with_context;
 
@@ -12,7 +13,7 @@ use crate::with_context;
 #[cfg_attr(feature = "flutter", frb)]
 pub struct OpenAliasResolution {
     pub recipients: Vec<Recipient>,
-    /// "verified" | "unsigned" | "bogus"
+    /// "verified" | "unsigned"; a name with invalid signatures is an error
     pub dnssec_status: String,
 }
 
@@ -20,7 +21,7 @@ pub struct OpenAliasResolution {
 #[cfg_attr(feature = "flutter", frb)]
 pub struct RawOpenAliasResolution {
     pub records: Vec<String>,
-    /// "verified" | "unsigned" | "bogus"
+    /// "verified" | "unsigned"; a name with invalid signatures is an error
     pub dnssec_status: String,
 }
 
@@ -28,7 +29,6 @@ fn status_to_string(status: DnssecStatus) -> String {
     match status {
         DnssecStatus::Verified => "verified",
         DnssecStatus::Unsigned => "unsigned",
-        DnssecStatus::Bogus => "bogus",
     }
     .to_string()
 }
@@ -41,8 +41,7 @@ fn status_to_string(status: DnssecStatus) -> String {
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn resolve_openalias(alias: String, c: &Coin) -> Result<OpenAliasResolution> {
     with_context("Cannot resolve the OpenAlias", async {
-        let net = c.network().network_type();
-        let (recipients, status) = openalias::resolve_zcash_for_network(&alias, net).await?;
+        let (recipients, status) = openalias::resolve_zcash_for_network(&alias, c).await?;
         Ok(OpenAliasResolution {
             recipients,
             dnssec_status: status_to_string(status),
@@ -54,9 +53,9 @@ pub async fn resolve_openalias(alias: String, c: &Coin) -> Result<OpenAliasResol
 /// Resolve an OpenAlias name and return ALL cryptocurrency addresses
 /// found (not just Zcash) as [`Recipient`]s.
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn resolve_openalias_all(alias: String) -> Result<OpenAliasResolution> {
+pub async fn resolve_openalias_all(alias: String, c: &Coin) -> Result<OpenAliasResolution> {
     with_context("Cannot resolve the OpenAlias", async {
-        let (recipients, status) = openalias::resolve(&alias).await?;
+        let (recipients, status) = openalias::resolve(&alias, c).await?;
         Ok(OpenAliasResolution {
             recipients,
             dnssec_status: status_to_string(status),
@@ -94,9 +93,9 @@ pub fn try_validate_zcash_address(address: String, c: &Coin) -> Result<()> {
 
 /// Get the raw OpenAlias TXT record strings for diagnostic purposes.
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn resolve_openalias_raw(alias: String) -> Result<RawOpenAliasResolution> {
+pub async fn resolve_openalias_raw(alias: String, c: &Coin) -> Result<RawOpenAliasResolution> {
     with_context("Cannot resolve the OpenAlias", async {
-        let (records, status) = openalias::resolve_raw(&alias).await?;
+        let (records, status) = openalias::resolve_raw(&alias, c).await?;
         Ok(RawOpenAliasResolution {
             records,
             dnssec_status: status_to_string(status),

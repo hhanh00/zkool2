@@ -170,6 +170,69 @@ abstract class _$WhatsNewOffer extends $Notifier<WhatsNew?> {
   }
 }
 
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+
+@ProviderFor(ConnectionInUse)
+final connectionInUseProvider = ConnectionInUseProvider._();
+
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+final class ConnectionInUseProvider
+    extends $NotifierProvider<ConnectionInUse, AppSettings?> {
+  /// The settings whose connection the open wallet uses; null until one is
+  /// applied. Not the settings themselves: those load before the wallet's own
+  /// are known, and may be reloaded without being applied (#1803).
+  ConnectionInUseProvider._()
+      : super(
+          from: null,
+          argument: null,
+          retry: null,
+          name: r'connectionInUseProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$connectionInUseHash();
+
+  @$internal
+  @override
+  ConnectionInUse create() => ConnectionInUse();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AppSettings? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AppSettings?>(value),
+    );
+  }
+}
+
+String _$connectionInUseHash() => r'3018f6e45cec20291dc4cf3c2a9d1b2951bdb6e3';
+
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+
+abstract class _$ConnectionInUse extends $Notifier<AppSettings?> {
+  AppSettings? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<AppSettings?, AppSettings?>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<AppSettings?, AppSettings?>,
+        AppSettings?,
+        Object?,
+        Object?>;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SyncStateAccount)
 final syncStateAccountProvider = SyncStateAccountFamily._();
 
@@ -210,7 +273,7 @@ final class SyncStateAccountProvider
   }
 }
 
-String _$syncStateAccountHash() => r'16bc56112babf97bb2b93e712049aa88411c1ec0';
+String _$syncStateAccountHash() => r'8ead22bdcb5053de245a11d69e92d0570d1df351';
 
 final class SyncStateAccountFamily extends $Family
     with
@@ -665,7 +728,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'af570eaea25e0e41ef4020535b4abbf8cc20a946';
+    r'c94299d858f64d4541dbde6b0beedd5a938c7ab3';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -910,6 +973,66 @@ abstract class _$MempoolNotifier extends $Notifier<MempoolState> {
   }
 }
 
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+
+@ProviderFor(FailedPrivateLookup)
+final failedPrivateLookupProvider = FailedPrivateLookupProvider._();
+
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+final class FailedPrivateLookupProvider
+    extends $NotifierProvider<FailedPrivateLookup, PrivateLookupFailure?> {
+  /// The failure waiting for the user, until a sync of its accounts succeeds;
+  /// null when there is none.
+  FailedPrivateLookupProvider._()
+      : super(
+          from: null,
+          argument: null,
+          retry: null,
+          name: r'failedPrivateLookupProvider',
+          isAutoDispose: false,
+          dependencies: null,
+          $allTransitiveDependencies: null,
+        );
+
+  @override
+  String debugGetCreateSourceHash() => _$failedPrivateLookupHash();
+
+  @$internal
+  @override
+  FailedPrivateLookup create() => FailedPrivateLookup();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(PrivateLookupFailure? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<PrivateLookupFailure?>(value),
+    );
+  }
+}
+
+String _$failedPrivateLookupHash() =>
+    r'c3763d997a91c214ea1135415f4d896039e77a41';
+
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+
+abstract class _$FailedPrivateLookup extends $Notifier<PrivateLookupFailure?> {
+  PrivateLookupFailure? build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<PrivateLookupFailure?, PrivateLookupFailure?>;
+    final element = ref.element as $ClassProviderElement<
+        AnyNotifier<PrivateLookupFailure?, PrivateLookupFailure?>,
+        PrivateLookupFailure?,
+        Object?,
+        Object?>;
+    return element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(SynchronizerNotifier)
 final synchronizerProvider = SynchronizerNotifierProvider._();
 
@@ -943,7 +1066,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'a2b2d20cf1ccd8a128eaf81054d231172147d349';
+    r'4fc307a48639efc1b319e5bfaba13399711b9d27';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();
@@ -989,7 +1112,7 @@ final class TransparentScanProvider
   }
 }
 
-String _$transparentScanHash() => r'2c76ee51aabbaecc5f1dc65c1de22ce80e57a185';
+String _$transparentScanHash() => r'2720693f21515d7fd56590cd141e835d3d98303d';
 
 abstract class _$TransparentScan extends $Notifier<String> {
   String build();

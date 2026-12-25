@@ -18,6 +18,8 @@ import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/pay.dart';
 import 'package:zkool/store.dart';
 
+import 'platform_fakes.dart';
+
 // An OpenAlias lookup that lands after the user moved on (#1422, V12 F-116):
 // the page is locked while the lookup is pending, and a result that no longer
 // matches the field is dropped.
@@ -150,6 +152,8 @@ OpenAliasResolution _resolution() => OpenAliasResolution(
 
 void main() {
   final api = _Api();
+  // The error dialog has a Rive header, which cannot load under flutter test.
+  setUpAll(silenceRiveHeaders);
   setUpAll(() => RustLib.initMock(api: api));
   setUp(api.lookups.clear);
   tearDownAll(RustLib.dispose);
@@ -260,17 +264,77 @@ void main() {
     expect(fieldText(tester, 'address'), resolvedAddr);
   });
 
-  testWidgets('a lookup that never answers releases the lock at the timeout', (tester) async {
+  testWidgets('Cancel ends the wait, and a late answer changes nothing', (tester) async {
     await openSend(tester);
     await typeAliasAndLeave(tester);
-    expect(locked(tester), isTrue);
+    expect(find.text('Cancel'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(find.text('Looking up alice…'), findsOneWidget);
 
-    await tester.pump(SendPageState.openaliasTimeout + const Duration(seconds: 1));
+    await tester.tap(find.text('Cancel'));
     await tester.pump();
-
+    await tester.pump();
     expect(locked(tester), isFalse);
     expect(sendEnabled(tester), isTrue);
+    expect(find.text('Cancel'), findsNothing);
+
+    api.lookups.single.complete(_resolution());
+    await tester.pumpAndSettle();
     expect(fieldText(tester, 'address'), alias);
     expect(api.lookups, hasLength(1));
+  });
+
+  testWidgets('a failed lookup says why and unlocks the form', (tester) async {
+    await openSend(tester);
+    await typeAliasAndLeave(tester);
+    api.lookups.single.completeError(AnyhowException('Cannot resolve the OpenAlias: No DNS server answered'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('No DNS server answered'), findsOneWidget);
+    Navigator.of(tester.element(find.textContaining('No DNS server answered'))).pop();
+    await tester.pumpAndSettle();
+    expect(locked(tester), isFalse);
+    expect(fieldText(tester, 'address'), alias);
+  });
+
+  testWidgets('an error after Cancel is not shown', (tester) async {
+    await openSend(tester);
+    await typeAliasAndLeave(tester);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    api.lookups.single.completeError(AnyhowException('late'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('late'), findsNothing);
+  });
+
+  // The queue must not go out with the recipient the user was replacing.
+  testWidgets('Send stops when the alias typed over a queued recipient fails', (tester) async {
+    await openSend(tester);
+    final page = tester.state<SendPageState>(find.byType(SendPage));
+    page.recipients.add(Recipient(address: typedAddr, amount: BigInt.from(100000000), assetBase: Uint8List(32)));
+    tester.element(find.byType(SendPage)).markNeedsBuild();
+    await tester.pump();
+    await tester.tap(find.text(typedAddr));
+    await tester.pumpAndSettle();
+    expect(page.editingIndex, 0);
+
+    await typeAliasAndLeave(tester);
+    api.lookups.last.completeError(AnyhowException('no answer'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.textContaining('no answer'))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Send transaction (including queued recipients)'));
+    await tester.pump();
+    expect(api.lookups, hasLength(2));
+    api.lookups.last.completeError(AnyhowException('no answer'));
+    await tester.pumpAndSettle();
+
+    // Still on the page, still editing, the queue as it was.
+    expect(find.text('Recipient'), findsOneWidget);
+    expect(page.editingIndex, 0);
+    expect(page.recipients.single.address, typedAddr);
+    expect(fieldText(tester, 'address'), alias);
   });
 }

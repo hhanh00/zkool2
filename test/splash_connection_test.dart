@@ -63,6 +63,9 @@ class _Mempool implements Mempool {
 }
 
 class _Api implements RustLibApi {
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
   /// The properties and accounts of each wallet.
   final props = <String, Map<String, String>>{};
   final accounts = <String, List<Account>>{};
@@ -277,6 +280,7 @@ void main() {
       final container = await start(tester, asks: true);
       await tester.pump(const Duration(minutes: 1));
       expect(api.requests, isEmpty);
+      expect(container.read(connectionInUseProvider), isNull, reason: 'none is chosen yet (#1803)');
       return container;
     }
 
@@ -286,16 +290,17 @@ void main() {
       expect(find.text('open'), findsOneWidget);
     }
 
-    testWidgets('Private is preselected: Tor, private details when possible', (tester) async {
+    testWidgets('Private is preselected: Tor, private details always', (tester) async {
       final container = await ask(tester);
-      expect(find.textContaining('Where possible, looks up'), findsOneWidget);
+      expect(find.textContaining('a sync stops with an error'), findsOneWidget);
       await answer(tester);
       expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
-      expect(api.details['new']!.mode, PirMode.whenPossible);
+      expect(api.details['new']!.mode, PirMode.always);
       expect(api.requests, ['price new 1']);
       final settings = container.read(appSettingsProvider).requireValue;
       expect(settings.transport, 1);
-      expect(settings.privateDetails.mode, PirMode.whenPossible);
+      expect(container.read(connectionInUseProvider), settings);
+      expect(settings.privateDetails.mode, PirMode.always);
       await stop(tester, container);
     });
 
@@ -314,7 +319,7 @@ void main() {
     testWidgets('off Mainnet, Private is Tor alone', (tester) async {
       final container = await ask(tester, network: 'testnet');
       expect(find.textContaining('through Tor'), findsOneWidget);
-      expect(find.textContaining('Where possible, looks up'), findsNothing);
+      expect(find.textContaining('a sync stops with an error'), findsNothing);
       await answer(tester);
       expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
       expect(api.details, isEmpty);

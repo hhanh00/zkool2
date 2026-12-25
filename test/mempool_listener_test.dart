@@ -58,6 +58,9 @@ class _FakeMempool implements Mempool {
 }
 
 class _Api implements RustLibApi {
+  @override
+  bool crateApiNetworkIsValidNymUrl({required String url}) => url.startsWith('nym://');
+
   int syncsCancelled = 0;
 
   @override

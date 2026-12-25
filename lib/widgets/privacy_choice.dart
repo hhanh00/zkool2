@@ -14,7 +14,7 @@ const privacyAskedProp = "privacy_asked";
 
 /// The two ways to connect a new wallet starts with (#1785).
 enum PrivacyPreset {
-  private("Private", transport: 1, privateDetails: PirMode.whenPossible),
+  private("Private", transport: 1, privateDetails: PirMode.always),
   direct("Direct", transport: 0, privateDetails: PirMode.off);
 
   const PrivacyPreset(this.label, {required this.transport, required this.privateDetails});
@@ -29,7 +29,9 @@ enum PrivacyPreset {
         private => [
             "Connects through Tor, so the server can't see your IP address.",
             if (mainnet)
-              "Where possible, looks up your transactions and transparent addresses without revealing which ones are yours.",
+              "Looks up your transactions and transparent addresses without revealing which ones are yours. "
+                  "Some transactions stay without details until you fetch them yourself, and a sync stops with an "
+                  "error if it can't look up your addresses privately.",
             "Connecting takes longer, especially the first time.",
           ].join(" "),
         direct => "Connects straight to the server. Faster, but the server sees your IP address and which "

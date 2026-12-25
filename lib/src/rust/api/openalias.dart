@@ -21,8 +21,10 @@ Future<OpenAliasResolution> resolveOpenalias(
 
 /// Resolve an OpenAlias name and return ALL cryptocurrency addresses
 /// found (not just Zcash) as [`Recipient`]s.
-Future<OpenAliasResolution> resolveOpenaliasAll({required String alias}) =>
-    RustLib.instance.api.crateApiOpenaliasResolveOpenaliasAll(alias: alias);
+Future<OpenAliasResolution> resolveOpenaliasAll(
+        {required String alias, required Coin c}) =>
+    RustLib.instance.api
+        .crateApiOpenaliasResolveOpenaliasAll(alias: alias, c: c);
 
 /// Validate whether a string looks like a valid OpenAlias name format.
 /// Returns true/false without performing any DNS lookup.
@@ -46,14 +48,16 @@ void tryValidateZcashAddress({required String address, required Coin c}) =>
         .crateApiOpenaliasTryValidateZcashAddress(address: address, c: c);
 
 /// Get the raw OpenAlias TXT record strings for diagnostic purposes.
-Future<RawOpenAliasResolution> resolveOpenaliasRaw({required String alias}) =>
-    RustLib.instance.api.crateApiOpenaliasResolveOpenaliasRaw(alias: alias);
+Future<RawOpenAliasResolution> resolveOpenaliasRaw(
+        {required String alias, required Coin c}) =>
+    RustLib.instance.api
+        .crateApiOpenaliasResolveOpenaliasRaw(alias: alias, c: c);
 
 /// Result of an OpenAlias resolution, including DNSSEC verification status.
 class OpenAliasResolution {
   final List<Recipient> recipients;
 
-  /// "verified" | "unsigned" | "bogus"
+  /// "verified" | "unsigned"; a name with invalid signatures is an error
   final String dnssecStatus;
 
   const OpenAliasResolution({
@@ -77,7 +81,7 @@ class OpenAliasResolution {
 class RawOpenAliasResolution {
   final List<String> records;
 
-  /// "verified" | "unsigned" | "bogus"
+  /// "verified" | "unsigned"; a name with invalid signatures is an error
   final String dnssecStatus;
 
   const RawOpenAliasResolution({

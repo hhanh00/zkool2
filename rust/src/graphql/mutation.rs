@@ -111,30 +111,35 @@ impl From<PrivateDetailsMode> for crate::net::pir::PirMode {
     }
 }
 
-/// The height a sync mutation reports. A skipped run is an error: the
-/// caller asked for a sync and none happened.
 /// Sync through the wallet's driver, without progress: the mutation only
-/// answers once the sync has ended.
+/// answers once the sync has ended. With `allow_public`, a private lookup of
+/// the transparent addresses that fails is followed by a sync that looks them
+/// up publicly, where the wallet's setting leaves the choice.
 async fn synchronize(
     coin: &crate::api::coin::Coin,
     accounts: Vec<u32>,
     current_height: u32,
     fast: bool,
+    allow_public: bool,
 ) -> anyhow::Result<crate::api::sync::SyncOutcome> {
-    let (progress, _) = tokio::sync::mpsc::channel(1);
-    let outcome = coin
-        .driver()?
-        .sync(
-            coin,
-            crate::sync::driver::SyncRequest {
-                accounts: accounts.clone(),
-                current_height,
-                checkpoint_age: 10_000,
-                skip_details: fast,
-            },
-            progress,
-        )
-        .await?;
+    let run = async |public_lookup: bool| {
+        let (progress, _) = tokio::sync::mpsc::channel(1);
+        let request = crate::sync::driver::SyncRequest {
+            accounts: accounts.clone(),
+            current_height,
+            checkpoint_age: 10_000,
+            skip_details: fast,
+            public_lookup,
+        };
+        coin.driver()?.sync(coin, request, progress).await
+    };
+    let outcome = match run(false).await {
+        Err(e) if allow_public && can_go_public(&e) => {
+            tracing::warn!("{e:#}; looking them up publicly, as the caller allows");
+            run(true).await?
+        }
+        result => result?,
+    };
     if !fast && matches!(outcome, crate::api::sync::SyncOutcome::Synced { .. }) {
         // The sync leaves the private lookups. What they could not get is
         // reported with each transaction, not as a failed sync.
@@ -145,6 +150,15 @@ async fn synchronize(
     Ok(outcome)
 }
 
+/// Whether `error` is a failed private lookup that a public one may replace.
+fn can_go_public(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<crate::sync::PrivateLookupFailed>()
+        .is_some_and(|failed| failed.can_go_public)
+}
+
+/// The height a sync mutation reports. A skipped run is an error: the
+/// caller asked for a sync and none happened.
 fn synced_height(outcome: crate::api::sync::SyncOutcome, current_height: u32) -> GqlResult<i32> {
     use crate::api::sync::SyncOutcome;
     match outcome {
@@ -397,28 +411,36 @@ impl Mutation {
 
     /// Every stored transparent address is scanned on every range; the
     /// former `transparentLimit` window is gone (#1501).
+    ///
+    /// When the transparent addresses can't be looked up privately, the sync
+    /// fails and asks nothing publicly. `allowPublic` lets this sync look
+    /// them up publicly then, which shows the server which addresses are the
+    /// wallet's; it has no effect with private details set to ALWAYS.
     async fn synchronize(
         id_accounts: Vec<i32>,
         fast: Option<bool>,
+        allow_public: Option<bool>,
         context: &Context,
     ) -> GqlResult<i32> {
         check_admin_auth(context)?;
         let fast = fast.unwrap_or_default();
         let id_accounts = id_accounts.into_iter().map(|v| v as u32).collect();
         let current_height = crate::api::network::get_current_height(&context.coin).await?;
-        let outcome = synchronize(&context.coin, id_accounts, current_height, fast).await?;
+        let outcome = synchronize(&context.coin, id_accounts, current_height, fast, allow_public.unwrap_or_default()).await?;
         synced_height(outcome, current_height)
     }
 
+    /// Syncs one account. `allowPublic` is as for `synchronize`.
     async fn synchronize_account(
         id_account: i32,
         fast: Option<bool>,
+        allow_public: Option<bool>,
         context: &Context,
     ) -> GqlResult<i32> {
         check_auth(context, id_account, false)?;
         let fast = fast.unwrap_or_default();
         let current_height = crate::api::network::get_current_height(&context.coin).await?;
-        let outcome = synchronize(&context.coin, vec![id_account as u32], current_height, fast).await?;
+        let outcome = synchronize(&context.coin, vec![id_account as u32], current_height, fast, allow_public.unwrap_or_default()).await?;
         synced_height(outcome, current_height)
     }
 

@@ -22,6 +22,8 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/attention_banner.dart';
+import 'package:zkool/widgets/connection_line.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/vault_account_picker.dart';
@@ -448,7 +450,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   }
 
   /// Mixnet-native server address (nym:// URL): the mixnet is the
-  /// transport, so the transport selector is forced to Direct.
+  /// transport, so the transport selector is held on Nym.
   bool get isNymServer => isValidNymUrl(url: settings.lwd);
 
   void onChangedLWD(String? value) async {
@@ -456,8 +458,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     setState(() {
       settings = settings.copyWith(
         lwd: value,
-        // Force Direct when a Nym service address is entered.
-        transport: isValidNymUrl(url: value) ? 0 : settings.transport,
+        // Stays Nym when an ordinary server is entered later (#1803).
+        transport: transportInUse(lwd: value, transport: settings.transport),
       );
       widget.onChanged(settings);
     });
@@ -582,12 +584,13 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
               ButtonSegment(value: 2, label: Text("Nym")),
               ButtonSegment(value: 3, label: Text("Proxy")),
             ],
-            selected: {isNymServer ? 0 : settings.transport},
+            selected: {transportInUse(lwd: settings.lwd, transport: settings.transport)},
             onSelectionChanged: isNymServer ? null : onChangedTransport,
           ),
         ),
       ),
     ),
+    if (transportInUse(lwd: settings.lwd, transport: settings.transport) == nymTransport) const AttentionBanner(nymWarning),
     if (isNymServer)
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -633,8 +636,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
           "transparent address, so it can tell which ones are yours.",
       PirMode.whenPossible => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
           "up without revealing which ones are yours. What can't be, such as the details of Sapling and Orchard "
-          "payments, is requested from the server by id, and the history of the addresses by address when its "
-          "private lookup fails. A transparent payment whose private lookup can't name every recipient, such as "
+          "payments, is requested from the server by id. When the private lookup of the addresses fails, the sync "
+          "stops and the wallet asks you before a public one. A transparent payment whose private lookup can't name every recipient, such as "
           "one to more than two addresses, waits for you to fetch it yourself.",
       PirMode.always => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
           "up without revealing which ones are yours. Transactions that can't be, such as Sapling and Orchard "

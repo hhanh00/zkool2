@@ -136,11 +136,13 @@ impl PirMode {
         Ok(mode.map(|mode| Self::parse(&mode)).unwrap_or_default())
     }
 
+    /// A value this version doesn't know counts as the most private one: it
+    /// must not turn the public lookups on (#1801).
     fn parse(mode: &str) -> Self {
-        [Self::WhenPossible, Self::Always]
+        [Self::Off, Self::WhenPossible]
             .into_iter()
             .find(|m| m.as_str() == mode)
-            .unwrap_or_default()
+            .unwrap_or(Self::Always)
     }
 
     /// As the wallet property stores it.
@@ -838,7 +840,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_mode_is_off_until_set_and_away_from_mainnet() -> Result<()> {
+    async fn the_mode_is_off_until_set_and_away_from_mainnet_and_always_when_unknown() -> Result<()> {
         use sqlx::Connection as _;
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         crate::db::create_schema(&mut db).await?;
@@ -847,7 +849,8 @@ pub(crate) mod tests {
             ("when_possible", PirMode::WhenPossible),
             ("always", PirMode::Always),
             ("off", PirMode::Off),
-            ("?", PirMode::Off),
+            ("?", PirMode::Always),
+            ("", PirMode::Always),
         ] {
             crate::db::put_prop(&mut db, MODE_PROP, value).await?;
             assert_eq!(PirMode::load(&Network::Main, &mut db).await?, mode);

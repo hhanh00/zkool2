@@ -7,9 +7,12 @@ import 'package:go_router/go_router.dart';
 import 'package:rive/rive.dart' show RiveFile;
 import 'package:zkool/pages/sweep.dart';
 import 'package:zkool/router.dart' show navigatorKey;
+import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
+import 'package:zkool/src/rust/api/details.dart';
 import 'package:zkool/src/rust/api/sweep.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
+import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 
 // The transparent scan runs in a keepAlive provider, so closing its dialog
@@ -29,7 +32,8 @@ class _FakeCoin implements Coin {
 /// pumps; the SDK's default completed future lives in the root zone.
 class _FakeScanner implements TransparentScanner {
   int cancels = 0;
-  final progress = StreamController<String>(onCancel: () async {});
+  bool? public;
+  final progress = StreamController<ScanEvent>(onCancel: () async {});
 
   @override
   Future<void> cancel() async {
@@ -37,8 +41,15 @@ class _FakeScanner implements TransparentScanner {
   }
 
   @override
-  Stream<String> run({required int endHeight, required int gapLimit, required int account, required Coin c}) {
-    progress.add('t1scanning');
+  Stream<ScanEvent> run({
+    required int endHeight,
+    required int gapLimit,
+    required int account,
+    required bool publicLookup,
+    required Coin c,
+  }) {
+    public = publicLookup;
+    progress.add(const ScanEvent.address(address: 't1scanning'));
     return progress.stream;
   }
 
@@ -65,6 +76,62 @@ class _Api implements RustLibApi {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+class _Settings extends AppSettingsNotifier {
+  @override
+  Future<AppSettings> build() async => AppSettings(
+        dbName: '',
+        net: '',
+        isLightNode: false,
+        lwd: '',
+        blockExplorer: '',
+        syncInterval: '',
+        feePerAction: '',
+        transport: 0,
+        proxy: '',
+        coingecko: '',
+        recovery: false,
+        needPin: false,
+        pinUnlockedAt: DateTime(2026),
+        offline: false,
+        getFx: false,
+        qrSettings: QRSettings(enabled: false, size: 100, ecLevel: 0, delay: 0, repair: 0),
+        vault: false,
+        expertMode: false,
+        paletteName: '',
+        darkMode: false,
+        transactionTableMode: false,
+        collapsePoolBalances: false,
+        currency: '',
+        votingConfigUrl: '',
+        marketInterval: "1d",
+        marketStyle: "candles",
+        privateDetails: const PrivateDetails(mode: PirMode.whenPossible, server: ''),
+      );
+}
+
+Account _account(int id, String name) => Account(
+      coin: 0,
+      id: id,
+      name: name,
+      aindex: 0,
+      dindex: 0,
+      useInternal: false,
+      birth: 100,
+      folder: const Folder(id: 0, name: ''),
+      position: 0,
+      hidden: false,
+      saved: true,
+      enabled: true,
+      internal: false,
+      incomingOnly: false,
+      fixedInternalChange: false,
+      frost: false,
+      hw: 0,
+      height: 100,
+      time: 0,
+      balance: BigInt.zero,
+    );
 
 void main() {
   late _Api api;
@@ -103,7 +170,13 @@ void main() {
       ),
     ]);
     addTearDown(router.dispose);
-    await tester.pumpWidget(ProviderScope(child: MaterialApp.router(routerConfig: router)));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        getAccountsProvider.overrideWith((ref) async => [_account(1, 'Savings')]),
+        appSettingsProvider.overrideWith(_Settings.new),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
     await tester.pumpAndSettle();
     container = ProviderScope.containerOf(tester.element(find.text('Scan')));
     await tester.tap(find.text('Scan'));
@@ -136,5 +209,36 @@ void main() {
     await tapDialog(tester, 'Close');
     expect(api.scanners, isEmpty);
     expect(find.text('Run'), findsNothing);
+  });
+
+  testWidgets('a failed private lookup asks before a public scan, and the scan can run again', (tester) async {
+    await openDialog(tester);
+    await tapDialog(tester, 'Run');
+    final first = api.scanners.single;
+    expect(first.public, isFalse);
+    first.progress.add(const ScanEvent.privateLookup(attempt: 2, attempts: 3));
+    await settle(tester);
+    expect(find.textContaining('block check failed, attempt 2 of 3'), findsOneWidget);
+    first.progress.add(const ScanEvent.privateLookupFailed(reason: 'server down'));
+    unawaited(first.progress.close());
+    await settle(tester);
+    expect(find.textContaining('privately: server down. The scan stopped'), findsOneWidget);
+    expect(find.textContaining('(accounts: Savings). It applies to this scan only.'), findsOneWidget);
+    expect(find.text('Scan Completed'), findsNothing);
+
+    await tapDialog(tester, 'Look up publicly');
+    expect(api.scanners, hasLength(2));
+    expect(api.scanners.last.public, isTrue);
+    expect(find.text('Stop'), findsOneWidget);
+
+    // The agreement was for that scan.
+    unawaited(api.scanners.last.progress.close());
+    await settle(tester);
+    await tapDialog(tester, 'Run');
+    expect(api.scanners, hasLength(3));
+    expect(api.scanners.last.public, isFalse);
+    await tapDialog(tester, 'Close');
+    // The "Scan Completed" toast.
+    await tester.pump(const Duration(seconds: 10));
   });
 }

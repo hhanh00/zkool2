@@ -31,6 +31,8 @@ import 'package:zkool/src/rust/details.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
+import 'package:zkool/widgets/private_lookup.dart';
+import 'package:zkool/widgets/sync_status.dart';
 import 'package:zkool/vault.dart';
 import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/whats_new.dart';
@@ -85,6 +87,14 @@ class CoinContext {
 
 final coinContext = CoinContext();
 
+/// The transport setting for the Nym mixnet.
+const nymTransport = 2;
+
+/// The transport in use with the server `lwd`: a `nym://` server is only
+/// reached over the mixnet, whatever `transport` says; any other one over
+/// `transport` (#1803).
+int transportInUse({required String lwd, required int transport}) => isValidNymUrl(url: lwd) ? nymTransport : transport;
+
 /// `c` with the connection the settings choose. Until this is applied, the
 /// wallet handle refuses every connection, and it does so offline too: no
 /// caller can reach the network over a transport the user did not choose
@@ -94,6 +104,21 @@ Coin withConnection(Coin c, AppSettings settings) => c
     .setProxy(proxy: settings.proxy)
     .setTransport(transport: settings.transport)
     .setOffline(offline: settings.offline);
+
+/// The settings whose connection the open wallet uses; null until one is
+/// applied. Not the settings themselves: those load before the wallet's own
+/// are known, and may be reloaded without being applied (#1803).
+@Riverpod(keepAlive: true)
+class ConnectionInUse extends _$ConnectionInUse {
+  @override
+  AppSettings? build() => null;
+
+  /// Makes `c` the open wallet, with the connection of `settings`.
+  void apply(Coin c, AppSettings settings) {
+    coinContext.set(coin: withConnection(c, settings));
+    state = settings;
+  }
+}
 
 final blockHeightService = BlockHeightService(
   fetchHeight: () => getCurrentHeight(c: coinContext.coin),
@@ -115,12 +140,17 @@ sealed class SyncState with _$SyncState {
     @Default(false) bool cancelling,
     /// Null while nothing is running or waiting to retry.
     SyncKind? kind,
-    /// The retry about to run, 1-based; 0 while a run is in progress.
+    /// The retry about to run, or running until it makes progress, 1-based;
+    /// 0 otherwise.
     @Default(0) int attempt,
-    /// How long the current backoff wait is, for the page to show.
+    /// Why the last run failed, while waiting for the next; null otherwise.
+    String? failure,
+    /// What is left of that wait, counted down.
     @Default(0) int retryInSeconds,
-    /// The transparent addresses are being looked up through Transparent PIR.
-    @Default(false) bool transparent,
+    /// The attempt, of [lookupAttempts], at a private lookup of the
+    /// transparent addresses; 0 when there is none in progress.
+    @Default(0) int lookupAttempt,
+    @Default(0) int lookupAttempts,
   }) = _SyncState;
 }
 
@@ -134,14 +164,14 @@ class SyncStateAccount extends _$SyncStateAccount {
     final account = accounts.firstWhereOrNull((a) => a.id == accountId);
     if (account == null) return null;
     final ss = ref.watch(synchronizerProvider);
-    if (ss.accounts.any((a) => a.id == account.id)) {
+    // No range while a sync waits to try again, or starts to.
+    if (ss.end > 0 && ss.accounts.any((a) => a.id == account.id)) {
       return SyncProgressAccount(
         account: account,
         start: max(ss.start, account.height),
         end: ss.end,
         height: max(ss.height, account.height),
         time: max(ss.time, account.time),
-        transparent: ss.transparent,
       );
     } else {
       return SyncProgressAccount(
@@ -169,8 +199,6 @@ sealed class SyncProgressAccount with _$SyncProgressAccount {
     required int end,
     required int height,
     required int time,
-    /// The transparent addresses are being looked up through Transparent PIR.
-    @Default(false) bool transparent,
   }) = _SyncProgressAccount;
 
   double progress() => (height - start) / (end - start);
@@ -240,7 +268,20 @@ class SmallProgressWidget extends StatelessWidget {
   final TextStyle? style;
   const SmallProgressWidget(this.account, {this.style, super.key});
   @override
-  Widget build(BuildContext context) => ProgressWidget(account, style: style, builder: (context, status, style) => Text("${status.height}", style: style));
+  Widget build(BuildContext context) => ProgressWidget(
+        account,
+        style: style,
+        // On one line, whatever it says: the rows of the list keep their
+        // height (#1636).
+        builder: (context, status, style) => Consumer(
+          builder: (context, ref, _) => Text(
+            ref.watch(synchronizerProvider.select((s) => shortSyncStatus(s, account.id))) ?? "${status.height}",
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
 }
 
 class HeroProgressWidget extends StatelessWidget {
@@ -256,9 +297,7 @@ class HeroProgressWidget extends StatelessWidget {
         TextSpan(
           children: [
             TextSpan(text: "${status.height}", style: t.bodyLarge!.merge(style)),
-            if (status.transparent)
-              TextSpan(text: " Transparent", style: t.labelSmall)
-            else if (status.end - status.height > 0)
+            if (status.end - status.height > 0)
               TextSpan(
                 text: " tip-${status.end - status.height}",
                 style: t.labelSmall,
@@ -422,7 +461,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     // before: the app-wide preference, no longer written, then the legacy
     // use_tor bool / proxy-implies-proxy behavior.
     final storedTransport = hasDb ? await getProp(key: "transport", c: c) : null;
-    final transport = int.tryParse(storedTransport ?? "") ??
+    final savedTransport = int.tryParse(storedTransport ?? "") ??
         await prefs.getInt("transport") ??
         ((await prefs.getBool("use_tor") ?? false)
             ? 1
@@ -435,6 +474,9 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final net = (hasDb ? await getNetworkName(c: c) : null) ?? "mainnet";
     final isLightNode = (hasDb ? await getProp(key: "is_light_node", c: c) : null) ?? "true";
     final lwd = (hasDb ? await getProp(key: "lwd", c: c) : null) ?? defaultServerFor(net);
+    // Wallets used to store Direct with a nym:// server, and connected
+    // directly once they had another one (#1803). The next save stores Nym.
+    final transport = transportInUse(lwd: lwd, transport: savedTransport);
     final syncInterval = (hasDb ? await getProp(key: "sync_interval", c: c) : null) ?? "30";
     final votingConfigUrl =
         (hasDb ? await getProp(key: "voting_config_url", c: c) : null) ?? "";
@@ -597,7 +639,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
-    coinContext.set(coin: withConnection(c, settings));
+    ref.read(connectionInUseProvider.notifier).apply(c, settings);
     ref.read(priceProvider.notifier).follow(settings);
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.
@@ -735,7 +777,7 @@ sealed class ServerChoice with _$ServerChoice {
 
   const factory ServerChoice({
     required String url,
-    /// 1 for a Tor (.onion) server, 0 for a Nym endpoint, null to keep the
+    /// 1 for a Tor (.onion) server, 2 for a Nym endpoint, null to keep the
     /// draft's transport.
     int? transport,
   }) = _ServerChoice;
@@ -751,9 +793,9 @@ sealed class ServerChoice with _$ServerChoice {
     return ServerChoice(url: url, transport: server.isTor ? 1 : null);
   }
 
-  /// A mixnet-native (nym://) endpoint: the mixnet is the transport, so the
-  /// transport setting is Direct.
-  factory ServerChoice.nym(String url) => ServerChoice(url: url, transport: 0);
+  /// A mixnet-native (nym://) endpoint: the transport is Nym, and stays Nym
+  /// when an ordinary server is picked later, rather than Direct (#1803).
+  factory ServerChoice.nym(String url) => ServerChoice(url: url, transport: nymTransport);
 
   /// The draft with this choice applied. The list only has light nodes, so
   /// the light node switch goes on with the URL: a lightwalletd URL saved
@@ -955,9 +997,46 @@ void runLogListener() async {
 //     blockExplorer = await getProp(key: "block_explorer") ?? blockExplorer;
 //   }
 
+/// Accounts whose last sync stopped because their transparent addresses could
+/// not be looked up privately, and why.
+class PrivateLookupFailure {
+  final List<Account> accounts;
+  final String reason;
+
+  const PrivateLookupFailure(this.accounts, this.reason);
+}
+
+/// The failure waiting for the user, until a sync of its accounts succeeds;
+/// null when there is none.
+@Riverpod(keepAlive: true)
+class FailedPrivateLookup extends _$FailedPrivateLookup {
+  @override
+  PrivateLookupFailure? build() => null;
+
+  void failed(List<Account> accounts, String reason) {
+    final ids = accounts.map((a) => a.id).toSet();
+    final others = state?.accounts.where((a) => !ids.contains(a.id)) ?? const <Account>[];
+    state = PrivateLookupFailure([...others, ...accounts], reason);
+  }
+
+  void synced(List<Account> accounts) {
+    final failure = state;
+    if (failure == null) return;
+    final ids = accounts.map((a) => a.id).toSet();
+    final left = failure.accounts.where((a) => !ids.contains(a.id)).toList();
+    state = left.isEmpty ? null : PrivateLookupFailure(left, failure.reason);
+  }
+}
+
 /// Accounts asked for while a sync was running, merged by id, with the
 /// highest height requested.
 class _SyncRequest {
+  /// The user agreed to look the transparent addresses of these accounts up
+  /// publicly: never merged with a request without it.
+  final bool publicLookup;
+
+  _SyncRequest({required this.publicLookup});
+
   final accounts = <int, Account>{};
   int? height;
   /// Manual once any merged request was manual: a user asked.
@@ -974,8 +1053,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
   /// queued, never run alongside (V12 F-2).
   bool syncInProgress = false;
   StreamSubscription<int>? _autoSyncSubscription;
-  /// A sync asked for while one was running; runs when the current one ends.
-  _SyncRequest? _pending;
+  /// Syncs asked for while one was running; they run when it ends.
+  final _pending = <_SyncRequest>[];
   StreamSubscription<SyncEvent>? syncProgressSubscription;
   int retryCount = 0;
   /// Completes to end a backoff wait early, on cancel.
@@ -1014,16 +1093,17 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
       accounts: accounts,
       time: minAccount.$2,
       kind: kind,
+      attempt: retryCount,
     );
   }
 
   void update(int height, int time) {
-    state = state.copyWith(height: height, time: time, transparent: false);
+    state = state.copyWith(height: height, time: time, attempt: 0, lookupAttempt: 0);
   }
 
-  /// The Transparent PIR lookups of a range started; the next height ends them.
-  void transparent() {
-    state = state.copyWith(transparent: true);
+  /// The private lookup of a range is at this attempt; the next height ends it.
+  void privateLookup(int attempt, int attempts) {
+    state = state.copyWith(lookupAttempt: attempt, lookupAttempts: attempts);
   }
 
   void end() {
@@ -1042,8 +1122,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
   Future<void> cancelSynchronization() async {
     if (!syncInProgress || state.cancelling) return;
     state = state.copyWith(cancelling: true);
-    _pending = null;
-    _waiting?.complete();
+    _pending.clear();
+    _endWait();
     // This signals Rust; the sync mutation owns cleanup once Rust exits.
     await cancelSync(c: coinContext.coin);
   }
@@ -1051,23 +1131,29 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
   /// Sync `accounts`. While a sync is running the request is queued and runs
   /// when it ends, merged with any other request made meanwhile; a
   /// cancellation drops the queue. Manual unless the caller is the height
-  /// poll.
+  /// poll. [publicLookup] is the user's agreement to look the transparent
+  /// addresses of [accounts] up publicly, for this sync only.
   Future<void> startSynchronize(
     List<Account> accounts, {
     int? currentHeight,
     SyncKind kind = SyncKind.manual,
+    bool publicLookup = false,
   }) async {
     if (syncInProgress) {
-      if (!state.cancelling) _queueRequest(accounts, currentHeight, kind);
+      if (!state.cancelling) _queueRequest(accounts, currentHeight, kind, publicLookup);
       return;
     }
     syncInProgress = true;
     try {
-      await _runSynchronize(accounts, currentHeight: currentHeight, kind: kind);
-      while (_pending != null) {
-        final next = _pending!;
-        _pending = null;
-        await _runSynchronize(next.accounts.values.toList(), currentHeight: next.height, kind: next.kind);
+      await _runSynchronize(accounts, currentHeight: currentHeight, kind: kind, publicLookup: publicLookup);
+      while (_pending.isNotEmpty) {
+        final next = _pending.removeAt(0);
+        await _runSynchronize(
+          next.accounts.values.toList(),
+          currentHeight: next.height,
+          kind: next.kind,
+          publicLookup: next.publicLookup,
+        );
       }
     } finally {
       syncInProgress = false;
@@ -1075,8 +1161,12 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     }
   }
 
-  void _queueRequest(List<Account> accounts, int? currentHeight, SyncKind kind) {
-    final pending = _pending ?? _SyncRequest();
+  void _queueRequest(List<Account> accounts, int? currentHeight, SyncKind kind, bool publicLookup) {
+    var pending = _pending.firstWhereOrNull((r) => r.publicLookup == publicLookup);
+    if (pending == null) {
+      pending = _SyncRequest(publicLookup: publicLookup);
+      _pending.add(pending);
+    }
     for (final account in accounts) {
       pending.accounts[account.id] = account;
     }
@@ -1084,14 +1174,27 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
       pending.height = max(pending.height ?? currentHeight, currentHeight);
     }
     if (kind == SyncKind.manual) pending.kind = SyncKind.manual;
-    _pending = pending;
   }
 
-  /// Waits out a backoff unless a cancel ends it first; false when cancelled.
+  /// Ends the backoff wait now, if there is one: the next attempt starts.
+  void retryNow() => _endWait();
+
+  void _endWait() {
+    if (_waiting case final waiting? when !waiting.isCompleted) waiting.complete();
+  }
+
+  /// Waits out a backoff, counting it down, unless a cancel or
+  /// [retryNow] ends it first; false when cancelled.
   Future<bool> _wait(Duration delay) async {
     final waiting = Completer<void>();
     _waiting = waiting;
-    await Future.any([Future<void>.delayed(delay), waiting.future]);
+    final end = Timer(delay, _endWait);
+    final countdown = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (ref.mounted) state = state.copyWith(retryInSeconds: max(0, state.retryInSeconds - 1));
+    });
+    await waiting.future;
+    end.cancel();
+    countdown.cancel();
     _waiting = null;
     return !state.cancelling;
   }
@@ -1100,6 +1203,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     List<Account> accounts, {
     int? currentHeight,
     required SyncKind kind,
+    required bool publicLookup,
   }) async {
     final c = coinContext.coin;
     final settings = ref.read(appSettingsProvider).requireValue;
@@ -1110,6 +1214,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
 
     while (true) {
       late Duration delay;
+      late String failure;
+      String? lookupFailure;
       try {
         logger.i("Starting Synchronization");
         final syncHeight = requestedHeight ?? await blockHeightService.fetchCurrent();
@@ -1123,6 +1229,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
           currentHeight: syncHeight,
           checkpointAge: 500_000,
           fast: true,
+          publicLookup: publicLookup,
           c: c,
         );
         await syncProgressSubscription?.cancel();
@@ -1135,8 +1242,10 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
               case SyncEvent_Progress(:final height, :final time):
                 retryCount = 0;
                 update(height, time);
-              case SyncEvent_Transparent():
-                transparent();
+              case SyncEvent_PrivateLookup(:final attempt, :final attempts):
+                privateLookup(attempt, attempts);
+              case SyncEvent_PrivateLookupFailed(:final reason):
+                lookupFailure = reason;
               case SyncEvent_Finished(outcome: final finished):
                 outcome = finished;
             }
@@ -1164,22 +1273,29 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
             return;
           default:
         }
-        logger.i("Synchronization Completed");
-        // Fetch tx details in the background for all accounts
-        unawaited(Future(() async {
-          try {
-            await fetchTxDetails(accounts: accounts.map((a) => a.id).toList(), c: c);
-          } on AnyhowException catch (e) {
-            logger.e("Error fetching tx details: $e");
-          }
-          // A pass that failed may have got some, and knows why it failed.
-          if (!ref.mounted) return;
-          ref.invalidate(accountProvider);
-          ref.invalidate(getTxDetailsProvider);
-          ref.invalidate(missingDetailsProvider);
-        }));
-
-        return;
+        if (lookupFailure case final reason?) {
+          logger.w("Synchronization stopped, the private lookup failed: $reason");
+          ref.read(failedPrivateLookupProvider.notifier).failed(accounts, reason);
+          // The notice tells; the next schedule tries privately again.
+          if (kind == SyncKind.auto) return;
+        } else {
+          logger.i("Synchronization Completed");
+          ref.read(failedPrivateLookupProvider.notifier).synced(accounts);
+          // Fetch tx details in the background for all accounts
+          unawaited(Future(() async {
+            try {
+              await fetchTxDetails(accounts: accounts.map((a) => a.id).toList(), c: c);
+            } on AnyhowException catch (e) {
+              logger.e("Error fetching tx details: $e");
+            }
+            // A pass that failed may have got some, and knows why it failed.
+            if (!ref.mounted) return;
+            ref.invalidate(accountProvider);
+            ref.invalidate(getTxDetailsProvider);
+            ref.invalidate(missingDetailsProvider);
+          }));
+          return;
+        }
       } on AnyhowException catch (e) {
         if (kind == SyncKind.auto) {
           // Progress so far is committed; the next schedule picks it up.
@@ -1203,6 +1319,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
           return;
         }
         delay = retryDelay(retryCount);
+        failure = errorDisplayText(e).replaceFirst("Cannot synchronize: ", "");
         logger.e("Sync error: $e\n\nRetrying in ${delay.inSeconds} seconds (attempt $retryCount of $maxRetries)");
       } finally {
         end();
@@ -1211,10 +1328,38 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
         await syncProgressSubscription?.cancel();
         syncProgressSubscription = null;
       }
+      if (lookupFailure case final reason?) {
+        // Asked at once: another try is the user's choice, not a backoff.
+        final choice = await _askAboutLookup(accounts, reason);
+        if (choice == null) return;
+        publicLookup = choice == PrivateLookupChoice.goPublic;
+        retryCount = 0;
+        continue;
+      }
       // The wait is visible on the page, with its cancel button live.
-      state = state.copyWith(kind: kind, attempt: retryCount, retryInSeconds: delay.inSeconds);
+      state = state.copyWith(
+        kind: kind,
+        accounts: accounts,
+        attempt: retryCount,
+        failure: failure,
+        retryInSeconds: delay.inSeconds,
+      );
       if (!await _wait(delay)) return;
+      state = state.copyWith(failure: null, retryInSeconds: 0);
     }
+  }
+
+  /// What to do about a private lookup that failed; null for nothing, also
+  /// when there is no page to ask on or it is locked: the notice stays.
+  Future<PrivateLookupChoice?> _askAboutLookup(List<Account> accounts, String reason) async {
+    final context = navigatorKey.currentContext;
+    if (context == null || !context.mounted || (ref.read(lifecycleProvider).value ?? false)) return null;
+    return await askPrivateLookup(
+      context,
+      reason: reason,
+      accounts: accounts,
+      canGoPublic: ref.read(appSettingsProvider).requireValue.privateDetails.mode == PirMode.whenPossible,
+    );
   }
 
   Future<void> autoSync({bool now = false, int? interval}) async {
@@ -1372,42 +1517,97 @@ class TransparentScan extends _$TransparentScan {
 
   bool get running => state.isNotEmpty;
 
-  Future<void> run(BuildContext context, int account, int gapLimit, {required void Function() onComplete}) async {
+  /// [publicLookup] is the user's agreement to look the addresses up
+  /// publicly, for this scan only.
+  Future<void> run(
+    BuildContext context,
+    int account,
+    int gapLimit, {
+    required void Function() onComplete,
+    bool publicLookup = false,
+  }) async {
     // One scan at a time: a second Run while one is pending would create a
     // second scanner and leave the first one beyond Stop's reach (#1578).
     // The placeholder flips the dialog to Stop before the first await.
     if (scanner != null || progressSubscription != null) return;
     state = "Starting…";
+    String? lookupFailure;
     try {
       final c = coinContext.coin;
       final sc = await TransparentScanner.newInstance();
       scanner = sc;
       final endHeight = await getCurrentHeight(c: c);
-      final sub = sc.run(endHeight: endHeight, gapLimit: gapLimit, account: account, c: c);
+      final sub = sc.run(endHeight: endHeight, gapLimit: gapLimit, account: account, publicLookup: publicLookup, c: c);
       progressSubscription = sub.listen(
-        (a) {
-          state = a;
+        (event) {
+          switch (event) {
+            case ScanEvent_Address(:final address):
+              state = address;
+            case ScanEvent_PrivateLookup(:final attempt, :final attempts):
+              state = privateLookupStatus(attempt, attempts);
+            case ScanEvent_PrivateLookupFailed(:final reason):
+              lookupFailure = reason;
+          }
         },
         onDone: () {
-          state = "";
-          onComplete();
+          _ended();
+          if (lookupFailure case final reason?) {
+            unawaited(_askAboutLookup(context, account, gapLimit, reason, onComplete));
+          } else {
+            onComplete();
+          }
         },
         onError: (e) {
           // The scan's failure arrives here now (#1502); the dialog goes
           // back to Run, as after a completed scan.
-          state = "";
-          scanner = null;
-          progressSubscription = null;
+          _ended();
           final exception = e as AnyhowException;
           if (context.mounted) showException(context, exception.message);
         },
         cancelOnError: true,
       );
     } on AnyhowException catch (e) {
-      state = "";
-      scanner = null;
+      _ended();
       if (context.mounted) await showException(context, e.message);
     }
+  }
+
+  /// Ready for another scan.
+  void _ended() {
+    state = "";
+    scanner = null;
+    progressSubscription = null;
+  }
+
+  /// The addresses could not be looked up privately: asks what to do, and
+  /// runs the scan again if the user says so. What it had found is stored.
+  Future<void> _askAboutLookup(
+    BuildContext context,
+    int account,
+    int gapLimit,
+    String reason,
+    void Function() onComplete,
+  ) async {
+    ref.invalidate(accountProvider);
+    ref.invalidate(getAccountsProvider);
+    final accounts = await ref.read(getAccountsProvider.future);
+    final settings = await ref.read(appSettingsProvider.future);
+    if (!context.mounted) return;
+    final choice = await askPrivateLookup(
+      context,
+      scan: true,
+      reason: reason,
+      accounts: accounts.where((a) => a.id == account).toList(),
+      canGoPublic: settings.privateDetails.mode == PirMode.whenPossible,
+    );
+    if (choice == null || !context.mounted) return;
+    await run(
+      context,
+      account,
+      gapLimit,
+      onComplete: onComplete,
+      publicLookup: choice == PrivateLookupChoice.goPublic,
+    );
   }
 
   Future<void> cancel() async {

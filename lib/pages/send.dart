@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
@@ -30,9 +29,9 @@ import 'package:zkool/widgets/busy_gate.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/address_resolver.dart';
 import 'package:zkool/validators.dart';
-import 'package:zkool/src/rust/api/openalias.dart';
 import 'package:zkool/src/rust/api/contacts.dart';
 import 'package:zkool/widgets/input_amount.dart';
+import 'package:zkool/widgets/openalias_lookup.dart';
 import 'package:zkool/widgets/pool_select.dart';
 import 'package:zkool/widgets/scanner.dart';
 import 'package:zkool/widgets/theme.dart';
@@ -65,9 +64,6 @@ class SendPage extends ConsumerStatefulWidget {
 }
 
 class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
-  /// Bound on an OpenAlias lookup, so the page's lock always releases.
-  static const openaliasTimeout = Duration(seconds: 20);
-
   late final c = coinContext.coin;
   final formKey = GlobalKey<FormBuilderState>();
   final amountKey = GlobalKey<InputAmountState>();
@@ -87,6 +83,9 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
   List<Account> _accountSuggestions = [];
   List<Contact> _contactSuggestions = [];
   var _recipientPaysFee = false;
+
+  /// The lookup the page waits for, if any.
+  OpenaliasLookup? _lookup;
 
   @override
   void initState() {
@@ -144,7 +143,10 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
         .toList();
 
     supportsMemo = address != null && address!.isNotEmpty == true && validAddress(address) == null && takesMemo(address!, c: c);
+    final lookup = _lookup;
     return Scaffold(
+      // Outside of the locked body, so it can be cancelled.
+      bottomNavigationBar: lookup != null && busyShown ? OpenaliasProgress(alias: lookup.alias, onCancel: lookup.cancel) : null,
       appBar: AppBar(
         title: Text("Recipient"),
         actions: [
@@ -395,9 +397,16 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
     }
   }
 
-  void onEdit(int index) async {
+  void onEdit(int index) => runExclusive(() => _edit(index));
+
+  Future<void> _edit(int index) async {
     final currentEditingIndex = editingIndex;
-    await finishEditing();
+    if (!await finishEditing()) {
+      if (!mounted) return;
+      // Leaving the tile drops an edit that cannot be used.
+      editingIndex = null;
+      onClear();
+    }
     if (currentEditingIndex != index) {
       editingIndex = index;
       final fields = formKey.currentState!.fields;
@@ -456,17 +465,21 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
     if (editing == index) onClear();
   }
 
-  Future<void> finishEditing() async {
-    if (editingIndex != null) {
-      final recipient = await validateAndGetRecipient();
-      if (recipient != null) recipients[editingIndex!] = recipient;
-      editingIndex = null;
-      onClear();
-    }
+  /// Puts the edit of a queued tile back in the queue. False when the form
+  /// holds no recipient: the edit stays open, or Send would pay the
+  /// recipient the user was replacing (#1801).
+  Future<bool> finishEditing() async {
+    if (editingIndex == null) return true;
+    final recipient = await validateAndGetRecipient();
+    if (recipient == null) return false;
+    recipients[editingIndex!] = recipient;
+    editingIndex = null;
+    onClear();
+    return true;
   }
 
   Future<void> _send() async {
-    await finishEditing();
+    if (!await finishEditing()) return;
 
     if (formKey.currentState!.isDirty) {
       final recipient = await validateAndGetRecipient();
@@ -547,43 +560,20 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
     if (mounted) setState(() {});
   }
 
-  /// Resolve #alias via OpenAlias DNS. Returns the first [Recipient]
-  /// on success, or null if resolution fails (silently) or the user
-  /// cancels due to an unverified DNSSEC response.
+  /// The first [Recipient] of the OpenAlias [alias]; null, once the user
+  /// knows why, when there is none to use.
   Future<Recipient?> _resolveOpenaliasRecipient(String alias) async {
-    final c = coinContext.coin;
-    try {
-      final result = await resolveOpenalias(alias: alias, c: c).timeout(openaliasTimeout);
-      if (result.recipients.isEmpty || !mounted) return null;
-      if (result.dnssecStatus != 'verified') {
-        final (title, message) = switch (result.dnssecStatus) {
-          'unsigned' => (
-              'DNSSEC not available',
-              'The domain for $alias does not support DNSSEC. '
-                  'The response could not be cryptographically verified. '
-                  'Proceed anyway?',
-            ),
-          'bogus' => (
-              'DNSSEC validation failed',
-              'DNSSEC validation FAILED for $alias! '
-                  'The response may have been tampered with. '
-                  'Proceed at your own risk?',
-            ),
-          _ => ('Untrusted response', 'Proceed anyway?'),
-        };
-        final confirmed = await confirmDialog(
-          context,
-          title: title,
-          message: message,
-        );
-        if (!confirmed) return null;
-      }
-      return result.recipients.first;
-    } on AnyhowException catch (_) {
-      return null;
-    } on TimeoutException catch (_) {
-      return null;
-    }
+    final lookup = OpenaliasLookup(alias);
+    setState(() => _lookup = lookup);
+    final recipients = await openaliasRecipients(
+      context,
+      lookup,
+      active: () => mounted && !(ref.read(lifecycleProvider).value ?? false),
+      onDone: () {
+        if (mounted) setState(() => _lookup = null);
+      },
+    );
+    return recipients?.first;
   }
 
   /// Resolves a `#alias` left in the address field when editing completes.
@@ -679,11 +669,10 @@ class SendPageState extends ConsumerState<SendPage> with BusyGate<SendPage> {
       // Resolve #alias via OpenAlias DNS
       if (address.startsWith('#')) {
         final recipient = await _resolveOpenaliasRecipient(address.substring(1));
-        if (recipient != null) {
-          address = recipient.address;
-          form.fields['address']!.didChange(address);
-          takeMemo(recipient.userMemo);
-        }
+        if (recipient == null) return null;
+        address = recipient.address;
+        form.fields['address']!.didChange(address);
+        takeMemo(recipient.userMemo);
       }
 
       // A transparent recipient takes no memo, and the hidden memo field may

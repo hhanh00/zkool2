@@ -28,13 +28,45 @@ use super::chain_log::{self, NoteKey, NoteRow, SpendRow, TransactionRow};
 use super::BlockHeader;
 use crate::account::get_birth_height;
 use crate::api::coin::{Coin, Network};
-use crate::net::pir::server_url;
+use crate::net::pir::{server_url, PirMode};
 use crate::net::transparent_pir::{
     display_hash, existing_store_key, open_store, pass, remove_store, rollback_store, store_key,
-    Exchange, Pass, WalletChain,
+    Exchange, OnAttempt, Pass, WalletChain,
 };
 use crate::pay::plan::get_transparent_receiver;
 use crate::transparent_keys::post_quantum_start;
+
+/// The transparent addresses could not be looked up privately, and nothing
+/// was asked publicly instead: a public lookup shows the server which
+/// addresses are the wallet's, so only the user can ask for one, each time
+/// (#1800).
+#[derive(Debug, thiserror::Error)]
+#[error("Cannot look up transparent addresses privately: {reason}")]
+pub struct PrivateLookupFailed {
+    pub reason: String,
+    /// The setting leaves the choice of a public lookup to the user; Always
+    /// does not.
+    pub can_go_public: bool,
+}
+
+impl PrivateLookupFailed {
+    pub(crate) fn new(mode: PirMode, error: &anyhow::Error) -> Self {
+        Self {
+            reason: format!("{error:#}"),
+            can_go_public: mode == PirMode::WhenPossible,
+        }
+    }
+}
+
+/// How one run looks the transparent addresses up under the setting `mode`,
+/// `public` being the user's agreement to a public lookup for that run.
+/// Always has no such choice.
+pub(crate) fn run_mode(mode: PirMode, public: bool) -> PirMode {
+    match mode {
+        PirMode::WhenPossible if public => PirMode::Off,
+        mode => mode,
+    }
+}
 
 /// How long one request may take. Setup blobs are megabytes, over Tor too.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -126,6 +158,7 @@ pub(crate) async fn used_addresses(
     addresses: &[String],
     from: u32,
     end: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<HashSet<String>> {
     let network = c.network();
@@ -146,7 +179,7 @@ pub(crate) async fn used_addresses(
     if entries.is_empty() {
         return Ok(HashSet::new());
     }
-    let events = retrieve(c, connection, &[account], &entries, end, end, cancel).await?;
+    let events = retrieve(c, connection, &[account], &entries, end, end, on_attempt, cancel).await?;
     Ok(events
         .iter()
         .filter(|stored| stored.event.height() <= end.height)
@@ -178,13 +211,14 @@ pub(crate) async fn transparent_pir_lookup(
     accounts: &[u32],
     range_end: &BlockHeader,
     tip: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<Lookup> {
     let scripts = Scripts::load(&c.network(), connection, accounts).await?;
     let events = if scripts.entries.is_empty() {
         vec![]
     } else {
-        retrieve(c, connection, accounts, &scripts.entries, range_end, tip, cancel).await?
+        retrieve(c, connection, accounts, &scripts.entries, range_end, tip, on_attempt, cancel).await?
     };
     debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
     Ok(Lookup { scripts, events })
@@ -240,6 +274,7 @@ async fn retrieve(
     entries: &[ScriptEntry],
     range_end: &BlockHeader,
     tip: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<Vec<StoredEvent>> {
     let key = store_key(connection).await?;
@@ -258,14 +293,19 @@ async fn retrieve(
     }
     known.insert(u64::from(range_end.height), display_hash(&range_end.hash));
     let handle = tokio::runtime::Handle::current();
+    let coin = c.clone();
     let chain = WalletChain::new(
         c.network(),
-        c.sync_client().await?,
+        Box::new(move || {
+            let coin = coin.clone();
+            Box::pin(async move { coin.sync_client().await })
+        }),
         Anchor {
             height: u64::from(tip.height),
             hash: display_hash(&tip.hash),
         },
         known,
+        on_attempt,
         handle.clone(),
         cancel.clone(),
     );
@@ -282,8 +322,12 @@ async fn retrieve(
             if cancel.is_cancelled() {
                 bail!("Sync canceled");
             }
-            if pass(&mut store, &exchange, &chain, entries.clone(), &target)? == Pass::Complete {
-                break;
+            match pass(&mut store, &exchange, &chain, entries.clone(), &target) {
+                Ok(Pass::Complete) => break,
+                Ok(Pass::More) => {}
+                // A block that could not be checked is the cause of
+                // whatever the pass ended with.
+                Err(e) => return Err(chain.failure().map_or(e, |failure| anyhow!(failure))),
             }
         }
         Ok(store.events()?)

@@ -101,6 +101,9 @@ pub struct SyncRequest {
     pub checkpoint_age: u32,
     /// Skip the detail pass; the app fetches details afterwards.
     pub skip_details: bool,
+    /// The user agreed to look the transparent addresses up publicly in this
+    /// sync, after a private lookup failed.
+    pub public_lookup: bool,
 }
 
 enum Request {
@@ -341,6 +344,7 @@ impl Ops for WalletOps {
             request.current_height,
             request.checkpoint_age,
             request.skip_details,
+            request.public_lookup,
             c,
         )
         .await
@@ -507,6 +511,7 @@ mod tests {
             current_height: height,
             checkpoint_age: 1,
             skip_details: true,
+            public_lookup: false,
         }
     }
 

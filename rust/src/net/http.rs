@@ -39,7 +39,7 @@ pub struct StreamHttpResponse {
 
 /// Gives a stream the wallet opens itself the connection metadata Hyper's
 /// pooled client requires. I/O is delegated unchanged to `TokioIo`.
-struct StreamConnection<S>(TokioIo<S>);
+pub(crate) struct StreamConnection<S>(pub(crate) TokioIo<S>);
 
 impl<S> Connection for StreamConnection<S> {
     fn connected(&self) -> Connected {
@@ -179,8 +179,10 @@ where
             Ok::<_, anyhow::Error>(StreamConnection(TokioIo::new(stream)))
         }
     });
+    // The roots built into the app, as for the wallet's server: the system's
+    // are not found on Android, where they are not in an OpenSSL folder.
     let https = HttpsConnectorBuilder::new()
-        .with_native_roots()?
+        .with_webpki_roots()
         .https_or_http()
         .enable_http1()
         .enable_http2()

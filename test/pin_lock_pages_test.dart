@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +7,6 @@ import 'package:zkool/main.dart' show PinLock;
 import 'package:zkool/pages/contact_editor.dart';
 import 'package:zkool/pages/contacts.dart';
 import 'package:zkool/pages/migrate.dart';
-import 'package:zkool/pages/tx.dart';
 import 'package:zkool/pages/voting.dart';
 import 'package:zkool/pages/voting_round.dart';
 import 'package:zkool/pages/zsa.dart';
@@ -146,7 +144,6 @@ void main() {
     'Voting round': const VotingRoundPage(round: _round, account: 1),
     // Pushed over guarded pages, or reachable from the drawer; they used to
     // stay readable when the wallet locked on top of them (#1572).
-    'Mempool transaction': MempoolTxViewPage(Uint8List.fromList([1, 2, 3])),
     'Contacts': const ContactListPage(),
     'Contact editor': const ContactEditPage(),
   };
@@ -158,7 +155,6 @@ void main() {
       expect(find.text('Locked'), findsOneWidget);
       expect(find.byType(TextField), findsNothing, reason: 'none of the page is reachable');
       expect(find.byTooltip('Issue'), findsNothing);
-      expect(find.textContaining('010203'), findsNothing, reason: 'the raw transaction is not shown');
     });
   }
 

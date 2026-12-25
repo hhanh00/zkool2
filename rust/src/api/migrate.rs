@@ -474,6 +474,7 @@ async fn sync_account(c: &Coin, account: u32, height: u32) -> Result<()> {
         // As the app's own syncs keep them.
         checkpoint_age: 500_000,
         skip_details: false,
+        public_lookup: false,
     };
     let outcome = c.driver()?.sync(c, request, progress).await?;
     tracing::info!("Migration synced account {account} to {height}: {outcome:?}");

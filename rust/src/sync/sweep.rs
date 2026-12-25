@@ -7,7 +7,6 @@ use anyhow::{Context as _, Result};
 use sqlx::SqliteConnection;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
-use tracing::info;
 
 use crate::account::{get_birth_height, get_sapling_vk, is_receiving_index};
 use crate::api::coin::{Coin, Network};
@@ -17,17 +16,22 @@ use crate::transparent_keys::{
     ensure_pq_addresses_of, ensure_transparent_address, post_quantum_start, DerivedTransparentAddr,
     TransparentKeySource, PQ_SCOPE,
 };
+use super::transparent_pir::{run_mode, PrivateLookupFailed};
 use crate::net::pq_support::PqLookups;
+use crate::net::transparent_pir::OnAttempt;
 use crate::Client;
 
 /// Scan the account's transparent address chains, reporting each address
-/// through `progress_fn` as it is tried, and return how many were added.
+/// through `progress_fn` as it is tried and each attempt of a private lookup
+/// through `on_attempt`, and return how many were added.
 /// Runs to the end, or to the cancel, in the caller's task: its error is
 /// the caller's to report, where a detached task dropped it (#1502).
 ///
 /// With the Private details setting on, the addresses are looked up
-/// through Transparent PIR (#1788); When possible falls back to asking the
-/// server about each one, Always fails instead.
+/// through Transparent PIR (#1788). A lookup that fails ends the scan with
+/// [`PrivateLookupFailed`], keeping what it had found; the server is asked
+/// about each address only with `public_lookup`, the user's agreement for
+/// this scan, where the setting leaves the choice.
 #[allow(clippy::too_many_arguments)]
 pub async fn transparent_sweep(
     c: &Coin,
@@ -36,7 +40,9 @@ pub async fn transparent_sweep(
     account: u32,
     end_height: u32,
     gap_limit: u32,
+    public_lookup: bool,
     progress_fn: impl Fn(String),
+    on_attempt: OnAttempt,
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
     let network = &c.network();
@@ -48,9 +54,9 @@ pub async fn transparent_sweep(
             .await?
             .ok_or_else(|| anyhow::anyhow!("account {account} not found"))?;
     let start_height = get_birth_height(&mut *connection, account).await?;
-    let mode = PirMode::load(network, connection).await?;
+    let mode = run_mode(PirMode::load(network, connection).await?, public_lookup);
     if mode != PirMode::Off {
-        let private = private_scan(
+        return private_scan(
             c,
             connection,
             client,
@@ -61,16 +67,11 @@ pub async fn transparent_sweep(
             gap_limit,
             use_internal,
             &progress_fn,
-            cancellation_token.clone(),
+            on_attempt,
+            cancellation_token,
         )
-        .await;
-        match private {
-            Ok(added) => return Ok(added),
-            Err(e) if mode == PirMode::Always => {
-                return Err(e.context("Cannot look up transparent addresses privately"))
-            }
-            Err(e) => info!("transparent PIR sweep failed, asking the server: {e:#}"),
-        }
+        .await
+        .map_err(|e| PrivateLookupFailed::new(mode, &e).into());
     }
     scan_transparent_addresses(
         network,
@@ -210,8 +211,8 @@ pub(crate) async fn scan_transparent_addresses(
 /// [`scan_transparent_addresses`] through Transparent PIR. Each chain's
 /// window, from index 0 to `gap_limit` + 1 addresses past its highest used
 /// one, is looked up at once, and widened until it ends that way; the same
-/// addresses are then stored. A cancel keeps what the lookups done so far
-/// found, as the public scan does (#1491).
+/// addresses are then stored. A cancel or a failed lookup keeps what the
+/// lookups done so far found, as the public scan does (#1491).
 #[allow(clippy::too_many_arguments)]
 async fn private_scan(
     c: &Coin,
@@ -224,6 +225,7 @@ async fn private_scan(
     gap_limit: u32,
     use_internal: bool,
     progress_fn: &impl Fn(String),
+    on_attempt: OnAttempt,
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
     let network = &c.network();
@@ -235,6 +237,7 @@ async fn private_scan(
         account,
         from: start_height,
         end,
+        on_attempt,
         cancel: cancellation_token.clone(),
     };
     windowed_scan(
@@ -267,6 +270,7 @@ struct PirLookup<'a> {
     account: u32,
     from: u32,
     end: super::BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 }
 
@@ -277,8 +281,18 @@ impl UsedLookup for PirLookup<'_> {
         addresses: &[String],
     ) -> Result<HashSet<String>> {
         let (c, account, from) = (self.c, self.account, self.from);
-        super::transparent_pir::used_addresses(c, connection, account, addresses, from, &self.end, self.cancel.clone())
-            .await
+        (self.on_attempt)(1);
+        super::transparent_pir::used_addresses(
+            c,
+            connection,
+            account,
+            addresses,
+            from,
+            &self.end,
+            self.on_attempt.clone(),
+            self.cancel.clone(),
+        )
+        .await
     }
 }
 
@@ -302,6 +316,7 @@ async fn windowed_scan(
     }
     let mut derived: BTreeMap<u32, Vec<DerivedTransparentAddr>> = BTreeMap::new();
     let mut used: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    let mut failure = None;
     loop {
         let mut widened = false;
         for &scope in &scopes {
@@ -331,7 +346,10 @@ async fn windowed_scan(
         let found = match found {
             Ok(found) => found,
             Err(_) if cancellation_token.is_cancelled() => break,
-            Err(e) => return Err(e),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
         };
         for (&scope, window) in &derived {
             for (dindex, addr) in window.iter().enumerate() {
@@ -358,7 +376,10 @@ async fn windowed_scan(
     let finished = finish(network, connection, source, account, use_internal, pq_used)
         .await
         .context("Cannot store the addresses found")?;
-    Ok(n_added + finished)
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(n_added + finished),
+    }
 }
 
 /// Store the used address at `dindex` of `scope`, and its counterpart on
@@ -481,13 +502,16 @@ mod tests {
     use crate::transparent_keys::tests::software_keys;
     use sqlx::Connection;
     use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use tokio_stream::wrappers::ReceiverStream;
     use tonic::async_trait;
     use zcash_primitives::transaction::{Transaction, TransactionData, TxVersion};
     use zcash_protocol::consensus::{BlockHeight, BranchId};
 
-    /// A lightwalletd that knows which addresses have history and nothing else.
-    struct UsedAddresses(HashSet<String>);
+    /// A lightwalletd that knows which addresses have history, and counts how
+    /// many it was asked about.
+    struct UsedAddresses(HashSet<String>, Arc<AtomicUsize>);
 
     fn empty_tx() -> Transaction {
         TransactionData::<zcash_primitives::transaction::Authorized>::from_parts(
@@ -513,8 +537,12 @@ mod tests {
         async fn latest_height(&mut self) -> Result<u32> {
             unimplemented!()
         }
-        async fn block(&mut self, _: &Network, _: u32) -> Result<CompactBlock> {
-            unimplemented!()
+        async fn block(&mut self, _: &Network, height: u32) -> Result<CompactBlock> {
+            Ok(CompactBlock {
+                height: height.into(),
+                hash: vec![1; 32],
+                ..Default::default()
+            })
         }
         async fn block_range(
             &mut self,
@@ -537,6 +565,7 @@ mod tests {
             _: u32,
             _: u32,
         ) -> Result<Self::TransactionStream> {
+            self.1.fetch_add(1, Ordering::SeqCst);
             let (tx, rx) = tokio::sync::mpsc::channel(1);
             if self.0.contains(taddress) {
                 tx.send(Ok((100, empty_tx(), 0))).await.unwrap();
@@ -587,7 +616,7 @@ mod tests {
         for &(scope, dindex) in used {
             addresses.insert(source.derive(&Network::Main, scope, dindex).await?.address);
         }
-        let mut client: Client = Box::new(UsedAddresses(addresses));
+        let mut client: Client = Box::new(UsedAddresses(addresses, Default::default()));
         let tried = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let seen = tried.clone();
         let added = scan_transparent_addresses(
@@ -691,6 +720,86 @@ mod tests {
         let (_, lookups) = run_private(&mut db, &[(0, 2), (0, 5), (0, 8)], 2, false).await?;
         assert_eq!(lookups, 4);
         assert_eq!(stored(&mut db).await?, (0..=8).map(|i| (0, i)).collect::<Vec<_>>());
+        Ok(())
+    }
+
+    /// A private lookup that finds the address at index 2, then fails.
+    struct FailsLater(String, usize);
+
+    impl UsedLookup for FailsLater {
+        async fn used(&mut self, _: &mut SqliteConnection, _: &[String]) -> Result<HashSet<String>> {
+            self.1 += 1;
+            anyhow::ensure!(self.1 == 1, "server error");
+            Ok(HashSet::from([self.0.clone()]))
+        }
+    }
+
+    /// A lookup that fails after others succeeded fails the scan, and what
+    /// they found is kept (#1800).
+    #[tokio::test]
+    async fn a_failed_private_sweep_keeps_what_it_found() -> Result<()> {
+        let mut db = test_db(false).await?;
+        let (xvk, xsk) = software_keys();
+        let source = TransparentKeySource::software(xvk, Some(xsk));
+        let used = source.derive(&Network::Main, 0, 5).await?.address;
+        let result = windowed_scan(
+            &Network::Main,
+            &mut db,
+            &mut FailsLater(used, 0),
+            1,
+            &source,
+            1000,
+            5,
+            false,
+            &|_| {},
+            CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "server error");
+        assert_eq!(stored(&mut db).await?, (0..=5).map(|i| (0, i)).collect::<Vec<_>>());
+        Ok(())
+    }
+
+    /// When the private lookup fails, the server is asked about addresses
+    /// only with the user's agreement, and never under Always (#1800).
+    #[tokio::test]
+    async fn a_failed_private_sweep_asks_publicly_only_when_agreed() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("sweep_{}.db", uuid::Uuid::new_v4()));
+        let coin = Coin::new(Some(0))
+            .set_lwd(0, "http://127.0.0.1:1".to_string())?
+            .set_transport(0)?
+            .open_database(path.to_str().unwrap().to_string(), None)
+            .await?;
+        let mut db = coin.get_connection().await?;
+        let (xvk, xsk) = software_keys();
+        sqlx::query("INSERT INTO accounts(id_account, name, aindex, dindex, def_dindex, birth, position, use_internal, hidden, saved, hw)
+            VALUES (1, 'a', 0, 0, 0, 1, 1, FALSE, FALSE, FALSE, 0)")
+            .execute(&mut *db)
+            .await?;
+        crate::db::init_account_transparent(&mut db, 1, 1).await?;
+        crate::db::store_account_transparent_sk(&mut db, 1, &xsk).await?;
+        crate::db::store_account_transparent_vk(&mut db, 1, &xvk).await?;
+        for (mode, public, goes_public) in [
+            (PirMode::WhenPossible, false, false),
+            (PirMode::WhenPossible, true, true),
+            (PirMode::Always, false, false),
+            (PirMode::Always, true, false),
+        ] {
+            // Nothing listens there: every private lookup fails.
+            crate::details::set_private_details(&coin, mode, "http://127.0.0.1:1").await?;
+            let asked = Arc::new(AtomicUsize::new(0));
+            let mut client: Client = Box::new(UsedAddresses(HashSet::new(), asked.clone()));
+            let token = CancellationToken::new();
+            let result =
+                transparent_sweep(&coin, &mut db, &mut client, 1, 1000, 2, public, |_| {}, Arc::new(|_| {}), token).await;
+            assert_eq!(asked.load(Ordering::SeqCst) > 0, goes_public, "{mode:?} {public}");
+            assert_eq!(result.is_ok(), goes_public, "{mode:?} {public}");
+            if let Err(e) = result {
+                let failed = e.downcast_ref::<PrivateLookupFailed>().unwrap();
+                assert_eq!(failed.can_go_public, mode == PirMode::WhenPossible);
+                assert!(!failed.reason.is_empty());
+            }
+        }
         Ok(())
     }
 
@@ -1093,7 +1202,10 @@ mod tests {
         {
             let mut db = test_db(true).await?;
             let mut client: Client =
-                Box::new(UsedAddresses(HashSet::from([first.clone(), paid.clone()])));
+                Box::new(UsedAddresses(
+                    HashSet::from([first.clone(), paid.clone()]),
+                    Default::default(),
+                ));
             let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
             let seen = asked.clone();
             let n = scan_transparent_addresses(

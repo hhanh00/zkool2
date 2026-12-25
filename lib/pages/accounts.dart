@@ -16,6 +16,7 @@ import 'package:zkool/widgets/editable_list.dart';
 import 'package:zkool/widgets/exchange_rate.dart';
 import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/whats_new.dart';
+import 'package:zkool/widgets/private_lookup.dart';
 import 'package:zkool/router.dart';
 
 class AccountListPage extends ConsumerStatefulWidget {
@@ -86,10 +87,7 @@ class AccountListPageState extends ConsumerState<AccountListPage> {
               const Gap(8),
               if (pageData.price != null) ExchangeRateButton(),
               const Gap(8),
-              if (pageData.settings.offline) ...[
-                Text("Wallet is in offline mode", style: tt.labelSmall),
-                const Gap(8),
-              ],
+              const PrivateLookupNotice(),
             ],
             builder: (context, index, account, {selected, onSelectChanged}) {
               final avatar = account.avatar(selected: selected ?? false, onTap: onSelectChanged);
