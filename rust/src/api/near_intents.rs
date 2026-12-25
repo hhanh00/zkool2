@@ -12,7 +12,7 @@ use flutter_rust_bridge::frb;
 /// The proxy transport without a proxy is refused rather than sent directly.
 fn route(c: &Coin) -> Result<crate::net::http::Route> {
     ensure!(
-        c.transport != 3 || !c.proxy.is_empty() || c.is_mixnet(),
+        c.transport != Some(3) || !c.proxy.is_empty() || c.is_mixnet(),
         "External proxy is not configured"
     );
     c.route(std::time::Duration::from_secs(30))

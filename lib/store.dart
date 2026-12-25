@@ -84,6 +84,17 @@ class CoinContext {
 }
 
 final coinContext = CoinContext();
+
+/// `c` with the connection the settings choose. Until this is applied, the
+/// wallet handle refuses every connection, and it does so offline too: no
+/// caller can reach the network over a transport the user did not choose
+/// (#1785).
+Coin withConnection(Coin c, AppSettings settings) => c
+    .setLwd(url: settings.lwd, serverType: settings.isLightNode ? 0 : 1)
+    .setProxy(proxy: settings.proxy)
+    .setTransport(transport: settings.transport)
+    .setOffline(offline: settings.offline);
+
 final blockHeightService = BlockHeightService(
   fetchHeight: () => getCurrentHeight(c: coinContext.coin),
 );
@@ -584,12 +595,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
-    coinContext.set(
-      coin: c
-          .setLwd(url: settings.lwd, serverType: settings.isLightNode ? 0 : 1)
-          .setTransport(transport: settings.transport)
-          .setProxy(proxy: settings.proxy),
-    );
+    coinContext.set(coin: withConnection(c, settings));
     ref.read(priceProvider.notifier).setAutoFetchFx(
       settings.getFx,
       settings.coingecko,
@@ -598,9 +604,13 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.
     ref.invalidate(missingDetailsProvider);
-    // The running listener would keep its connection to the old server over
-    // the old transport (#1785).
+    // What runs keeps the connection it opened, to the old server over the
+    // old transport (#1785): the sync ends, and the height poll, stopped
+    // while offline, starts the next one.
     if (previous == null || !previous.sameConnection(settings)) {
+      final synchronizer = ref.read(synchronizerProvider.notifier);
+      unawaited(synchronizer.cancelSynchronization());
+      unawaited(synchronizer.autoSync());
       unawaited(ref.read(mempoolProvider.notifier).runMempoolListener());
     }
   }

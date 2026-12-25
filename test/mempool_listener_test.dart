@@ -22,6 +22,8 @@ class _FakeCoin implements Coin {
   Coin setTransport({required int transport}) => _FakeCoin("$name transport=$transport");
   @override
   Coin setProxy({required String proxy}) => this;
+  @override
+  Coin setOffline({required bool offline}) => _FakeCoin("$name offline=$offline");
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -55,6 +57,10 @@ class _FakeMempool implements Mempool {
 }
 
 class _Api implements RustLibApi {
+  int syncsCancelled = 0;
+
+  @override
+  Future<void> crateApiSyncCancelSync({required Coin c}) async => syncsCancelled++;
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin("none");
   @override
@@ -75,7 +81,8 @@ MempoolMsg _tx(String id) => MempoolMsg.txId(
     );
 
 void main() {
-  setUpAll(() => RustLib.initMock(api: _Api()));
+  final api = _Api();
+  setUpAll(() => RustLib.initMock(api: api));
   tearDownAll(RustLib.dispose);
 
   late _FakeMempool fake;
@@ -148,5 +155,24 @@ void main() {
     await pumpEventQueue();
     expect(fake.runs, hasLength(2), reason: "offline connects nowhere");
     expect(fake.open, isEmpty);
+  });
+
+  // A running sync keeps the connection it opened: over the old transport,
+  // or online after the user chose offline mode.
+  test("a saved connection setting ends the running sync and reaches the handle", () async {
+    final notifier = container.read(appSettingsProvider.notifier);
+    final synchronizer = container.read(synchronizerProvider.notifier);
+    final settings = await container.read(appSettingsProvider.future);
+    synchronizer.syncInProgress = true;
+    addTearDown(() => synchronizer.syncInProgress = false);
+
+    await notifier.save(settings.copyWith(darkMode: !settings.darkMode));
+    await pumpEventQueue();
+    expect(api.syncsCancelled, 0);
+
+    await notifier.save(settings.copyWith(offline: true));
+    await pumpEventQueue();
+    expect(api.syncsCancelled, 1);
+    expect((coinContext.coin as _FakeCoin).name, endsWith("transport=0 offline=true"));
   });
 }

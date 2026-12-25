@@ -353,7 +353,7 @@ async fn run_range(
     // Over a direct lightwalletd connection a long range is downloaded on
     // several connections (see `fetch`); every other transport keeps its
     // one stream.
-    let more_clients = (c.server_type == 0 && c.transport == 0 && !c.is_mixnet()).then(|| {
+    let more_clients = (c.server_type == 0 && c.transport == Some(0) && !c.is_mixnet()).then(|| {
         let coin = c.clone();
         std::sync::Arc::new(move || {
             let coin = coin.clone();

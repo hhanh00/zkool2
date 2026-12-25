@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'mempool.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `run_mempool`
+// These functions are ignored because they are not marked as `pub`: `next_run`, `run_mempool`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`
 
 Future<Uint8List> getMempoolTx({required String txId, required Coin c}) =>

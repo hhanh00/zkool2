@@ -267,7 +267,9 @@ async fn main() -> Result<()> {
     let coin = Coin::new(coin)
         .open_database(db_path, database_password)
         .await?
-        .set_lwd(server_type, lwd_url)?;
+        .set_lwd(server_type, lwd_url)?
+        // The daemon has no transport setting.
+        .set_transport(0)?;
 
     // Download Sapling proving parameters to the default location
     // (typically $HOME/.zcash-params/) if they are not already on disk.

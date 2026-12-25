@@ -115,12 +115,7 @@ class SplashPageState extends ConsumerState<SplashPage> {
       await ref.read(vaultProvider.future);
     }
     logger.i("LWD ${settings.lwd}, account ${account?.id}");
-    c = c.setLwd(
-      serverType: settings.isLightNode ? 0 : 1,
-      url: settings.lwd,
-    );
-    c = c.setTransport(transport: settings.transport);
-    c = c.setProxy(proxy: settings.proxy);
+    c = withConnection(c, settings);
     coinContext.set(coin: c);
     final synchronizer = ref.read(synchronizerProvider.notifier);
     synchronizer.autoSync();

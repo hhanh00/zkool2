@@ -39,6 +39,8 @@ class _FakeCoin implements Coin {
   @override
   Coin setProxy({required String proxy}) => this;
   @override
+  Coin setOffline({required bool offline}) => this;
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

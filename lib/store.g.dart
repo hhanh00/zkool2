@@ -665,7 +665,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'3e5ba9873fcb451e3c03075737ac143cddc06a68';
+    r'e19602ba182fb02037078e703757fadd03c7c2ab';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -893,7 +893,7 @@ final class MempoolNotifierProvider
   }
 }
 
-String _$mempoolNotifierHash() => r'e6592d1eeee53d47324eb125d319f18addfcbd26';
+String _$mempoolNotifierHash() => r'4c9a4190292b23be8e4499f6e55ecaaef62e0d7d';
 
 abstract class _$MempoolNotifier extends $Notifier<MempoolState> {
   MempoolState build();

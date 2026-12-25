@@ -193,7 +193,7 @@ Future<void> openTestWallet({
   for (final e in props.entries) {
     await putProp(key: e.key, value: e.value, c: c);
   }
-  c = c.setLwd(serverType: 0, url: lwd);
+  c = c.setLwd(serverType: 0, url: lwd).setTransport(transport: 0);
   coinContext.set(coin: c);
 }
 

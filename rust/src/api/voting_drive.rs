@@ -439,7 +439,7 @@ where
     } = gathered;
 
     let routes = drive::ExecutorRoutes {
-        transport: c.http_transport(),
+        transport: c.http_transport()?,
         proxy: c.proxy.clone(),
         chain_endpoints: servers.clone(),
     };
