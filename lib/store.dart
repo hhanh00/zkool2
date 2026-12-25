@@ -554,6 +554,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
   /// left as it was, and the caller reports it (#1511).
   Future<void> save(AppSettings settings) async {
     final c = coinContext.coin;
+    final previous = state.value;
     final prefs = SharedPreferencesAsync();
     await prefs.setString("database", settings.dbName);
     await putProp(key: "is_light_node", value: settings.isLightNode.toString(), c: c);
@@ -597,6 +598,11 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.
     ref.invalidate(missingDetailsProvider);
+    // The running listener would keep its connection to the old server over
+    // the old transport (#1785).
+    if (previous == null || !previous.sameConnection(settings)) {
+      unawaited(ref.read(mempoolProvider.notifier).runMempoolListener());
+    }
   }
 
   /// An address that can't be used is refused as a whole, and must not take
@@ -696,6 +702,16 @@ sealed class AppSettings with _$AppSettings {
     required String marketInterval,
     required String marketStyle,
   }) = _AppSettings;
+}
+
+extension AppSettingsConnection on AppSettings {
+  /// Whether the wallet reaches the same server the same way, or not at all.
+  bool sameConnection(AppSettings other) =>
+      lwd == other.lwd &&
+      isLightNode == other.isLightNode &&
+      transport == other.transport &&
+      proxy == other.proxy &&
+      offline == other.offline;
 }
 
 /// A pick from the server list page: the server URL and, when the server
@@ -812,19 +828,31 @@ class MempoolNotifier extends _$MempoolNotifier {
     return MempoolState(running: false, unconfirmedFunds: {}, unconfirmedTx: []);
   }
 
-  void runMempoolListener() async {
-    final c = coinContext.coin;
-    final settings = await ref.read(appSettingsProvider.future);
-    if (settings.offline) return;
+  /// The run that owns the connection; an older one leaves its loop.
+  int _run = 0;
 
-    while (true) {
+  /// Listens to the mempool of the open wallet, in place of the previous
+  /// listener. The wallet handle is read once: a change of its connection
+  /// settings calls this again (#1785).
+  Future<void> runMempoolListener() async {
+    final c = coinContext.coin;
+    final run = await _endRun();
+
+    while (run == _run) {
+      final settings = await ref.read(appSettingsProvider.future);
+      if (run != _run || settings.offline) return;
       try {
-        if (settings.offline) return;
         state = MempoolState(running: true, unconfirmedFunds: {}, unconfirmedTx: []);
 
-        final comp = Completer();
+        final comp = Completer<void>();
+        void complete() {
+          if (!comp.isCompleted) comp.complete();
+        }
+
         mempool.run(c: c).listen(
               (msg) {
+                // What was still queued when another run took over.
+                if (run != _run) return;
                 if (msg is MempoolMsg_TxId) {
                   final mempoolTx = msg.field0; // txid hash
                   final amounts = mempoolTx.amounts; // list of (account id, name, value unconfirmed)
@@ -835,15 +863,29 @@ class MempoolNotifier extends _$MempoolNotifier {
                   clear();
                 }
               },
-              onDone: comp.complete,
-              onError: (e) {
-                comp.complete();
-              },
+              onDone: complete,
+              onError: (_) => complete(),
             );
         await comp.future; // wait for the stream to complete
-        await Future.delayed(Duration(seconds: 5));
-      } catch (_) {}
+      } catch (e) {
+        logger.w("Mempool listener failed: $e");
+      }
+      if (run != _run) return;
+      await Future.delayed(Duration(seconds: 5));
     }
+  }
+
+  /// Ends the listener and forgets what it found.
+  Future<void> stopMempoolListener() async {
+    await _endRun();
+  }
+
+  /// Ends the current run and returns the number of the next one.
+  Future<int> _endRun() async {
+    final run = ++_run;
+    state = MempoolState(running: false, unconfirmedFunds: {}, unconfirmedTx: []);
+    await mempool.cancel();
+    return run;
   }
 
   void addTx(String txId, List<MempoolAmount> unconfirmedValues, int size) {

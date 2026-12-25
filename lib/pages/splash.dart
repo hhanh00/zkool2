@@ -125,7 +125,7 @@ class SplashPageState extends ConsumerState<SplashPage> {
     final synchronizer = ref.read(synchronizerProvider.notifier);
     synchronizer.autoSync();
     final mempool = ref.read(mempoolProvider.notifier);
-    unawaited(Future(mempool.runMempoolListener));
+    unawaited(mempool.runMempoolListener());
     setState(() => openDatabaseSuccess = true);
   }
 }
