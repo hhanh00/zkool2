@@ -25,7 +25,7 @@ String? relayName(AppSettings settings) => isValidNymUrl(url: settings.lwd)
     : switch (settings.transport) {
         1 => "Tor",
         2 => "Nym",
-        3 => "the proxy",
+        3 => "proxy",
         _ => null,
       };
 
@@ -48,10 +48,10 @@ Future<void> openExternalLink(BuildContext context, ExternalLink kind, String ur
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("The link opens in your browser, which does not go through $relay as the wallet does. "
+              Text("The link opens in your browser, not over the wallet's $relay connection. "
                   "${switch (kind) {
-                ExternalLink.explorer => "The explorer can see your IP address and the transaction you are looking at.",
-                ExternalLink.memo => "The site can see your IP address, and whoever wrote the memo may have chosen it to find you.",
+                ExternalLink.explorer => "The explorer will see your browser's IP address and the transaction you are looking at.",
+                ExternalLink.memo => "The site will see your browser's IP address. The sender of the memo may have chosen this link to learn it.",
               }}"),
               if (kind == ExternalLink.memo) ...[const Gap(8), Text(url)],
               const Gap(8),

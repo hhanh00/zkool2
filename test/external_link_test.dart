@@ -116,12 +116,12 @@ void main() {
   for (final (transport, lwd, relay) in [
     (1, 'https://zec.rocks', 'Tor'),
     (2, 'https://zec.rocks', 'Nym'),
-    (3, 'https://zec.rocks', 'the proxy'),
+    (3, 'https://zec.rocks', 'proxy'),
     (0, 'nym://server', 'Nym'),
   ]) {
     testWidgets('transport $transport with $lwd asks first', (tester) async {
       await open(tester, transport, lwd: lwd);
-      expect(find.textContaining('does not go through $relay as'), findsOneWidget);
+      expect(find.textContaining("not over the wallet's $relay connection"), findsOneWidget);
       expect(opened, isEmpty);
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
