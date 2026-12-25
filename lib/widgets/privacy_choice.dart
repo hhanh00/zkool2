@@ -36,12 +36,27 @@ enum PrivacyPreset {
             "transactions and transparent addresses you ask about.",
       };
 
-  Future<void> save(AppSettings settings, {required Coin c}) async {
-    await putProp(key: "transport", value: transport.toString(), c: c);
-    if (settings.net == "mainnet") {
-      final server = settings.privateDetails.server;
-      await setPrivateDetails(settings: PrivateDetails(mode: privateDetails, server: server), c: c);
+  /// The preset the settings match exactly, or null.
+  static PrivacyPreset? of(AppSettings settings) {
+    for (final preset in values) {
+      if (preset.applyTo(settings) == settings) return preset;
     }
+    return null;
+  }
+
+  /// The settings with this preset; the addresses of the proxy and of the
+  /// private details server stay, for when they are used again.
+  AppSettings applyTo(AppSettings settings) => settings.copyWith(
+        transport: transport,
+        privateDetails: settings.net == "mainnet"
+            ? PrivateDetails(mode: privateDetails, server: settings.privateDetails.server)
+            : settings.privateDetails,
+      );
+
+  Future<void> save(AppSettings settings, {required Coin c}) async {
+    final chosen = applyTo(settings);
+    await putProp(key: "transport", value: chosen.transport.toString(), c: c);
+    if (settings.net == "mainnet") await setPrivateDetails(settings: chosen.privateDetails, c: c);
   }
 }
 

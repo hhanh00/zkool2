@@ -204,6 +204,7 @@ void main() {
       expect(fieldValue(tester, "lwd"), original.lwd, reason: "leaving the picker keeps the server");
 
       step("proxy transport enables the proxy field");
+      await _showCustomConnection(tester);
       expect(_proxyEnabled(tester), original.transport == 3);
       await _selectTransport(tester, "Proxy", proxyEnabled: true);
       await _enterField(tester, "proxy", _proxy);
@@ -250,6 +251,7 @@ void main() {
       step("put the settings back");
       await openMenuItem(tester, "Settings");
       await _waitForSettings(tester);
+      await _showCustomConnection(tester);
       await _selectTransport(tester, _transportLabels[original.transport]!, proxyEnabled: original.transport == 3);
       await _enterField(tester, "proxy", original.proxy);
       await _enterField(tester, "voting_config_url", original.votingConfigUrl);
@@ -943,6 +945,17 @@ Future<void> _back(WidgetTester tester) async {
   await pumpFor(tester, const Duration(seconds: 1));
 }
 
+/// Shows the transport and proxy controls, hidden while the settings are
+/// those of Private or Direct.
+Future<void> _showCustomConnection(WidgetTester tester) async {
+  final custom = find.text("Custom");
+  await tester.ensureVisible(custom);
+  await tester.pump();
+  await tester.tap(custom);
+  await pumpUntil(tester, () => fieldNamed("proxy").evaluate().isNotEmpty,
+      timeout: shortTimeout, what: "the connection controls",);
+}
+
 bool _proxyEnabled(WidgetTester tester) => tester.widget<FormBuilderTextField>(fieldNamed("proxy")).enabled;
 
 /// Picks [label] on the transport selector and waits for the proxy field
@@ -950,7 +963,8 @@ bool _proxyEnabled(WidgetTester tester) => tester.widget<FormBuilderTextField>(f
 /// take the first one. The texts on screen are logged when it does.
 Future<void> _selectTransport(WidgetTester tester, String label, {required bool proxyEnabled}) async {
   for (var attempt = 1; attempt <= 5; attempt++) {
-    final segment = find.text(label);
+    // "Direct" is also a preset, above.
+    final segment = find.descendant(of: find.byKey(const ValueKey("custom_connection")), matching: find.text(label));
     await tester.ensureVisible(segment);
     await tester.pump();
     await tester.tap(segment, warnIfMissed: false);

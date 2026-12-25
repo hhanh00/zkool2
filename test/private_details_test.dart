@@ -23,6 +23,7 @@ import 'package:zkool/src/rust/details.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/missing_details.dart';
 
 import 'platform_fakes.dart';
@@ -526,6 +527,107 @@ void main() {
       await open(tester, container(_draft(net: 'testnet')), '/settings');
       expect(find.text('Private transaction details', skipOffstage: false), findsNothing);
       expect(find.text('Testnet'), findsOneWidget, reason: 'the page says which network it is');
+    });
+  });
+
+  // Private, Direct or Custom, at the top of the settings (#1785).
+  group('the connection toggle', () {
+    final toggle = find.byKey(const ValueKey('privacy_preset'));
+    final controls = find.byKey(const ValueKey('custom_connection'));
+    SegmentedButton<PrivacyPreset?> button(WidgetTester tester) => tester.widget(toggle);
+    Future<void> pick(WidgetTester tester, String label) async {
+      await tester.tap(find.descendant(of: toggle, matching: find.text(label)));
+      await settle(tester);
+    }
+
+    const whenPossible = PrivateDetails(mode: PirMode.whenPossible, server: '');
+    const off = PrivateDetails(mode: PirMode.off, server: '');
+
+    testWidgets('shows what the settings amount to', (tester) async {
+      final cases = <(AppSettings, PrivacyPreset?)>[
+        (_draft(transport: 1, details: whenPossible), PrivacyPreset.private),
+        (_draft(transport: 0, details: off), PrivacyPreset.direct),
+        (_draft(transport: 1, details: off), null),
+        (_draft(transport: 0, details: whenPossible), null),
+        (_draft(transport: 2, details: whenPossible), null),
+        (_draft(transport: 3, details: off), null),
+        (_draft(transport: 1, details: const PrivateDetails(mode: PirMode.always, server: '')), null),
+        (_draft(net: 'testnet', transport: 1), PrivacyPreset.private),
+        (_draft(net: 'testnet', transport: 0), PrivacyPreset.direct),
+      ];
+      for (final (draft, preset) in cases) {
+        await open(tester, container(draft), '/settings');
+        expect(button(tester).selected, {preset});
+        expect(controls, preset == null ? findsOneWidget : findsNothing);
+        if (preset != null) expect(find.text(preset.explanation(mainnet: draft.net == 'mainnet')), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('a preset sets both, and is saved on leaving', (tester) async {
+      const server = 'https://pir.example';
+      final c = container(_draft(transport: 3, details: const PrivateDetails(mode: PirMode.off, server: server)));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      await pick(tester, 'Private');
+      expect(controls, findsNothing);
+      router.pop();
+      await settle(tester);
+      expect(c.read(appSettingsProvider).requireValue.transport, 1);
+      expect(api.props['transport'], '1');
+      expect(api.stored, const PrivateDetails(mode: PirMode.whenPossible, server: server), reason: 'the address stays');
+
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      expect(button(tester).selected, {PrivacyPreset.private});
+      await pick(tester, 'Direct');
+      router.pop();
+      await settle(tester);
+      expect(api.props['transport'], '0');
+      expect(api.stored.mode, PirMode.off);
+    });
+
+    testWidgets('Custom shows the controls and changes nothing', (tester) async {
+      final c = container(_draft(transport: 1, details: whenPossible));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      await pick(tester, 'Custom');
+      expect(button(tester).selected, {null});
+      expect(controls, findsOneWidget);
+      // They stay while they are used, even once they amount to a preset.
+      await tester.tap(mode('Always'));
+      await settle(tester);
+      await tester.tap(mode('When possible'));
+      await settle(tester);
+      expect(controls, findsOneWidget);
+      router.pop();
+      await settle(tester);
+      expect(c.read(appSettingsProvider).requireValue.transport, 1);
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      expect(button(tester).selected, {PrivacyPreset.private}, reason: 'worked out again, not stored');
+    });
+
+    testWidgets('with a Nym server it is Custom and disabled', (tester) async {
+      await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
+      expect(button(tester).selected, {null});
+      expect(button(tester).onSelectionChanged, isNull);
+      expect(find.textContaining('Transport selection is disabled'), findsOneWidget);
+    });
+
+    testWidgets('a preset does not keep an address that would be refused', (tester) async {
+      final c = container(_draft(details: const PrivateDetails(mode: PirMode.always, server: '')));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      await tester.enterText(server, 'nonsense');
+      await settle(tester);
+      await pick(tester, 'Private');
+      router.pop();
+      await settle(tester);
+      expect(api.stored, whenPossible);
     });
   });
 
