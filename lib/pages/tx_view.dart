@@ -9,7 +9,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/transaction.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
-import 'package:zkool/widgets/explorer_link.dart';
+import 'package:zkool/widgets/external_link.dart';
 import 'package:zkool/widgets/missing_details.dart';
 import 'package:zkool/widgets/plugin_memo_view.dart';
 
@@ -384,7 +384,7 @@ class TxViewPageState extends ConsumerState<TxViewPage> with RouteAware {
     final settings = ref.read(appSettingsProvider).requireValue;
     final blockExplorer = settings.blockExplorer;
     final url = blockExplorer.replaceAll("{net}", settings.net).replaceAll("{txid}", txIdToString(txid));
-    await openExplorerLink(context, url, settings);
+    await openExternalLink(context, ExternalLink.explorer, url, settings);
   }
 
   void onPriceChanged(int id, String? v) async {

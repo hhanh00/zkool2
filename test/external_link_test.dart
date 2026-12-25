@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zkool/src/rust/api/coin.dart';
+import 'package:zkool/src/rust/api/plugin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
-import 'package:zkool/widgets/explorer_link.dart';
+import 'package:zkool/widgets/external_link.dart';
+import 'package:zkool/widgets/plugin_memo_view.dart';
 
-// Block explorer links open in the browser, outside of the wallet's
+// Block explorer and memo links open in the browser, outside of the wallet's
 // connection (#1801).
 
 class _FakeCoin implements Coin {
@@ -62,6 +65,14 @@ AppSettings _settings(int transport, String lwd) => AppSettings(
       marketStyle: 'candles',
     );
 
+class _Settings extends AppSettingsNotifier {
+  final int transport;
+  _Settings(this.transport);
+
+  @override
+  Future<AppSettings> build() async => _settings(transport, 'https://zec.rocks');
+}
+
 const _url = 'https://explorer.example/tx/1';
 
 void main() {
@@ -82,7 +93,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Builder(
         builder: (context) => TextButton(
-          onPressed: () => openExplorerLink(context, _url, _settings(transport, lwd)),
+          onPressed: () => openExternalLink(context, ExternalLink.explorer, _url, _settings(transport, lwd)),
           child: const Text('link'),
         ),
       ),
@@ -143,5 +154,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(opened, [_url, _url]);
+  });
+
+  group('a link in a memo', () {
+    const url = 'https://sender.example/you';
+
+    /// A memo with a link, shown by a plugin; the link is tapped.
+    Future<void> openMemo(WidgetTester tester, int transport) async {
+      await open(tester, 0); // installs the fake browser
+      opened.clear();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWith(() => _Settings(transport)),
+          pluginMemoSectionsProvider.overrideWith(
+            (ref, _) async => const [
+              MemoSection(title: 'Memo', headers: ['Link'], rows: [
+                MemoRow(cells: [MemoCell(value: url, cellType: 'url')]),
+              ]),
+            ],
+          ),
+        ],
+        child: MaterialApp(home: Scaffold(body: PluginMemoView(Uint8List.fromList([0xFF])))),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(url));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('opens at once on a direct connection', (tester) async {
+      await openMemo(tester, 0);
+      expect(opened, [url]);
+    });
+
+    testWidgets('asks over Tor, even when the explorer was accepted', (tester) async {
+      api.props[ExternalLink.explorer.acceptedKey] = 'true';
+      await openMemo(tester, 1);
+      expect(find.text('Open the link of this memo?'), findsOneWidget);
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(url)), findsOneWidget);
+      expect(opened, isEmpty);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(opened, [url]);
+    });
   });
 }

@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../src/rust/api/plugin.dart' as plugin_api;
 import '../store.dart';
 import '../utils.dart';
+import 'external_link.dart';
 
 /// A widget that takes memo bytes, runs them through installed plugins,
 /// and renders the parsed sections as DataTables.
@@ -29,7 +29,7 @@ class PluginMemoView extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final section in sections) _buildSection(context, section),
+            for (final section in sections) _buildSection(context, ref, section),
           ],
         );
       },
@@ -41,7 +41,7 @@ class PluginMemoView extends ConsumerWidget {
     );
   }
 
-  Widget _buildSection(BuildContext context, plugin_api.MemoSection section) {
+  Widget _buildSection(BuildContext context, WidgetRef ref, plugin_api.MemoSection section) {
     final t = Theme.of(context);
 
     return Card(
@@ -66,7 +66,7 @@ class PluginMemoView extends ConsumerWidget {
                   for (final row in section.rows)
                     DataRow(
                       cells: [
-                        for (final cell in row.cells) DataCell(_renderCell(cell, t)),
+                        for (final cell in row.cells) DataCell(_renderCell(context, ref, cell, t)),
                       ],
                     ),
                 ],
@@ -78,11 +78,14 @@ class PluginMemoView extends ConsumerWidget {
     );
   }
 
-  Widget _renderCell(plugin_api.MemoCell cell, ThemeData t) {
+  Widget _renderCell(BuildContext context, WidgetRef ref, plugin_api.MemoCell cell, ThemeData t) {
     switch (cell.cellType) {
       case 'url':
         return GestureDetector(
-          onTap: () => launchUrl(Uri.parse(cell.value)),
+          onTap: () async {
+            final settings = await ref.read(appSettingsProvider.future);
+            if (context.mounted) await openExternalLink(context, ExternalLink.memo, cell.value, settings);
+          },
           child: Text(
             cell.value,
             style: TextStyle(
