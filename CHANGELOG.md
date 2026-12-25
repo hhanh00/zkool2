@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [6.42.0-rc.5](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.4...zkool-v6.42.0-rc.5) (2026-12-25)
+
+
+### Bug Fixes
+
+* **ci:** strip the rc suffix from the iOS version ([3c8f84a](https://github.com/hhanh00/zkool2/commit/3c8f84a14dd0806ccd6b00bd1ec27fde59ef2dd3))
+
 ## [6.42.0-rc.4](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.3...zkool-v6.42.0-rc.4) (2026-12-25)
 
 
