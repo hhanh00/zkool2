@@ -210,7 +210,7 @@ final class SyncStateAccountProvider
   }
 }
 
-String _$syncStateAccountHash() => r'97e16ab0b1711d118ed3564141cfec06ce0d0250';
+String _$syncStateAccountHash() => r'16bc56112babf97bb2b93e712049aa88411c1ec0';
 
 final class SyncStateAccountFamily extends $Family
     with
@@ -665,7 +665,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'3e5ba9873fcb451e3c03075737ac143cddc06a68';
+    r'af570eaea25e0e41ef4020535b4abbf8cc20a946';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -714,7 +714,7 @@ final class PriceNotifierProvider
   }
 }
 
-String _$priceNotifierHash() => r'bb5f1e553f482ae09a3c8012282ec4ed77f3deaa';
+String _$priceNotifierHash() => r'4c3b883a5a0cb7514c713384fbb8009844e04a90';
 
 abstract class _$PriceNotifier extends $Notifier<double?> {
   double? build();
@@ -893,7 +893,7 @@ final class MempoolNotifierProvider
   }
 }
 
-String _$mempoolNotifierHash() => r'e6592d1eeee53d47324eb125d319f18addfcbd26';
+String _$mempoolNotifierHash() => r'4c9a4190292b23be8e4499f6e55ecaaef62e0d7d';
 
 abstract class _$MempoolNotifier extends $Notifier<MempoolState> {
   MempoolState build();
@@ -943,7 +943,7 @@ final class SynchronizerNotifierProvider
 }
 
 String _$synchronizerNotifierHash() =>
-    r'37c045b44f3b0c365f412925e2488640d0d841e5';
+    r'a2b2d20cf1ccd8a128eaf81054d231172147d349';
 
 abstract class _$SynchronizerNotifier extends $Notifier<SyncState> {
   SyncState build();
@@ -1955,7 +1955,7 @@ final class VotingDriveJobProvider
   }
 }
 
-String _$votingDriveJobHash() => r'0abeee641dbaacd889048e3d3aedbb2c7281cbd0';
+String _$votingDriveJobHash() => r'cd5a1079992e214d95f8aef51934666784b55da0';
 
 /// Submission job for one round. `prepare` persists the bundle layout and
 /// returns the eligibility preview the UI shows before the voter commits;

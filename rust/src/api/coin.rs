@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
@@ -51,8 +51,12 @@ pub struct Coin {
     pub(crate) url: String,
     pub(crate) server_type: u8,
     /// Transport: 0 = direct, 1 = Tor (arti), 2 = Nym mixnet,
-    /// 3 = external proxy (uses `proxy`).
-    pub(crate) transport: u8,
+    /// 3 = external proxy (uses `proxy`). None until the caller has applied
+    /// the wallet's choice: nothing connects before that, so that no request
+    /// goes out directly from a wallet set to a private transport (#1785).
+    pub(crate) transport: Option<u8>,
+    /// Offline mode: nothing connects, whatever the transport.
+    pub(crate) offline: bool,
     /// Optional external proxy URL: socks5://, socks5h://, http://, https://.
     /// Empty string means a direct connection.
     pub(crate) proxy: String,
@@ -98,10 +102,11 @@ impl Coin {
             crate::account::backfill_transparent_change_addresses(&network, &mut connection).await?;
             crate::transparent_keys::backfill_pq_addresses(&network, &mut connection).await?;
 
-            // Voting state lives in a sidecar database beside the wallet file, not
-            // in this pool, so its schema is created here rather than by
-            // `create_schema`.
-            crate::voting::sidecar::create_voting_db(PathBuf::from(&db_filepath)).await?;
+            // The voting pages report a voting store that does not open, and
+            // it is not a reason to keep the wallet closed (#1795).
+            if let Err(e) = crate::voting::store::encrypt_plain(&mut connection, Path::new(&db_filepath)).await {
+                tracing::warn!("Cannot encrypt the voting data: {e:#}");
+            }
 
             drop(connection);
             Ok(Coin {
@@ -214,7 +219,16 @@ impl Coin {
     #[cfg_attr(feature = "flutter", frb(sync))]
     pub fn set_transport(&self, transport: u8) -> Result<Coin> {
         Ok(Coin {
-            transport,
+            transport: Some(transport),
+            ..self.clone()
+        })
+    }
+
+    /// Offline mode: every connection of this handle is refused.
+    #[cfg_attr(feature = "flutter", frb(sync))]
+    pub fn set_offline(&self, offline: bool) -> Result<Coin> {
+        Ok(Coin {
+            offline,
             ..self.clone()
         })
     }
@@ -242,7 +256,8 @@ impl Coin {
     pub(crate) fn is_mixnet(&self) -> bool {
         cfg_if::cfg_if! {
             if #[cfg(feature = "nym")] {
-                crate::net::nym_service::parse_nym_url(&self.url).is_some() || self.transport == 2
+                crate::net::nym_service::parse_nym_url(&self.url).is_some()
+                    || self.transport == Some(2)
             } else {
                 false
             }
@@ -260,7 +275,7 @@ impl Coin {
     /// server sooner than other callers' do, so a stalled sync fails and the
     /// next one starts on a fresh connection (#1654).
     pub(crate) async fn sync_client(&self) -> Result<Client> {
-        let window = if self.transport == 0 && !self.is_mixnet() {
+        let window = if self.transport == Some(0) && !self.is_mixnet() {
             crate::net::idle::SYNC_IDLE
         } else {
             crate::net::idle::SYNC_IDLE_SLOW
@@ -268,7 +283,25 @@ impl Coin {
         self.client_idle(window).await
     }
 
+    /// The transport the wallet's owner chose; an error offline, and until it
+    /// is applied, and for a proxy without an address. Every connection, to the server or over HTTP, asks for it
+    /// first.
+    fn transport(&self) -> Result<u8> {
+        if self.offline {
+            anyhow::bail!("offline mode is on");
+        }
+        let transport = self
+            .transport
+            .ok_or_else(|| anyhow::anyhow!("the wallet's connection is not set up yet"))?;
+        // Refused rather than sent directly. A `nym://` server needs no proxy.
+        if transport == 3 && self.proxy.is_empty() && !self.is_mixnet() {
+            anyhow::bail!("External proxy is not configured");
+        }
+        Ok(transport)
+    }
+
     async fn client_idle(&self, idle: std::time::Duration) -> Result<Client> {
+        let transport = self.transport()?;
         #[cfg(feature = "nym")]
         {
             // Mixnet-native endpoint (nym:// URL, a nym-rpc service): bypasses
@@ -290,16 +323,15 @@ impl Coin {
         match self.server_type {
             // lightwalletd (gRPC): transport chosen explicitly by the enum.
             0 => {
-                let channel = match self.transport {
+                let channel = match transport {
                     1 => connect_over_tor(&self.url).await?,
                     #[cfg(feature = "nym")]
                     2 => connect_over_nym(&self.url).await?,
                     #[cfg(not(feature = "nym"))]
                     2 => anyhow::bail!("Nym transport is not enabled in this build"),
-                    3 if !self.proxy.is_empty() => {
-                        connect_over_proxy(&self.url, &self.proxy).await?
-                    }
-                    _ => lwd_endpoint(&self.url, false)?.connect().await?,
+                    3 => connect_over_proxy(&self.url, &self.proxy).await?,
+                    0 => lwd_endpoint(&self.url, false)?.connect().await?,
+                    other => anyhow::bail!("unsupported transport {other}"),
                 };
                 let client = crate::net::lwd::LwdClient::new(CompactTxStreamerClient::new(
                     IdleTimeout::new(channel, idle),
@@ -309,7 +341,7 @@ impl Coin {
 
             1 => {
                 let client =
-                    ZebraClient::new(&self.network(), &self.url, self.transport, &self.proxy)?;
+                    ZebraClient::new(&self.network(), &self.url, transport, &self.proxy)?;
                 Ok(Box::new(client) as Client)
             }
 
@@ -805,8 +837,17 @@ mod proxy_tests {
 
 impl Coin {
     /// The HTTP route for the selected transport, `timeout` per request.
+    /// While the server is reached over the mixnet, a `nym://` server
+    /// included, HTTP goes over Nym too and never leaves directly (#1790).
     pub(crate) fn route(&self, timeout: std::time::Duration) -> Result<crate::net::http::Route> {
-        crate::net::http::Route::new(self.transport, &self.proxy, timeout)
+        crate::net::http::Route::new(self.http_transport()?, &self.proxy, timeout)
+    }
+
+    /// The transport selector HTTP requests use: Nym while the server is
+    /// reached over the mixnet, the selected transport otherwise.
+    pub(crate) fn http_transport(&self) -> Result<u8> {
+        let transport = self.transport()?;
+        Ok(if self.is_mixnet() { 2 } else { transport })
     }
 
     #[cfg_attr(feature = "flutter", frb(sync))]
@@ -820,7 +861,8 @@ impl Coin {
             details: Default::default(),
             server_type: 0,
             url: String::new(),
-            transport: 0,
+            transport: None,
+            offline: false,
             proxy: String::new(),
         }
     }
@@ -873,3 +915,98 @@ pub async fn get_tor_client() -> &'static Mutex<TorClient<PreferredRuntime>> {
 
 pub static TOR: OnceCell<Mutex<TorClient<PreferredRuntime>>> = OnceCell::const_new();
 pub static DATADIR: OnceLock<String> = OnceLock::new();
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::net::http::Route;
+    use std::time::Duration;
+
+    /// The default mixnet-native server of the server list.
+    #[cfg(feature = "nym")]
+    const NYM_SERVER: &str = "nym://BbTPrU1gNTsPiieXdC58xkp5QFSHhUUM98BP1Rm2adf9.GKiGLNQB116YszFwbuweeL2GsrfpHpuUzq6JuqFQ8EEE@ZXSDhRTKU5HgMpH8ma78FftvLiKyZ6jWL1e2U7GD7gQ";
+
+    fn route(transport: u8, url: &str) -> Route {
+        Coin::new(None)
+            .set_transport(transport)
+            .unwrap()
+            .set_lwd(0, url.to_owned())
+            .unwrap()
+            .route(Duration::from_secs(1))
+            .unwrap()
+    }
+
+    #[test]
+    fn http_follows_the_transport_with_a_regular_server() {
+        assert!(matches!(route(0, "https://zec.rocks"), Route::Direct(_)));
+        assert!(matches!(route(1, "https://zec.rocks"), Route::Tor { .. }));
+        assert!(matches!(route(2, "https://zec.rocks"), Route::Nym { .. }));
+    }
+
+    /// With a `nym://` server the transport selector is disabled and stays
+    /// on Direct, but HTTP goes over Nym.
+    #[cfg(feature = "nym")]
+    #[test]
+    fn a_nym_server_sends_http_over_nym() {
+        assert!(crate::net::nym_service::parse_nym_url(NYM_SERVER).is_some());
+        assert!(matches!(route(0, NYM_SERVER), Route::Nym { .. }));
+        // Voting, which takes the selector, follows it too.
+        let coin = Coin::new(None)
+            .set_transport(0)
+            .unwrap()
+            .set_lwd(0, NYM_SERVER.to_owned())
+            .unwrap();
+        assert_eq!(coin.http_transport().unwrap(), 2);
+    }
+
+    /// A wallet just opened connects nowhere until its transport is applied,
+    /// nor does one in offline mode, or set to a proxy without an address: not
+    /// to the server, not over HTTP (#1785).
+    #[tokio::test]
+    async fn nothing_connects_without_the_transport_the_user_chose() -> Result<()> {
+        // Counts the connections the server gets.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let dir = std::env::temp_dir().join(format!("zkool-connect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("wallet.db").to_string_lossy().into_owned();
+        let opened = Coin::new(Some(2)).open_database(path, None).await?;
+
+        let mut servers = vec![(0, url.clone()), (1, url.clone())];
+        #[cfg(feature = "nym")]
+        servers.push((0, NYM_SERVER.to_owned()));
+        for (server_type, server) in servers {
+            let unset = opened.set_lwd(server_type, server)?;
+            let offline = unset.set_transport(0)?.set_offline(true)?;
+            let no_proxy = unset.set_transport(3)?;
+            let mut cases = vec![
+                (unset, "the wallet's connection is not set up yet"),
+                (offline, "offline mode is on"),
+            ];
+            // A `nym://` server is reached over the mixnet, without the proxy.
+            if !no_proxy.is_mixnet() {
+                cases.push((no_proxy, "External proxy is not configured"));
+            }
+            for (coin, refused) in cases {
+                assert_eq!(coin.client().await.err().unwrap().to_string(), refused);
+                assert_eq!(coin.sync_client().await.err().unwrap().to_string(), refused);
+                let route = coin.route(Duration::from_secs(1));
+                assert_eq!(route.err().unwrap().to_string(), refused);
+            }
+        }
+        let quiet = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(quiet.is_err(), "the server was contacted");
+
+        // Applied, the same wallet reaches the server.
+        let coin = opened.set_lwd(0, url)?.set_transport(0)?;
+        assert!(coin.route(Duration::from_secs(1)).is_ok());
+        let (client, accepted) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(5), coin.client()),
+            tokio::time::timeout(Duration::from_secs(5), listener.accept()),
+        );
+        drop(client);
+        accepted??;
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+}

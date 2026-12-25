@@ -23,4 +23,9 @@ sealed class MissingReason with _$MissingReason {
   /// Only a public request can give them, and the setting does not allow
   /// it: the user decides.
   const factory MissingReason.publicOnly() = MissingReason_PublicOnly;
+
+  /// A transparent payment looked up privately (#1788): only its
+  /// recipient is missing, and only a public request can give it.
+  const factory MissingReason.recipientPublicOnly() =
+      MissingReason_RecipientPublicOnly;
 }

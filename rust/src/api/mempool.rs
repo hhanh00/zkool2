@@ -96,13 +96,15 @@ impl Mempool {
 
     #[cfg(feature = "flutter")]
     pub fn run(&mut self, mempool_sink: StreamSink<MempoolMsg>, c: &Coin) -> Result<()> {
-        let ct = CancellationToken::new();
-        self.cancel_token = Some(ct.clone());
+        let ct = self.next_run();
         // Borrow the handle: taking `Coin` by value makes the bridge move and
         // dispose the caller's Dart handle, which is the app-wide one.
         let c = c.clone();
         self.runtime.spawn(async move {
-            if let Err(e) = run_mempool(mempool_sink, ct, &c).await {
+            // Cancelled at any point: a run still connecting must not reach
+            // the server after the transport changed (#1785).
+            let run = run_mempool(mempool_sink, ct.clone(), &c);
+            if let Some(Err(e)) = ct.run_until_cancelled(run).await {
                 tracing::error!("Error running mempool: {:#}", e);
             }
         });
@@ -114,6 +116,18 @@ impl Mempool {
             token.cancel();
         }
         Ok(())
+    }
+
+    // The token of a new run, which ends the previous one: replaced without
+    // being cancelled, that one kept its connection for ever (#1785).
+    #[cfg(any(feature = "flutter", test))]
+    fn next_run(&mut self) -> CancellationToken {
+        if let Some(previous) = self.cancel_token.take() {
+            previous.cancel();
+        }
+        let token = CancellationToken::new();
+        self.cancel_token = Some(token.clone());
+        token
     }
 }
 
@@ -128,4 +142,21 @@ pub async fn get_mempool_tx(tx_id: &str, c: &Coin) -> Result<Vec<u8>> {
         Ok(tx_bytes)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_run_ends_the_previous_one() {
+        let mut mempool = Mempool::new();
+        let first = mempool.next_run();
+        assert!(!first.is_cancelled());
+        let second = mempool.next_run();
+        assert!(first.is_cancelled());
+        assert!(!second.is_cancelled());
+        mempool.cancel().unwrap();
+        assert!(second.is_cancelled());
+    }
 }

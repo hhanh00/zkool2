@@ -88,6 +88,18 @@ use crate::{
 /// derives, so its funds can still be spent.
 pub const ZONDAX_SEED_HW: u8 = 1;
 
+/// Birth heights are rounded down to a multiple of this.
+const BIRTH_HEIGHT_STEP: u32 = 1_000;
+
+/// The birth height to store for `height`: the first sync starts there, so
+/// an exact one would tell the server when the account was created, and
+/// link a restore to the original wallet (#1787). Never raised, except from
+/// 0: a transparent history may start before Sapling, and the shielded
+/// pools clamp to their own activation.
+pub fn round_birth_height(height: u32) -> u32 {
+    (height - height % BIRTH_HEIGHT_STEP).max(1)
+}
+
 pub async fn new_account(
     network: &Network,
     connection: &mut SqliteConnection,
@@ -96,7 +108,7 @@ pub async fn new_account(
     // Reads the account positions before it inserts: taken for writing.
     let mut db_tx = begin_immediate(connection).await?;
 
-    let birth = na.birth.unwrap_or_else(|| {
+    let birth = na.birth.map(round_birth_height).unwrap_or_else(|| {
         network
             .activation_height(zcash_protocol::consensus::NetworkUpgrade::Sapling)
             .unwrap()
@@ -3611,5 +3623,65 @@ mod post_quantum_view_tests {
         assert_eq!(pq_rows[0].dindex, 0);
         assert_eq!(pq_rows[0].amount, 400_000);
         assert!(pq_rows.iter().all(|r| r.pool == 0));
+    }
+}
+
+#[cfg(test)]
+mod birth_height_tests {
+    use super::*;
+    use crate::db::create_schema;
+
+    #[test]
+    fn a_birth_height_is_rounded_down_and_never_raised() {
+        for (height, rounded) in [
+            (3_430_484, 3_430_000),
+            (3_430_000, 3_430_000),
+            (3_430_999, 3_430_000),
+            // Around Sapling activation on Mainnet, 419,200: no floor.
+            (419_500, 419_000),
+            (100_750, 100_000),
+            (1_000, 1_000),
+            // The start of a chain is block 1.
+            (999, 1),
+            (1, 1),
+            (0, 1),
+            (u32::MAX, 4_294_967_000),
+        ] {
+            assert_eq!(round_birth_height(height), rounded, "{height}");
+        }
+    }
+
+    /// The first sync starts at the rounded height too, and an account with
+    /// no birth height starts at Sapling activation, as is.
+    #[tokio::test]
+    async fn a_new_account_starts_at_the_rounded_height() {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        create_schema(&mut db).await.unwrap();
+        for (birth, stored) in [(Some(3_000_750), 3_000_000), (None, 419_200)] {
+            let na = NewAccount {
+                icon: None,
+                name: "a".into(),
+                restore: false,
+                key: String::new(),
+                passphrase: None,
+                fingerprint: None,
+                aindex: 0,
+                birth,
+                folder: String::new(),
+                pools: Some(1),
+                use_internal: None,
+                internal: false,
+                hw: 0,
+            };
+            let account = new_account(&Network::Main, &mut db, &na).await.unwrap();
+            assert_eq!(get_birth_height(&mut db, account).await.unwrap(), stored);
+            let start: u32 =
+                sqlx::query_scalar("SELECT MIN(height) FROM sync_heights WHERE account = ?")
+                    .bind(account)
+                    .fetch_one(&mut db)
+                    .await
+                    .unwrap();
+            assert_eq!(start, stored);
+        }
     }
 }

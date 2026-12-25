@@ -52,6 +52,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(SyncEvent_Progress value)? progress,
+    TResult Function(SyncEvent_Transparent value)? transparent,
     TResult Function(SyncEvent_Finished value)? finished,
     required TResult orElse(),
   }) {
@@ -59,6 +60,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that);
+      case SyncEvent_Transparent() when transparent != null:
+        return transparent(_that);
       case SyncEvent_Finished() when finished != null:
         return finished(_that);
       case _:
@@ -82,12 +85,15 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(SyncEvent_Progress value) progress,
+    required TResult Function(SyncEvent_Transparent value) transparent,
     required TResult Function(SyncEvent_Finished value) finished,
   }) {
     final _that = this;
     switch (_that) {
       case SyncEvent_Progress():
         return progress(_that);
+      case SyncEvent_Transparent():
+        return transparent(_that);
       case SyncEvent_Finished():
         return finished(_that);
     }
@@ -108,12 +114,15 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(SyncEvent_Progress value)? progress,
+    TResult? Function(SyncEvent_Transparent value)? transparent,
     TResult? Function(SyncEvent_Finished value)? finished,
   }) {
     final _that = this;
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that);
+      case SyncEvent_Transparent() when transparent != null:
+        return transparent(_that);
       case SyncEvent_Finished() when finished != null:
         return finished(_that);
       case _:
@@ -136,6 +145,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(int height, int time)? progress,
+    TResult Function()? transparent,
     TResult Function(SyncOutcome outcome)? finished,
     required TResult orElse(),
   }) {
@@ -143,6 +153,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that.height, _that.time);
+      case SyncEvent_Transparent() when transparent != null:
+        return transparent();
       case SyncEvent_Finished() when finished != null:
         return finished(_that.outcome);
       case _:
@@ -166,12 +178,15 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult when<TResult extends Object?>({
     required TResult Function(int height, int time) progress,
+    required TResult Function() transparent,
     required TResult Function(SyncOutcome outcome) finished,
   }) {
     final _that = this;
     switch (_that) {
       case SyncEvent_Progress():
         return progress(_that.height, _that.time);
+      case SyncEvent_Transparent():
+        return transparent();
       case SyncEvent_Finished():
         return finished(_that.outcome);
     }
@@ -192,12 +207,15 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(int height, int time)? progress,
+    TResult? Function()? transparent,
     TResult? Function(SyncOutcome outcome)? finished,
   }) {
     final _that = this;
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that.height, _that.time);
+      case SyncEvent_Transparent() when transparent != null:
+        return transparent();
       case SyncEvent_Finished() when finished != null:
         return finished(_that.outcome);
       case _:
@@ -277,6 +295,26 @@ class _$SyncEvent_ProgressCopyWithImpl<$Res>
           : time // ignore: cast_nullable_to_non_nullable
               as int,
     ));
+  }
+}
+
+/// @nodoc
+
+class SyncEvent_Transparent extends SyncEvent {
+  const SyncEvent_Transparent() : super._();
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType && other is SyncEvent_Transparent);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  String toString() {
+    return 'SyncEvent.transparent()';
   }
 }
 

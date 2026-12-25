@@ -73,6 +73,11 @@ Future<void> reorderAccount(
     RustLib.instance.api.crateApiAccountReorderAccount(
         oldPosition: oldPosition, newPosition: newPosition, c: c);
 
+/// The birth height an account created or edited at `height` gets. The app
+/// rounds what it uses itself: a request for the block, the vault entry.
+int roundBirthHeight({required int height}) =>
+    RustLib.instance.api.crateApiAccountRoundBirthHeight(height: height);
+
 Future<int> newAccount({required NewAccount na, required Coin c}) =>
     RustLib.instance.api.crateApiAccountNewAccount(na: na, c: c);
 

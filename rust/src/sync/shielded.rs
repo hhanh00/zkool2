@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 use sqlx::SqliteConnection;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tokio::sync::mpsc::channel;
@@ -209,12 +209,16 @@ pub async fn shielded_sync(
         tx_progress,
         cancel,
         None,
+        &BTreeMap::new(),
     )
     .await
 }
 
 /// [`shielded_sync`], able to open more connections for the block download
-/// when `more_clients` is given (see [`super::fetch`]).
+/// when `more_clients` is given (see [`super::fetch`]). `headers_for` names,
+/// by height, the accounts the scan stores that block's header for: the
+/// heights of transactions found through Transparent PIR, recorded after
+/// the scan, which sees their blocks anyway (#1788).
 #[allow(clippy::too_many_arguments)]
 pub async fn shielded_sync_with(
     network: &Network,
@@ -228,6 +232,7 @@ pub async fn shielded_sync_with(
     tx_progress: Sender<SyncProgress>,
     cancel: CancellationToken,
     more_clients: Option<ClientFactory>,
+    headers_for: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<ShieldedEnd> {
     let activation_height: u32 = network
         .activation_height(NetworkUpgrade::Sapling)
@@ -251,6 +256,7 @@ pub async fn shielded_sync_with(
             tx_progress.clone(),
             cancel.clone(),
             more_clients.clone(),
+            headers_for,
         )
         .await?
         {
@@ -296,7 +302,12 @@ async fn shielded_sync_range(
     tx_progress: Sender<SyncProgress>,
     cancel: CancellationToken,
     more_clients: Option<ClientFactory>,
+    headers_for: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<RangeEnd> {
+    let headers_for: BTreeMap<u32, Vec<u32>> = headers_for
+        .range(start..=end)
+        .map(|(height, accounts)| (*height, accounts.clone()))
+        .collect();
     let accounts = accounts.to_vec();
     let account_ids: Vec<u32> = accounts.iter().map(|(a, _)| *a).collect();
     let (db_writer_task, scan_task) = {
@@ -333,8 +344,9 @@ async fn shielded_sync_range(
         let mut connection = pool.acquire().await?;
         // get the list of transaction heights for which the time is 0
         // because raw transactions do not have timestamp (it comes from the block header)
-        let heights_without_time =
+        let mut heights_without_time =
             get_heights_without_time(&mut connection, &account_ids, start, end).await?;
+        heights_without_time.extend(headers_for.keys());
 
         // A wallet that fetches its details publicly has no use for them.
         let keep_pending = PirMode::load(network, &mut connection).await? != PirMode::Off;
@@ -368,6 +380,7 @@ async fn shielded_sync_range(
                             &tx_progress,
                             &key_cache,
                             &writer_account_ids,
+                            &headers_for,
                         )
                         .await
                         {
@@ -396,6 +409,7 @@ async fn shielded_sync_range(
                     &tx_progress,
                     &key_cache,
                     &writer_account_ids,
+                    &headers_for,
                 )
                 .await
                 {
@@ -509,6 +523,7 @@ async fn handle_message(
     tx_progress: &Sender<SyncProgress>,
     key_cache: &AccountKeyCache,
     accounts: &[u32],
+    headers_for: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<()> {
     tracing::debug!(target: "warp", "Warp Message: {msg:?}");
     let msg = match msg {
@@ -633,6 +648,9 @@ async fn handle_message(
                     false,
                 )
                 .await?;
+            }
+            for account in headers_for.get(&block_header.height).into_iter().flatten() {
+                chain_log::store_header(db_tx, *account, &block_header).await?;
             }
         }
         WarpSyncMessage::Commit => {
@@ -1102,6 +1120,45 @@ mod stream_tests {
             .expect("the cancel waited for the server");
         r?;
         assert_eq!(asked, vec![(1, 10)], "the server was asked, and never answered");
+        let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    /// The scan stores the headers it is asked for from the blocks it reads,
+    /// for the accounts named, at heights where they have nothing yet: the
+    /// heights of transactions found through Transparent PIR. The source
+    /// serves no block by height (#1788).
+    #[tokio::test]
+    async fn the_scan_stores_the_headers_it_is_asked_for() -> Result<()> {
+        let (pool, path) = wallet("headers_for").await?;
+        let mut client: Client = Box::new(Blocks {
+            script: VecDeque::from([Serve::Whole]),
+            txs: HashMap::new(),
+            asked: Default::default(),
+        });
+        let (progress, _rx_progress) = channel::<SyncProgress>(1024);
+        let headers_for = BTreeMap::from([(5, vec![1]), (20, vec![1])]);
+        shielded_sync_with(
+            &regtest(),
+            &pool,
+            &mut client,
+            &[(1, false)],
+            1,
+            10,
+            10,
+            None,
+            progress,
+            CancellationToken::new(),
+            None,
+            &headers_for,
+        )
+        .await?;
+        let headers: Vec<(u32, u32)> = sqlx::query_as(
+            "SELECT height, time FROM headers WHERE account = 1 AND height IN (5, 20)",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(headers, [(5, 1_700_000_005)], "outside the range: not stored");
         let _ = std::fs::remove_file(path);
         Ok(())
     }

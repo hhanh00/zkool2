@@ -13,6 +13,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/utils.dart' show birthHeightHelper;
 import 'package:zkool/widgets/pool_select.dart';
 
 // The new account page needs the chain tip for two things: the default birth
@@ -33,6 +34,8 @@ class _Api implements RustLibApi {
   /// What the server answers for the tip; null makes the call fail.
   int? height = tip;
   final created = <NewAccount>[];
+  /// The heights whose block the server was asked for.
+  final blockTimes = <int>[];
   /// Accounts the wallet already has.
   var existing = <Account>[];
   /// Whether the pasted key reads as a seed phrase.
@@ -40,6 +43,9 @@ class _Api implements RustLibApi {
 
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
+
+  @override
+  int crateApiAccountRoundBirthHeight({required int height}) => height < 1000 ? 1 : height - height % 1000;
 
   @override
   Future<int> crateApiNetworkGetCurrentHeight({required Coin c}) async {
@@ -75,7 +81,9 @@ class _Api implements RustLibApi {
   }
 
   @override
-  Future<void> crateApiSyncCacheBlockTime({required int account, required int height, required Coin c}) async {}
+  Future<void> crateApiSyncCacheBlockTime({required int account, required int height, required Coin c}) async {
+    blockTimes.add(height);
+  }
   @override
   Future<bool> crateApiAccountHasTransparentPubKey({required int account, required Coin c}) async => false;
   @override
@@ -158,6 +166,7 @@ void main() {
   });
   setUp(() {
     api.created.clear();
+    api.blockTimes.clear();
     api.existing = [];
     api.phrase = false;
     api.keyPools = 7;
@@ -267,7 +276,8 @@ void main() {
 
     final na = api.created.single;
     expect(na.restore, isTrue);
-    expect(na.birth, tip);
+    expect(na.birth, 3123000, reason: 'the tip, rounded down (#1787)');
+    expect(api.blockTimes, [3123000]);
     expect(find.text('Home'), findsOneWidget, reason: 'back to the account after the offer');
   });
 
@@ -293,6 +303,20 @@ void main() {
     expect(find.textContaining('Would you like to synchronize it now?'), findsOneWidget);
     await tapDialog(tester, 'Cancel');
     expect(api.created.single.birth, 1);
+  });
+
+  // The server is asked for the block at the birth height: the exact one
+  // would tell it when the wallet was created (#1787).
+  testWidgets('a typed birth height is rounded down before the server sees it', (tester) async {
+    api.height = tip;
+    await openPage(tester);
+    await fillRestore(tester, birth: '2500750');
+    expect(find.text(birthHeightHelper), findsOneWidget);
+    expect(find.text('2500750'), findsOneWidget, reason: 'the typed number stays as typed');
+    await save(tester);
+    await tapDialog(tester, 'Cancel');
+    expect(api.created.single.birth, 2500000);
+    expect(api.blockTimes, [2500000]);
   });
 
   group('internal change (#1619)', () {

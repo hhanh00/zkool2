@@ -22,6 +22,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
+import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/vault_account_picker.dart';
 import 'package:zkool/widgets/whats_new.dart';
@@ -176,6 +177,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     ),
                   ),
                 ),
+                _presets(context),
                 Tooltip(
                   message: "Whether the server is a light node or not",
                   child: FormBuilderSwitch(
@@ -208,62 +210,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     ],
                   ),
                 ),
-                Tooltip(
-                  message: "Network transport: connect directly, through the embedded "
-                      "Tor (Arti) client, through the Nym mixnet, or via an external proxy",
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(value: 0, label: Text("Direct")),
-                          ButtonSegment(value: 1, label: Text("Tor")),
-                          ButtonSegment(value: 2, label: Text("Nym")),
-                          ButtonSegment(value: 3, label: Text("Proxy")),
-                        ],
-                        selected: {isNymServer ? 0 : settings.transport},
-                        onSelectionChanged: isNymServer ? null : onChangedTransport,
-                      ),
-                    ),
-                  ),
-                ),
-                if (isNymServer)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Icon(Icons.info_outline, size: 16, color: Theme.of(context).colorScheme.tertiary),
-                        const Gap(8),
-                        Expanded(
-                          child: Text(
-                            "Nym service address: traffic is routed natively through the "
-                            "Nym mixnet. Transport selection is disabled.",
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                Tooltip(
-                  message: "Route connections through an external proxy. "
-                      "Supports socks5://, socks5h://, http:// and https://. "
-                      "Used when the Proxy transport is selected.",
-                  child: FormBuilderTextField(
-                    name: "proxy",
-                    decoration: const InputDecoration(
-                      labelText: "HTTP / SOCKS5 Proxy",
-                      hintText: "socks5h://127.0.0.1:9050",
-                    ),
-                    initialValue: settings.proxy,
-                    enabled: !isNymServer && settings.transport == 3 && !locked,
-                    obscureText: locked,
-                    onChanged: onChangedProxy,
-                  ),
-                ),
-                // Only Mainnet has a private details server.
-                if (settings.net == "mainnet") ..._privateDetails(context),
+                // The choices Private and Direct stand for.
+                if (_isCustom) Column(key: const ValueKey("custom_connection"), children: _connection(context, locked: locked)),
                 Tooltip(
                   message: "URL of the voting config source. The wallet fetches "
                       "and authenticates the static config, then the dynamic "
@@ -560,22 +508,143 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     });
   }
 
+  /// The preset the settings amount to; null for Custom. Worked out, never
+  /// stored. Over a Nym server the mixnet is the transport: always Custom.
+  PrivacyPreset? get _preset => isNymServer ? null : PrivacyPreset.of(settings);
+
+  /// Custom was picked, or the page opened on it or on one of its controls:
+  /// they stay on screen, whatever they are set to, until a preset is picked.
+  late bool _customPicked = widget.showDetails || _preset == null;
+  bool get _isCustom => _customPicked || _preset == null;
+
+  void onChangedPreset(Set<PrivacyPreset?> selection) {
+    final preset = selection.first;
+    setState(() {
+      _customPicked = preset == null;
+      if (preset == null) return; // the controls show, and nothing changes
+      settings = preset.applyTo(settings);
+      // The address is hidden: one that would be refused can't stay behind.
+      final details = settings.privateDetails;
+      if (privateDetailsServerError(server: details.server) != null) {
+        final server = widget.settings.privateDetails.server;
+        settings = settings.copyWith(privateDetails: PrivateDetails(mode: details.mode, server: server));
+      }
+      widget.onChanged(settings);
+    });
+  }
+
+  Widget _presets(BuildContext context) {
+    final preset = _isCustom ? null : _preset;
+    return Tooltip(
+      message: "How this wallet connects, and what the server can learn from it",
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: SegmentedButton<PrivacyPreset?>(
+                key: const ValueKey("privacy_preset"),
+                segments: [
+                  for (final preset in PrivacyPreset.values) ButtonSegment(value: preset, label: Text(preset.label)),
+                  const ButtonSegment(value: null, label: Text("Custom")),
+                ],
+                selected: {preset},
+                onSelectionChanged: isNymServer ? null : onChangedPreset,
+              ),
+            ),
+            if (preset != null) ...[
+              const Gap(8),
+              Text(preset.explanation(mainnet: settings.net == "mainnet"), style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// What the presets set, one by one.
+  List<Widget> _connection(BuildContext context, {required bool locked}) => [
+    Tooltip(
+      message: "Network transport: connect directly, through the embedded "
+          "Tor (Arti) client, through the Nym mixnet, or via an external proxy",
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text("Direct")),
+              ButtonSegment(value: 1, label: Text("Tor")),
+              ButtonSegment(value: 2, label: Text("Nym")),
+              ButtonSegment(value: 3, label: Text("Proxy")),
+            ],
+            selected: {isNymServer ? 0 : settings.transport},
+            onSelectionChanged: isNymServer ? null : onChangedTransport,
+          ),
+        ),
+      ),
+    ),
+    if (isNymServer)
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, size: 16, color: Theme.of(context).colorScheme.tertiary),
+            const Gap(8),
+            Expanded(
+              child: Text(
+                "Nym service address: the server is reached natively through the "
+                "Nym mixnet, and the wallet's other requests go through the mixnet too. "
+                "Transport selection is disabled.",
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    Tooltip(
+      message: "Route connections through an external proxy. "
+          "Supports socks5://, socks5h://, http:// and https://. "
+          "Used when the Proxy transport is selected.",
+      child: FormBuilderTextField(
+        name: "proxy",
+        decoration: const InputDecoration(
+          labelText: "HTTP / SOCKS5 Proxy",
+          hintText: "socks5h://127.0.0.1:9050",
+        ),
+        initialValue: settings.proxy,
+        enabled: !isNymServer && settings.transport == 3 && !locked,
+        obscureText: locked,
+        onChanged: onChangedProxy,
+      ),
+    ),
+    // Only Mainnet has a private details server.
+    if (settings.net == "mainnet") ..._privateDetails(context),
+      ];
+
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
-    final nym = isNymServer || settings.transport == 2;
-    final explanation = nym
-        ? "Not used with Nym: your server is asked for each transaction by its id, through the mixnet."
-        : switch (details.mode) {
-            PirMode.off => "Your server is asked for each transaction by its id, so it can tell which ones are yours.",
-            PirMode.whenPossible => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-                "Those that can't be, such as Sapling and Orchard payments, are requested from your server by id.",
-            PirMode.always => "Memos, recipients and fees are looked up without revealing which transactions are yours. "
-                "Those that can't be, such as Sapling and Orchard payments, stay without details until you fetch them yourself.",
-          };
+    final explanation = switch (details.mode) {
+      PirMode.off => "The server is asked for each transaction by its id, and for the history of each "
+          "transparent address, so it can tell which ones are yours.",
+      PirMode.whenPossible => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
+          "up without revealing which ones are yours. What can't be, such as the details of Sapling and Orchard "
+          "payments, is requested from the server by id, and the history of the addresses by address when its "
+          "private lookup fails. A transparent payment whose private lookup can't name every recipient, such as "
+          "one to more than two addresses, waits for you to fetch it yourself.",
+      PirMode.always => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
+          "up without revealing which ones are yours. Transactions that can't be, such as Sapling and Orchard "
+          "payments, stay without details until you fetch them yourself, and a sync whose transparent lookup "
+          "fails stops with an error.",
+    };
     return [
       Tooltip(
         key: _detailsKey,
-        message: "How the wallet fetches the memo, recipient and fee of your transactions",
+        message: "How the wallet fetches the memo, recipient and fee of your transactions, and the history of your transparent addresses",
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
@@ -593,7 +662,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     ButtonSegment(value: PirMode.always, label: Text("Always")),
                   ],
                   selected: {details.mode},
-                  onSelectionChanged: nym ? null : onChangedDetailsMode,
+                  onSelectionChanged: onChangedDetailsMode,
                 ),
               ),
               const Gap(8),
@@ -612,12 +681,11 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
             name: "private_details_server",
             decoration: const InputDecoration(
               labelText: "Private details server",
-              hintText: "https://wallet-pir.valargroup.dev",
+              hintText: "https://rpc.fastz.cash",
               // The hint is the server in use when the field is empty.
               floatingLabelBehavior: FloatingLabelBehavior.always,
             ),
             initialValue: details.server,
-            enabled: !nym,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (v) => privateDetailsServerError(server: v ?? ""),
             onChanged: onChangedDetailsServer,
@@ -1171,7 +1239,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
           seed: ra.seed,
           aindex: ra.aindex,
           useInternal: ra.useInternal,
-          birthHeight: ra.birthHeight,
+          birthHeight: roundBirthHeight(height: ra.birthHeight),
           pk: pk,
         );
         // Import into local DB
@@ -1227,7 +1295,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     // next tick, and a positive one (re)starts autoSync while 0 stops it.
     final interval = int.tryParse(value) ?? 0;
     await ref.read(appSettingsProvider.notifier).setSyncInterval(value);
-    ref.read(synchronizerProvider.notifier).autoSync(interval: interval);
+    ref.read(walletBackgroundProvider).setSyncInterval(interval);
   }
 
   void onDatabaseManager() async {

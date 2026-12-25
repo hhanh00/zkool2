@@ -7,6 +7,7 @@ use crate::api::coin::{Coin, Network};
 use crate::api::sync::{SyncEvent, SyncOutcome, SyncProgress};
 
 use crate::io::SyncHeight;
+use crate::net::pir::PirMode;
 use crate::Sink;
 use std::collections::HashSet;
 
@@ -23,6 +24,7 @@ pub mod session;
 mod shielded;
 mod sweep;
 mod transparent;
+mod transparent_pir;
 
 use plan::{plan_sync, AccountSyncState, SyncRange};
 use session::{Held, SyncRun};
@@ -175,14 +177,24 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
         .await?;
     }
     let (tx_progress, mut rx_progress) = channel::<SyncProgress>(1);
+    // The steps that report no height, such as the Transparent PIR lookups.
+    let (tx_step, mut rx_step) = channel::<SyncEvent>(1);
     tokio::spawn(async move {
-        while let Some(p) = rx_progress.recv().await {
-            let _ = progress
-                .send(SyncEvent::Progress {
-                    height: p.height,
-                    time: p.time,
-                })
-                .await;
+        loop {
+            let event = tokio::select! {
+                p = rx_progress.recv() => match p {
+                    Some(p) => SyncEvent::Progress {
+                        height: p.height,
+                        time: p.time,
+                    },
+                    None => break,
+                },
+                step = rx_step.recv() => match step {
+                    Some(step) => step,
+                    None => break,
+                },
+            };
+            let _ = progress.send(event).await;
         }
     });
 
@@ -206,8 +218,17 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
 
         for range in &plan {
             if let ShieldedEnd::Rewound { detected_at } =
-                run_range(&mut connection, range, params, &tx_progress, run, c, &mut server_headers)
-                    .await?
+                run_range(
+                    &mut connection,
+                    range,
+                    params,
+                    &tx_progress,
+                    &tx_step,
+                    run,
+                    c,
+                    &mut server_headers,
+                )
+                .await?
             {
                 check_reorg_progress(last_reorg, detected_at)?;
                 info!("reorg detected at {detected_at}; planning again from the rewound heights");
@@ -226,12 +247,15 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
 
 /// Scan one range for its accounts: the continuity check, transparent,
 /// then shielded, then the block times of the transactions found, then the
-/// detail pass.
+/// detail pass. With Private details on, the transparent scan goes through
+/// Transparent PIR and comes after the shielded one.
+#[allow(clippy::too_many_arguments)]
 async fn run_range(
     connection: &mut SqliteConnection,
     range: &SyncRange,
     params: &SyncParams,
     tx_progress: &Sender<SyncProgress>,
+    tx_step: &Sender<SyncEvent>,
     run: &SyncRun<'_>,
     c: &Coin,
     server_headers: &mut continuity::ServerHeaders,
@@ -271,18 +295,55 @@ async fn run_range(
     }
     let end_header = server_headers.get(&mut *client, &network, range.end).await?;
 
+    let pir = PirMode::load(&network, connection).await?;
     run.check_cancelled()?;
-    transparent_sync(
-        &network,
-        connection,
-        &mut client,
-        &c.url,
-        &account_ids,
-        range.start,
-        range.end,
-        run.cancellation(),
-    )
-    .await?;
+    // Through Transparent PIR, before the scan: the scan stores the headers
+    // of the heights it found from its own blocks, so their times need no
+    // request by height. Recorded after the scan, which finds the shielded
+    // parts of the same transactions first (#1788).
+    let private = match pir {
+        PirMode::Off => None,
+        _ => {
+            let _ = tx_step.send(SyncEvent::Transparent).await;
+            let tip = server_headers.get(&mut *client, &network, params.current_height).await?;
+            let lookup = transparent_pir::transparent_pir_lookup(
+                c,
+                connection,
+                &account_ids,
+                &end_header,
+                &tip,
+                run.cancellation(),
+            )
+            .await;
+            match lookup {
+                Ok(lookup) => Some(lookup),
+                Err(e) if run.was_cancelled() => return Err(e),
+                // A public lookup of what a private one could not give.
+                Err(e) if pir == PirMode::WhenPossible => {
+                    info!("transparent PIR failed, looking addresses up publicly: {e:#}");
+                    None
+                }
+                Err(e) => return Err(e.context("Cannot look up transparent addresses privately")),
+            }
+        }
+    };
+    if private.is_none() {
+        transparent_sync(
+            &network,
+            connection,
+            &mut client,
+            &c.url,
+            &account_ids,
+            range.start,
+            range.end,
+            run.cancellation(),
+        )
+        .await?;
+    }
+    let headers_for = private
+        .as_ref()
+        .map(|lookup| lookup.heights(range.start, range.end))
+        .unwrap_or_default();
     continuity::record_range_end(connection, &account_ids, &end_header).await?;
 
     // Over the mixnet, download blocks in small chunks so each
@@ -292,7 +353,7 @@ async fn run_range(
     // Over a direct lightwalletd connection a long range is downloaded on
     // several connections (see `fetch`); every other transport keeps its
     // one stream.
-    let more_clients = (c.server_type == 0 && c.transport == 0 && !c.is_mixnet()).then(|| {
+    let more_clients = (c.server_type == 0 && c.transport == Some(0) && !c.is_mixnet()).then(|| {
         let coin = c.clone();
         std::sync::Arc::new(move || {
             let coin = coin.clone();
@@ -313,6 +374,7 @@ async fn run_range(
         tx_progress.clone(),
         run.cancellation(),
         more_clients,
+        &headers_for,
     )
     .await?;
     if let ShieldedEnd::Rewound { .. } = end {
@@ -321,9 +383,18 @@ async fn run_range(
         return Ok(end);
     }
 
-    debug!("heights_without_time");
-    let heights_without_time =
-        get_heights_without_time(connection, &account_ids, range.start, range.end).await?;
+    if let Some(lookup) = &private {
+        run.check_cancelled()?;
+        lookup.record(connection, &account_ids, range.end).await?;
+    }
+
+    // The times of the transactions found publicly. Those found through
+    // Transparent PIR have the scan's, or none until their details are
+    // fetched: asking for their blocks would tell the server where they are.
+    let heights_without_time = match private {
+        Some(_) => Default::default(),
+        None => get_heights_without_time(connection, &account_ids, range.start, range.end).await?,
+    };
     for h in heights_without_time {
         run.check_cancelled()?;
         debug!("fetch block @{h}");
@@ -452,13 +523,14 @@ pub async fn check_witness_consistency(
 /// Rewind `account` to the last height below `height` a scan can resume
 /// from (see [`chain_log::last_rewind_point_before`]), or to its birth
 /// when it has none. For a caller holding the session: the sync
-/// driver, for the user's rewind.
+/// driver, for the user's rewind. The height it went back to, `None` for
+/// the birth.
 pub async fn rewind_sync(
     network: &Network,
     connection: &mut Held<'_>,
     account: u32,
     height: u32,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     rewind_within(network, connection, account, height).await
 }
 
@@ -469,7 +541,7 @@ pub(crate) async fn rewind_within(
     connection: &mut SqliteConnection,
     account: u32,
     height: u32,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     let prev_height =
         chain_log::last_rewind_point_before(&mut *connection, account, height).await?;
 
@@ -479,7 +551,7 @@ pub(crate) async fn rewind_within(
         crate::account::reset_within(network, &mut *connection, account).await?;
     }
 
-    Ok(())
+    Ok(prev_height)
 }
 
 /// Drop the witnesses and headers of `account` that no rewind can need:

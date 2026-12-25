@@ -847,12 +847,17 @@ pub async fn clear_pending_outputs(conn: &mut SqliteConnection, id_tx: u32) -> R
 
 /// Forget what a private lookup concluded about the transactions whose
 /// amounts it could not explain, so that they are looked up again, as long as
-/// there is something of them left to look up.
+/// there is something of them left to look up: an Ironwood action, or the
+/// display entry of a transparent payment, whose mark says it was
+/// unexplained (#1788).
 pub async fn retry_unexplained(conn: &mut SqliteConnection) -> Result<()> {
     sqlx::query(
         "DELETE FROM outputs WHERE pool = 0 AND pir_data IS NOT NULL
-        AND EXISTS (SELECT 1 FROM outputs o
-            WHERE o.tx = outputs.tx AND o.pool = 3 AND o.pir_data IS NOT NULL)",
+        AND (EXISTS (SELECT 1 FROM outputs o
+                WHERE o.tx = outputs.tx AND o.pool = 3 AND o.pir_data IS NOT NULL)
+            OR (pir_data = X'00'
+                AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.tx = outputs.tx AND n.pool <> 0)
+                AND NOT EXISTS (SELECT 1 FROM spends s WHERE s.tx = outputs.tx AND s.pool <> 0)))",
     )
     .execute(&mut *conn)
     .await?;

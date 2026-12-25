@@ -17,6 +17,7 @@ pub mod nym;
 pub mod nym_service;
 pub mod pir;
 pub mod pq_support;
+pub mod transparent_pir;
 pub mod votechain;
 pub mod zebra;
 

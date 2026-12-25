@@ -46,21 +46,18 @@ Future<void> createDb(
 /// Deletes a wallet database and every file that belongs to it.
 ///
 /// The wallet file must exist; everything beside it is optional. The voting
-/// sidecar is one of those files, and leaving it behind would strand voting
-/// state that a wallet later recreated under the same name would inherit. The
-/// wallet itself runs in rollback-journal mode and never has WAL companions;
-/// the sidecar runs in WAL mode, so its `-wal`/`-shm` files exist after an
-/// unclean shutdown and are removed with it.
+/// store is part of it, and leaving it behind would strand voting state that
+/// a wallet later recreated under the same name could not open.
 Future<void> deleteDb({required String dbFilepath, required Coin c}) =>
     RustLib.instance.api.crateApiDbDeleteDb(dbFilepath: dbFilepath, c: c);
 
 /// Replaces a wallet database with `data`, the bytes of a saved database.
 ///
-/// The voting sidecar describes the wallet it was created beside, so it goes
-/// with the old contents: keeping it would pair the restored wallet with
-/// ballots and share records that are not its own. The bytes land in a
-/// temporary file next to the wallet and are renamed over it, so a failed
-/// write leaves the old wallet in place rather than a truncated one.
+/// The voting store describes the wallet it was created beside, so it goes
+/// with the old contents: the restored wallet does not have its key. The
+/// bytes land in a temporary file next to the wallet and are renamed over it,
+/// so a failed write leaves the old wallet in place rather than a truncated
+/// one.
 Future<void> restoreDb(
         {required String dbFilepath,
         required List<int> data,
@@ -71,10 +68,10 @@ Future<void> restoreDb(
 /// Renames a wallet database and every file that belongs to it.
 ///
 /// Refuses an existing destination: `fs::rename` overwrites silently, and the
-/// destination here is another wallet. The voting sidecar moves with the
-/// wallet so its state stays attached to the wallet it describes, and the WAL
-/// companions move too -- one left behind holds commits the renamed database
-/// would no longer see.
+/// destination here is another wallet. The voting store and the Transparent
+/// PIR store move with the wallet, which has their keys, and so do the WAL
+/// companions -- one left behind holds commits the renamed database would no
+/// longer see.
 Future<void> renameDb(
         {required String dbFilepath,
         required String newDbFilepath,

@@ -2,15 +2,8 @@
 //! This module never signs or broadcasts wallet transactions and adds no app fee.
 use anyhow::{bail, ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::time::Duration;
 
 use crate::net::http;
-
-/// HTTP routing settings supplied by the API layer.
-pub struct Transport {
-    pub mode: u8,
-    pub proxy: String,
-}
 
 const BASE_URL: &str = "https://1click.chaindefuser.com";
 pub const ZEC_ASSET: &str = "nep141:zec.omft.near";
@@ -303,51 +296,22 @@ fn api_key() -> Option<String> {
 }
 
 /// No automatic POST retries: a timed-out quote may already have been created.
+/// The route is the wallet's, with its timeout; see `api::near_intents`.
 async fn request(
-    transport: &Transport,
+    route: &http::Route,
     method: hyper::Method,
     url: &str,
     body: Vec<u8>,
 ) -> Result<String> {
-    let timeout = Duration::from_secs(30);
     let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
     if let Some(api_key) = api_key() {
         headers.push(("X-API-Key".to_owned(), api_key));
     }
-    let (status, bytes) = if transport.mode == 1 {
-        let response =
-            http::tor_request(method, url, body, &headers, timeout, MAX_RESPONSE).await?;
-        (response.status, response.body)
-    } else {
-        ensure!(
-            transport.mode == 0 || transport.mode == 3,
-            "1Click HTTP does not support the selected transport"
-        );
-        ensure!(
-            transport.mode != 3 || !transport.proxy.is_empty(),
-            "External proxy is not configured"
-        );
-        let client = http::client(http::proxy_url(transport.mode, &transport.proxy), timeout)?;
-        let mut request = client.request(method, url).body(body);
-        for (name, value) in &headers {
-            request = request.header(name, value);
-        }
-        let mut response = request.send().await?;
-        let status = response.status().as_u16();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            ensure!(
-                bytes.len() + chunk.len() <= MAX_RESPONSE,
-                "1Click response is too large"
-            );
-            bytes.extend_from_slice(&chunk);
-        }
-        (status, bytes)
-    };
-    if !(200..300).contains(&status) {
-        bail!("{}", response_error(status, &bytes));
+    let response = route.request(method, url, body, &headers, MAX_RESPONSE).await?;
+    if !response.status.is_success() {
+        bail!("{}", response_error(response.status.as_u16(), &response.body));
     }
-    String::from_utf8(bytes).context("Invalid 1Click response encoding")
+    response.text().context("Invalid 1Click response encoding")
 }
 
 fn response_error(status: u16, bytes: &[u8]) -> String {
@@ -387,10 +351,10 @@ fn decode<T: DeserializeOwned>(response: &str) -> Result<T> {
     serde_json::from_str(response).context("Invalid 1Click response")
 }
 
-pub async fn assets(transport: &Transport) -> Result<Vec<SwapAsset>> {
+pub async fn assets(route: &http::Route) -> Result<Vec<SwapAsset>> {
     decode(
         &request(
-            transport,
+            route,
             hyper::Method::GET,
             &format!("{BASE_URL}/v0/tokens"),
             vec![],
@@ -418,11 +382,11 @@ fn validate_zcash_side(request: &SwapRequest) -> Result<bool> {
     Ok(outgoing)
 }
 
-pub async fn quote(request_data: SwapRequest, transport: &Transport) -> Result<SwapQuoteResponse> {
+pub async fn quote(request_data: SwapRequest, route: &http::Route) -> Result<SwapQuoteResponse> {
     let outgoing = validate_zcash_side(&request_data)?;
     let payload = quote_payload(&request_data)?;
     let raw_response = request(
-        transport,
+        route,
         hyper::Method::POST,
         &format!("{BASE_URL}/v0/quote"),
         serde_json::to_vec(&payload)?,
@@ -461,7 +425,7 @@ pub async fn quote(request_data: SwapRequest, transport: &Transport) -> Result<S
 pub async fn status(
     deposit_address: &str,
     deposit_memo: Option<&str>,
-    transport: &Transport,
+    route: &http::Route,
 ) -> Result<SwapStatus> {
     ensure!(
         !deposit_address.trim().is_empty(),
@@ -473,7 +437,7 @@ pub async fn status(
     if let Some(memo) = deposit_memo {
         url.query_pairs_mut().append_pair("depositMemo", memo);
     }
-    let raw_response = request(transport, hyper::Method::GET, url.as_str(), vec![]).await?;
+    let raw_response = request(route, hyper::Method::GET, url.as_str(), vec![]).await?;
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Response {
@@ -594,7 +558,7 @@ pub(crate) async fn persist_swap_status(
 pub async fn submit_deposit(
     deposit_address: &str,
     tx_hash: &str,
-    transport: &Transport,
+    route: &http::Route,
 ) -> Result<()> {
     ensure!(
         !deposit_address.trim().is_empty(),
@@ -605,7 +569,7 @@ pub async fn submit_deposit(
         "Invalid Zcash transaction hash"
     );
     request(
-        transport,
+        route,
         hyper::Method::POST,
         &format!("{BASE_URL}/v0/deposit/submit"),
         serde_json::to_vec(

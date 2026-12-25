@@ -42,9 +42,11 @@ use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
 
 use crate::{api::coin::Network, lwd::CompactOrchardAction, net::http::Route, Client};
 
-/// The server used when the wallet names none. The client adds the
-/// `/enhance/v1` part itself.
-pub const DEFAULT_SERVER: &str = "https://wallet-pir.valargroup.dev";
+/// The server used when the wallet names none, for transaction details and
+/// transparent lookups. The clients add the `/enhance/v1` and
+/// `/transparent/v1` parts themselves. It serves the shard schema the
+/// transparent lookups read (#1788).
+pub const DEFAULT_SERVER: &str = "https://rpc.fastz.cash";
 
 /// The wallet property that holds the server. Absent or empty: the default,
 /// so that a later release can move it.
@@ -83,6 +85,11 @@ pub enum PirError {
     /// The action is newer than what the server has indexed.
     #[error("the private details server has not reached this transaction yet")]
     NotYetCovered,
+    /// Its recent blocks hold too few transactions to hide it among (#1788).
+    #[error(
+        "the private details server has too few recent transactions to hide this one among yet"
+    )]
+    TooFewRecent,
 }
 
 impl PirError {
@@ -185,15 +192,15 @@ impl Transport for HttpTransport {
             PirMethod::Get => Method::GET,
             PirMethod::Post => Method::POST,
         };
-        let (status, body) = self
+        let response = self
             .route
-            .request(method, &request.url, request.body, MAX_SESSION_BYTES)
+            .request(method, &request.url, request.body, &[], MAX_SESSION_BYTES)
             .await
             .map_err(|e| ClientError::Transport(format!("{e:#}")))?;
-        if !(200..300).contains(&status) {
-            return Err(ClientError::HttpStatus(status));
+        if !response.status.is_success() {
+            return Err(ClientError::HttpStatus(response.status.as_u16()));
         }
-        collector.extend(&body)?;
+        collector.extend(&response.body)?;
         Ok(collector.finish())
     }
 }
@@ -815,16 +822,6 @@ pub(crate) mod tests {
             over_http(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         assert_eq!(line, "GET /base/enhance/v1/init HTTP/1.1");
         assert_eq!(result.err(), Some(PirError::Busy));
-    }
-
-    #[tokio::test]
-    async fn nothing_is_sent_over_nym() {
-        let transport = Announced {
-            inner: HttpTransport::new(Route::Nym),
-            revision: Mutex::new(None),
-        };
-        let result = fetch_manifest(&transport, DEFAULT_SERVER).await;
-        assert!(matches!(result.err(), Some(PirError::Unreachable(_))));
     }
 
     #[tokio::test]

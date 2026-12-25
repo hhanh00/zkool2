@@ -91,6 +91,9 @@ class TransactionTile extends StatelessWidget {
   final String? zsaLabel;
   final String? contactName;
 
+  /// After the label, e.g. that the transaction has no details.
+  final Widget? marker;
+
   const TransactionTile({
     super.key,
     required this.icon,
@@ -103,6 +106,7 @@ class TransactionTile extends StatelessWidget {
     this.zsaValue,
     this.zsaLabel,
     this.contactName,
+    this.marker,
   });
 
   @override
@@ -119,11 +123,12 @@ class TransactionTile extends StatelessWidget {
         ),
         child: Icon(icon, color: color),
       ),
-      title: contactName != null
+      title: contactName != null || marker != null
           ? Row(
               children: [
                 Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
-                Text(' → $contactName', style: TextStyle(color: color, fontWeight: FontWeight.w500)),
+                if (marker != null) marker!,
+                if (contactName != null) Text(' → $contactName', style: TextStyle(color: color, fontWeight: FontWeight.w500)),
               ],
             )
           : Text(label),

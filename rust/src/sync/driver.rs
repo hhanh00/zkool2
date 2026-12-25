@@ -351,12 +351,18 @@ impl Ops for WalletOps {
         let run = c.sync.begin().await;
         let mut connection = c.get_connection().await?;
         let mut held = run.held(&mut connection);
-        match rewind {
+        let point = match rewind {
             Rewind::To(height) => {
-                super::rewind_sync(&c.network(), &mut held, account, height).await
+                super::rewind_sync(&c.network(), &mut held, account, height).await?
             }
-            Rewind::Reset => crate::account::reset_sync(&c.network(), &mut held, account).await,
-        }
+            Rewind::Reset => {
+                crate::account::reset_sync(&c.network(), &mut held, account).await?;
+                None
+            }
+        };
+        // A scan's own rewind leaves the store alone: the engine finds a
+        // reorg itself. The user's reads the addresses again.
+        super::transparent_pir::forget_above(c, &mut held, account, point).await
     }
 
     async fn delete(&self, coin: Coin, account: u32) -> Result<()> {

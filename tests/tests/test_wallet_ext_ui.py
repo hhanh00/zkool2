@@ -171,9 +171,11 @@ async def test_wallet_ext_flutter_ui(rpc_url, seed, zkool_binary):
         # deleting them, and the manager refuses to rename over a file.
         scratch = [os.path.join(docs_dir, f"{n}.db") for n in SCRATCH_DBS]
         for stale in (ui_db_path, FLUTTER_LOG, FLUTTER_LOG_DB, LCOV_COPY, LCOV_COPY_DB,
-                      *scratch, *(f"{p}.voting" for p in (ui_db_path, *scratch))):
+                      *scratch):
             if os.path.exists(stale):
                 os.remove(stale)
+        for path in (ui_db_path, *scratch):
+            shutil.rmtree(f"{path}.votes", ignore_errors=True)
         await launch()
         try:
             await asyncio.wait_for(body(), timeout=BUDGET_SECONDS)

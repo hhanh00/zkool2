@@ -250,12 +250,14 @@ class ErrorCard extends StatelessWidget {
   final Object error;
   final String? customMessage;
   final VoidCallback? onRetry;
+  final String retryText;
 
   const ErrorCard({
     super.key,
     required this.error,
     this.customMessage,
     this.onRetry,
+    this.retryText = 'Retry',
   });
 
   @override
@@ -300,7 +302,7 @@ class ErrorCard extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: ElevatedButton(
                 onPressed: onRetry,
-                child: const Text('Retry'),
+                child: Text(retryText),
               ),
             ),
           ],

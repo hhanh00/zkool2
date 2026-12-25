@@ -5,6 +5,8 @@ import 'package:zkool/main.dart' show PinLock;
 import 'package:zkool/router.dart';
 import 'package:zkool/store.dart' show coinContext, lifecycleProvider, votingDriveJobProvider, votingStatusHeadline;
 import 'package:zkool/src/rust/api/voting.dart';
+import 'package:zkool/src/rust/api/voting_store.dart';
+import 'package:zkool/utils.dart' show confirmDialog;
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/loading_steps.dart';
 
@@ -18,6 +20,10 @@ class VotingPage extends ConsumerStatefulWidget {
 
 class _VotingPageState extends ConsumerState<VotingPage> {
   late Future<List<VotingRoundListItem>> _rounds;
+
+  /// The voting data of the wallet does not open: there is nothing to list
+  /// the rounds with (#1795).
+  VotingStoreProblem? _problem;
   bool _loading = true;
   int _loadGeneration = 0;
 
@@ -31,6 +37,12 @@ class _VotingPageState extends ConsumerState<VotingPage> {
     final generation = ++_loadGeneration;
     try {
       final c = coinContext.coin;
+      final problem = await votingStoreCheck(c: c);
+      if (mounted && generation == _loadGeneration) setState(() => _problem = problem);
+      if (problem != null) {
+        if (!problem.inUse) WidgetsBinding.instance.addPostFrameCallback((_) => _offerErase(problem));
+        return const [];
+      }
       final rounds = await votingRoundList(account: widget.account, c: c);
       return rounds;
     } finally {
@@ -45,6 +57,25 @@ class _VotingPageState extends ConsumerState<VotingPage> {
       _loading = true;
       _rounds = _loadRounds();
     });
+  }
+
+  Future<void> _offerErase(VotingStoreProblem problem) async {
+    if (!mounted) return;
+    final confirmed = await confirmDialog(
+      context,
+      title: "Voting data can't be opened",
+      message: "",
+      body: _EraseExplanation(message: problem.message),
+      btnOkText: 'Erase voting data',
+      btnCancelText: 'Cancel',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await votingStoreErase(c: coinContext.coin);
+    } catch (e) {
+      if (mounted) await ErrorDialog.show(context, error: e);
+    }
+    if (mounted) _refresh();
   }
 
   @override
@@ -83,6 +114,15 @@ class _VotingPageState extends ConsumerState<VotingPage> {
           if (snapshot.hasError) {
             return ErrorCard(error: snapshot.error!, onRetry: _refresh);
           }
+          if (_problem case final problem?) {
+            return Column(
+              children: [
+                ErrorCard(error: problem.message, onRetry: _refresh, retryText: 'Try again'),
+                if (!problem.inUse)
+                  TextButton(onPressed: () => _offerErase(problem), child: const Text('Erase voting data')),
+              ],
+            );
+          }
           final rounds = snapshot.data ?? const <VotingRoundListItem>[];
           if (rounds.isEmpty) {
             return const Center(
@@ -110,6 +150,36 @@ class _VotingPageState extends ConsumerState<VotingPage> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// What erasing the voting data loses, under the error that asks for it.
+class _EraseExplanation extends StatelessWidget {
+  final String message;
+
+  const _EraseExplanation({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          Text("Voting data can't be opened", style: theme.titleLarge),
+          SelectableText(message, style: theme.bodySmall),
+          const Text('You can erase it and start over. This removes the voting data of every account in this wallet.'),
+          const Text(
+            "Votes already sent stay counted, but a vote still in progress can't be completed, "
+            'and you may not be able to vote again in that round.',
+          ),
+          const Text('Your funds are not affected.'),
+        ],
       ),
     );
   }

@@ -54,6 +54,8 @@ extension MissingReasonPatterns on MissingReason {
     TResult Function(MissingReason_NotFetchedYet value)? notFetchedYet,
     TResult Function(MissingReason_Failed value)? failed,
     TResult Function(MissingReason_PublicOnly value)? publicOnly,
+    TResult Function(MissingReason_RecipientPublicOnly value)?
+        recipientPublicOnly,
     required TResult orElse(),
   }) {
     final _that = this;
@@ -64,6 +66,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that);
       case MissingReason_PublicOnly() when publicOnly != null:
         return publicOnly(_that);
+      case MissingReason_RecipientPublicOnly() when recipientPublicOnly != null:
+        return recipientPublicOnly(_that);
       case _:
         return orElse();
     }
@@ -87,6 +91,8 @@ extension MissingReasonPatterns on MissingReason {
     required TResult Function(MissingReason_NotFetchedYet value) notFetchedYet,
     required TResult Function(MissingReason_Failed value) failed,
     required TResult Function(MissingReason_PublicOnly value) publicOnly,
+    required TResult Function(MissingReason_RecipientPublicOnly value)
+        recipientPublicOnly,
   }) {
     final _that = this;
     switch (_that) {
@@ -96,6 +102,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that);
       case MissingReason_PublicOnly():
         return publicOnly(_that);
+      case MissingReason_RecipientPublicOnly():
+        return recipientPublicOnly(_that);
     }
   }
 
@@ -116,6 +124,8 @@ extension MissingReasonPatterns on MissingReason {
     TResult? Function(MissingReason_NotFetchedYet value)? notFetchedYet,
     TResult? Function(MissingReason_Failed value)? failed,
     TResult? Function(MissingReason_PublicOnly value)? publicOnly,
+    TResult? Function(MissingReason_RecipientPublicOnly value)?
+        recipientPublicOnly,
   }) {
     final _that = this;
     switch (_that) {
@@ -125,6 +135,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that);
       case MissingReason_PublicOnly() when publicOnly != null:
         return publicOnly(_that);
+      case MissingReason_RecipientPublicOnly() when recipientPublicOnly != null:
+        return recipientPublicOnly(_that);
       case _:
         return null;
     }
@@ -147,6 +159,7 @@ extension MissingReasonPatterns on MissingReason {
     TResult Function()? notFetchedYet,
     TResult Function(String error)? failed,
     TResult Function()? publicOnly,
+    TResult Function()? recipientPublicOnly,
     required TResult orElse(),
   }) {
     final _that = this;
@@ -157,6 +170,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that.error);
       case MissingReason_PublicOnly() when publicOnly != null:
         return publicOnly();
+      case MissingReason_RecipientPublicOnly() when recipientPublicOnly != null:
+        return recipientPublicOnly();
       case _:
         return orElse();
     }
@@ -180,6 +195,7 @@ extension MissingReasonPatterns on MissingReason {
     required TResult Function() notFetchedYet,
     required TResult Function(String error) failed,
     required TResult Function() publicOnly,
+    required TResult Function() recipientPublicOnly,
   }) {
     final _that = this;
     switch (_that) {
@@ -189,6 +205,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that.error);
       case MissingReason_PublicOnly():
         return publicOnly();
+      case MissingReason_RecipientPublicOnly():
+        return recipientPublicOnly();
     }
   }
 
@@ -209,6 +227,7 @@ extension MissingReasonPatterns on MissingReason {
     TResult? Function()? notFetchedYet,
     TResult? Function(String error)? failed,
     TResult? Function()? publicOnly,
+    TResult? Function()? recipientPublicOnly,
   }) {
     final _that = this;
     switch (_that) {
@@ -218,6 +237,8 @@ extension MissingReasonPatterns on MissingReason {
         return failed(_that.error);
       case MissingReason_PublicOnly() when publicOnly != null:
         return publicOnly();
+      case MissingReason_RecipientPublicOnly() when recipientPublicOnly != null:
+        return recipientPublicOnly();
       case _:
         return null;
     }
@@ -329,6 +350,27 @@ class MissingReason_PublicOnly extends MissingReason {
   @override
   String toString() {
     return 'MissingReason.publicOnly()';
+  }
+}
+
+/// @nodoc
+
+class MissingReason_RecipientPublicOnly extends MissingReason {
+  const MissingReason_RecipientPublicOnly() : super._();
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is MissingReason_RecipientPublicOnly);
+  }
+
+  @override
+  int get hashCode => runtimeType.hashCode;
+
+  @override
+  String toString() {
+    return 'MissingReason.recipientPublicOnly()';
   }
 }
 

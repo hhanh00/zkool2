@@ -24,7 +24,7 @@ use tracing::info;
 use zcash_keys::address::UnifiedAddress;
 
 use crate::{
-    account::{get_account_seed, get_orchard_vk},
+    account::{get_account_seed, get_orchard_vk, round_birth_height},
     api::{coin::Network, frost::DKGParams},
     db::{
         delete_account, init_account_orchard, select_account_orchard, store_account_metadata,
@@ -346,10 +346,11 @@ pub async fn create_frost_account(
     .await?;
     let shared_fvk = group_fvk(dkg_version, &sk, &ak)?;
 
+    let birth = round_birth_height(height);
     let mut tx = connection.begin().await?;
     let frost_account =
-        store_account_metadata(&mut *tx, &name, &None, &None, height, false, false).await?;
-    init_account_orchard(network, &mut *tx, frost_account, height).await?;
+        store_account_metadata(&mut *tx, &name, &None, &None, birth, false, false).await?;
+    init_account_orchard(network, &mut *tx, frost_account, birth).await?;
     store_account_orchard_vk(&mut *tx, frost_account, &shared_fvk).await?;
     if is_recoverable(dkg_version) {
         sqlx::query("UPDATE dkg_params SET sk = ?1 WHERE account = ?2")
@@ -527,5 +528,43 @@ mod finalize_tests {
         done.key_pkg_present = true;
         finalize_key(&mut db, 1, &done).await.unwrap();
         assert_eq!(written(&mut db).await, (true, 1), "a second call is a no-op");
+    }
+
+    /// The helper accounts and the group account are born at a rounded
+    /// height (#1787).
+    #[tokio::test]
+    async fn the_accounts_of_a_dkg_are_born_at_a_rounded_height() {
+        let network = Network::Main;
+        let mut db = wallet().await;
+        sqlx::query(
+            "INSERT INTO dkg_params(account, id, n, t, seed, birth_height, name, dkg_version)
+            VALUES (1, 1, 2, 2, '', 2500750, 'group', 2)",
+        )
+        .execute(&mut db)
+        .await
+        .unwrap();
+        get_mailbox_account(&network, &mut db, 1, 1, 2_500_750).await.unwrap();
+        let (broadcast, _) =
+            get_coordinator_broadcast_account(&network, &mut db, 1, 2_500_750).await.unwrap();
+        // The one a signing session uses.
+        let sk = orchard::keys::SpendingKey::from_bytes([7u8; 32]).unwrap();
+        crate::frost::protocol::ensure_broadcast_account_from_sk(&network, &mut db, &sk, 2_500_750)
+            .await
+            .unwrap();
+        finalize_key(&mut db, 1, &after_round_2()).await.unwrap();
+        create_frost_account(&network, &mut db, 1, broadcast, 2_510_750).await.unwrap();
+
+        let births: Vec<(String, u32)> =
+            sqlx::query_as("SELECT name, birth FROM accounts ORDER BY id_account")
+                .fetch_all(&mut db)
+                .await
+                .unwrap();
+        let expected = [
+            ("frost-mailbox", 2_500_000),
+            ("frost-broadcast", 2_500_000),
+            ("frost-broadcast", 2_500_000),
+            ("group", 2_510_000),
+        ];
+        assert_eq!(births, expected.map(|(name, birth)| (name.to_string(), birth)));
     }
 }

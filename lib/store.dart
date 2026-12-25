@@ -84,6 +84,17 @@ class CoinContext {
 }
 
 final coinContext = CoinContext();
+
+/// `c` with the connection the settings choose. Until this is applied, the
+/// wallet handle refuses every connection, and it does so offline too: no
+/// caller can reach the network over a transport the user did not choose
+/// (#1785).
+Coin withConnection(Coin c, AppSettings settings) => c
+    .setLwd(url: settings.lwd, serverType: settings.isLightNode ? 0 : 1)
+    .setProxy(proxy: settings.proxy)
+    .setTransport(transport: settings.transport)
+    .setOffline(offline: settings.offline);
+
 final blockHeightService = BlockHeightService(
   fetchHeight: () => getCurrentHeight(c: coinContext.coin),
 );
@@ -108,6 +119,8 @@ sealed class SyncState with _$SyncState {
     @Default(0) int attempt,
     /// How long the current backoff wait is, for the page to show.
     @Default(0) int retryInSeconds,
+    /// The transparent addresses are being looked up through Transparent PIR.
+    @Default(false) bool transparent,
   }) = _SyncState;
 }
 
@@ -128,6 +141,7 @@ class SyncStateAccount extends _$SyncStateAccount {
         end: ss.end,
         height: max(ss.height, account.height),
         time: max(ss.time, account.time),
+        transparent: ss.transparent,
       );
     } else {
       return SyncProgressAccount(
@@ -155,6 +169,8 @@ sealed class SyncProgressAccount with _$SyncProgressAccount {
     required int end,
     required int height,
     required int time,
+    /// The transparent addresses are being looked up through Transparent PIR.
+    @Default(false) bool transparent,
   }) = _SyncProgressAccount;
 
   double progress() => (height - start) / (end - start);
@@ -240,7 +256,9 @@ class HeroProgressWidget extends StatelessWidget {
         TextSpan(
           children: [
             TextSpan(text: "${status.height}", style: t.bodyLarge!.merge(style)),
-            if (status.end - status.height > 0)
+            if (status.transparent)
+              TextSpan(text: " Transparent", style: t.labelSmall)
+            else if (status.end - status.height > 0)
               TextSpan(
                 text: " tip-${status.end - status.height}",
                 style: t.labelSmall,
@@ -400,8 +418,12 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final offline = await prefs.getBool("offline") ?? false;
     final proxy = (hasDb ? await getProp(key: "proxy", c: c) : null) ?? "";
     // Transport: 0 = direct, 1 = Tor (arti), 2 = Nym mixnet, 3 = proxy.
-    // Migrate from the legacy use_tor bool / proxy-implies-proxy behavior.
-    int transport = await prefs.getInt("transport") ??
+    // Each wallet has its own (#1785). One without it keeps what applied
+    // before: the app-wide preference, no longer written, then the legacy
+    // use_tor bool / proxy-implies-proxy behavior.
+    final storedTransport = hasDb ? await getProp(key: "transport", c: c) : null;
+    final transport = int.tryParse(storedTransport ?? "") ??
+        await prefs.getInt("transport") ??
         ((await prefs.getBool("use_tor") ?? false)
             ? 1
             : proxy.isNotEmpty
@@ -443,8 +465,6 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final collapsePoolBalances =
         (hasDb ? await getProp(key: "collapse_pool_balances", c: c) : null) == "true";
     final currency = (hasDb ? await getProp(key: "currency", c: c) : null) ?? "usd";
-    final price = ref.watch(priceProvider.notifier);
-    price.setAutoFetchFx(getFx, coingecko, currency);
 
     return AppSettings(
       dbName: dbName,
@@ -547,6 +567,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
   /// left as it was, and the caller reports it (#1511).
   Future<void> save(AppSettings settings) async {
     final c = coinContext.coin;
+    final previous = state.value;
     final prefs = SharedPreferencesAsync();
     await prefs.setString("database", settings.dbName);
     await putProp(key: "is_light_node", value: settings.isLightNode.toString(), c: c);
@@ -556,7 +577,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "sync_interval", value: settings.syncInterval, c: c);
     await prefs.setBool("pin_lock", settings.needPin);
     await prefs.setBool("offline", settings.offline);
-    await prefs.setInt("transport", settings.transport);
+    await putProp(key: "transport", value: settings.transport.toString(), c: c);
     await putProp(key: "proxy", value: settings.proxy, c: c);
     await prefs.setBool("get_fx", settings.getFx);
     await prefs.setString("coingecko", settings.coingecko);
@@ -576,20 +597,17 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
-    coinContext.set(
-      coin: c
-          .setLwd(url: settings.lwd, serverType: settings.isLightNode ? 0 : 1)
-          .setTransport(transport: settings.transport)
-          .setProxy(proxy: settings.proxy),
-    );
-    ref.read(priceProvider.notifier).setAutoFetchFx(
-      settings.getFx,
-      settings.coingecko,
-      settings.currency,
-    );
+    coinContext.set(coin: withConnection(c, settings));
+    ref.read(priceProvider.notifier).follow(settings);
     state = AsyncValue.data(settings);
     // The setting and the transport are part of why details are missing.
     ref.invalidate(missingDetailsProvider);
+    // What runs keeps the connection it opened, to the old server over the
+    // old transport (#1785): the sync ends, and the height poll, stopped
+    // while offline, starts the next one.
+    if (previous == null || !previous.sameConnection(settings)) {
+      ref.read(walletBackgroundProvider).reconnect();
+    }
   }
 
   /// An address that can't be used is refused as a whole, and must not take
@@ -620,7 +638,13 @@ class PriceNotifier extends _$PriceNotifier {
   String _lastApi = "";
   String _lastCurrency = "usd";
 
-  /// Every call replaces the timer: the settings build and every save
+  /// Fetches the price as `settings` say. Called when a wallet opens and at
+  /// every save, once the connection they choose is applied: loading the
+  /// settings used to fetch it, ahead of the transport (#1785).
+  void follow(AppSettings settings) =>
+      setAutoFetchFx(settings.getFx && !settings.offline, settings.coingecko, settings.currency);
+
+  /// Every call replaces the timer: the opening of a wallet and every save
   /// call this, and each used to add a periodic fetch that ran until the
   /// process exited. The timer is installed before the first fetch, so a
   /// disable that lands during that fetch cancels the timer that exists
@@ -689,6 +713,16 @@ sealed class AppSettings with _$AppSettings {
     required String marketInterval,
     required String marketStyle,
   }) = _AppSettings;
+}
+
+extension AppSettingsConnection on AppSettings {
+  /// Whether the wallet reaches the same server the same way, or not at all.
+  bool sameConnection(AppSettings other) =>
+      lwd == other.lwd &&
+      isLightNode == other.isLightNode &&
+      transport == other.transport &&
+      proxy == other.proxy &&
+      offline == other.offline;
 }
 
 /// A pick from the server list page: the server URL and, when the server
@@ -805,19 +839,31 @@ class MempoolNotifier extends _$MempoolNotifier {
     return MempoolState(running: false, unconfirmedFunds: {}, unconfirmedTx: []);
   }
 
-  void runMempoolListener() async {
-    final c = coinContext.coin;
-    final settings = await ref.read(appSettingsProvider.future);
-    if (settings.offline) return;
+  /// The run that owns the connection; an older one leaves its loop.
+  int _run = 0;
 
-    while (true) {
+  /// Listens to the mempool of the open wallet, in place of the previous
+  /// listener. The wallet handle is read once: a change of its connection
+  /// settings calls this again (#1785).
+  Future<void> runMempoolListener() async {
+    final c = coinContext.coin;
+    final run = await _endRun();
+
+    while (run == _run) {
+      final settings = await ref.read(appSettingsProvider.future);
+      if (run != _run || settings.offline) return;
       try {
-        if (settings.offline) return;
         state = MempoolState(running: true, unconfirmedFunds: {}, unconfirmedTx: []);
 
-        final comp = Completer();
+        final comp = Completer<void>();
+        void complete() {
+          if (!comp.isCompleted) comp.complete();
+        }
+
         mempool.run(c: c).listen(
               (msg) {
+                // What was still queued when another run took over.
+                if (run != _run) return;
                 if (msg is MempoolMsg_TxId) {
                   final mempoolTx = msg.field0; // txid hash
                   final amounts = mempoolTx.amounts; // list of (account id, name, value unconfirmed)
@@ -828,15 +874,29 @@ class MempoolNotifier extends _$MempoolNotifier {
                   clear();
                 }
               },
-              onDone: comp.complete,
-              onError: (e) {
-                comp.complete();
-              },
+              onDone: complete,
+              onError: (_) => complete(),
             );
         await comp.future; // wait for the stream to complete
-        await Future.delayed(Duration(seconds: 5));
-      } catch (_) {}
+      } catch (e) {
+        logger.w("Mempool listener failed: $e");
+      }
+      if (run != _run) return;
+      await Future.delayed(Duration(seconds: 5));
     }
+  }
+
+  /// Ends the listener and forgets what it found.
+  Future<void> stopMempoolListener() async {
+    await _endRun();
+  }
+
+  /// Ends the current run and returns the number of the next one.
+  Future<int> _endRun() async {
+    final run = ++_run;
+    state = MempoolState(running: false, unconfirmedFunds: {}, unconfirmedTx: []);
+    await mempool.cancel();
+    return run;
   }
 
   void addTx(String txId, List<MempoolAmount> unconfirmedValues, int size) {
@@ -958,7 +1018,12 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
   }
 
   void update(int height, int time) {
-    state = state.copyWith(height: height, time: time);
+    state = state.copyWith(height: height, time: time, transparent: false);
+  }
+
+  /// The Transparent PIR lookups of a range started; the next height ends them.
+  void transparent() {
+    state = state.copyWith(transparent: true);
   }
 
   void end() {
@@ -1070,6 +1135,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
               case SyncEvent_Progress(:final height, :final time):
                 retryCount = 0;
                 update(height, time);
+              case SyncEvent_Transparent():
+                transparent();
               case SyncEvent_Finished(outcome: final finished):
                 outcome = finished;
             }
@@ -1155,8 +1222,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     final effectiveInterval = interval ?? (int.tryParse(settings.syncInterval) ?? 0);
 
     if (settings.offline || effectiveInterval <= 0) {
-      await _autoSyncSubscription?.cancel();
-      _autoSyncSubscription = null;
+      stopAutoSync();
       return;
     }
 
@@ -1176,6 +1242,12 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
       final height = blockHeightService.lastHeight ?? await blockHeightService.fetchCurrent();
       _queueAutoSync(height, force: true);
     }
+  }
+
+  /// Ends the height poll.
+  void stopAutoSync() {
+    unawaited(_autoSyncSubscription?.cancel());
+    _autoSyncSubscription = null;
   }
 
   /// Autosync requests go through the same queue as manual ones: a request
@@ -1235,6 +1307,56 @@ Future<void> cancelSyncFromPage(BuildContext context, WidgetRef ref) async {
   if (!disable) return;
   await ref.read(appSettingsProvider.notifier).setSyncInterval("0");
   await ref.read(synchronizerProvider.notifier).autoSync(interval: 0);
+}
+
+final walletBackgroundProvider = Provider((ref) => WalletBackground(ref));
+
+/// What runs on its own for the open wallet: the height poll with its auto
+/// syncs, the mempool listener and the price fetch. The splash opens it once
+/// the wallet's connection is applied. The poll and the listener wait for the
+/// first account: a wallet without one has nothing to look for (#1785).
+class WalletBackground {
+  final Ref _ref;
+  WalletBackground(this._ref);
+
+  bool _running = false;
+
+  void open(AppSettings settings) {
+    _ref.read(priceProvider.notifier).follow(settings);
+    _ref.container.listen(getAccountsProvider, fireImmediately: true, (_, accounts) {
+      final list = accounts.value;
+      if (list == null || accounts.isLoading) return;
+      _follow(list.isNotEmpty);
+    });
+  }
+
+  void _follow(bool hasAccounts) {
+    if (hasAccounts == _running) return;
+    _running = hasAccounts;
+    final synchronizer = _ref.read(synchronizerProvider.notifier);
+    final mempool = _ref.read(mempoolProvider.notifier);
+    if (hasAccounts) {
+      unawaited(synchronizer.autoSync());
+      unawaited(mempool.runMempoolListener());
+    } else {
+      synchronizer.stopAutoSync();
+      unawaited(mempool.stopMempoolListener());
+    }
+  }
+
+  /// The connection changed: what runs starts over on the new one.
+  void reconnect() {
+    if (!_running) return;
+    final synchronizer = _ref.read(synchronizerProvider.notifier);
+    unawaited(synchronizer.cancelSynchronization());
+    unawaited(synchronizer.autoSync());
+    unawaited(_ref.read(mempoolProvider.notifier).runMempoolListener());
+  }
+
+  /// The auto sync interval changed: 0 ends the height poll.
+  void setSyncInterval(int interval) {
+    if (_running) unawaited(_ref.read(synchronizerProvider.notifier).autoSync(interval: interval));
+  }
 }
 
 @Riverpod(keepAlive: true)

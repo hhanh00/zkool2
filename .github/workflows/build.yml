@@ -11,33 +11,48 @@ on:
       - '!zkool-v*-rc*'
 
 jobs:
+  plan:
+    # Picks the targets to build. A pull request builds only Linux aarch64,
+    # the required check, so the other targets never wait for a runner.
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      include: ${{ steps.targets.outputs.include }}
+    steps:
+      - id: targets
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          targets=(
+            # x86_64: the NDK has no Linux arm64 host. The Android action
+            # frees disk space first; the stock image runs out.
+            '{"os":"ubuntu-24.04","target":"android"}'
+            # Pinned: the runner's glibc sets the minimum for the AppImage
+            # and the .deb, so a moving label raises it without any change
+            # here.
+            '{"os":"ubuntu-24.04","target":"linux","arch":"x86_64"}'
+            '{"os":"ubuntu-24.04-arm","target":"linux","arch":"aarch64","pr":true}'
+            # Xcode 27 image: App Store Connect requires the iOS 27 SDK from
+            # April 2027 (ITMS-90725); macos-latest still ships Xcode 26.
+            '{"os":"xcode-27","target":"mac"}'
+            '{"os":"windows-latest","target":"windows"}'
+          )
+          # "pr" is dropped: a matrix value would change the check names.
+          include=$(printf '%s\n' "${targets[@]}" | jq -sc --arg event "$EVENT" \
+            'map(select($event != "pull_request" or .pr) | del(.pr))')
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
   build:
     # Release-please PRs skip every step rather than the whole job: a job
     # skipped by its own `if` reports one check named "build", so the matrix
     # check the ruleset requires never appears and the PR stays blocked.
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # x86_64: the NDK has no Linux arm64 host. The Android action
-          # frees disk space first; the stock image runs out.
-          - os: ubuntu-24.04
-            target: android
-          # Pinned: the runner's glibc sets the minimum for the AppImage and
-          # the .deb, so a moving label raises it without any change here.
-          - os: ubuntu-24.04
-            target: linux
-            arch: x86_64
-          - os: ubuntu-24.04-arm
-            target: linux
-            arch: aarch64
-          # Xcode 27 image: App Store Connect requires the iOS 27 SDK from
-          # April 2027 (ITMS-90725); macos-latest still ships Xcode 26.
-          - os: xcode-27
-            target: mac
-          - os: windows-latest
-            target: windows
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     env:
       FLUTTER_VERSION: 3.50.1
       NEAR_INTENTS_API_KEY: ${{ secrets.NEAR_INTENTS_API_KEY }}
@@ -82,16 +97,14 @@ jobs:
           echo "result=$RELEASE_VERSION" >> $GITHUB_OUTPUT
       - name: Build Android
         id: build_android
-        if: ${{ env.RELEASE_PR != 'true' && (matrix.target == 'android' && github.event_name != 'pull_request') }}
+        if: ${{ env.RELEASE_PR != 'true' && matrix.target == 'android' }}
         uses: ./.github/actions/android
         with:
           version: ${{ steps.version.outputs.result }}
           jks: ${{ secrets.JKS_PASSWORD }}
       - name: Build Linux
         id: build_linux
-        # The aarch64 build is the required PR check; x86_64 only needs to be
-        # built for releases.
-        if: ${{ env.RELEASE_PR != 'true' && (matrix.target == 'linux' && (matrix.arch != 'x86_64' || github.event_name != 'pull_request')) }}
+        if: ${{ env.RELEASE_PR != 'true' && matrix.target == 'linux' }}
         uses: ./.github/actions/linux
         with:
           version: ${{ steps.version.outputs.result }}
@@ -99,7 +112,7 @@ jobs:
           arch: ${{ matrix.arch }}
       - name: Build Mac
         id: build_mac
-        if: ${{ env.RELEASE_PR != 'true' && (matrix.target == 'mac' && github.event_name != 'pull_request') }}
+        if: ${{ env.RELEASE_PR != 'true' && matrix.target == 'mac' }}
         uses: ./.github/actions/mac
         with:
           version: ${{ steps.version.outputs.result }}
@@ -112,7 +125,7 @@ jobs:
           apple_team_id: ${{ secrets.MACOS_NOTARIZATION_TEAM_ID }}
       - name: Build Windows
         id: build_windows
-        if: ${{ env.RELEASE_PR != 'true' && (matrix.target == 'windows' && github.event_name != 'pull_request') }}
+        if: ${{ env.RELEASE_PR != 'true' && matrix.target == 'windows' }}
         uses: ./.github/actions/windows
         with:
           version: ${{ steps.version.outputs.result }}

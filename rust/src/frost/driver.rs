@@ -313,6 +313,7 @@ where
     let height = client.latest_height().await?;
     let account = get_funding_account(&mut connection).await?;
     info!("protocol driver: pass at {height}, funding account {account}");
+    ensure_sapling_params(coin, &mut connection, account, in_sign).await?;
     // Held until the end of the pass, through the step.
     let Some(mut run) = coin.sync.try_begin() else {
         info!("protocol driver: sync busy; will retry");
@@ -352,6 +353,34 @@ where
     }
     drop(run);
     Ok(Pass::Done)
+}
+
+/// Downloads the Sapling parameters before a pass that may need them, over
+/// the wallet's transport. The steps have no wallet handle, and they sign
+/// inside database transactions that a download would hold open. A message
+/// transaction has Sapling only if it spends the funding account's Sapling
+/// notes, the mailboxes being Orchard addresses; the group transaction is the
+/// signing session's PCZT.
+async fn ensure_sapling_params(
+    coin: &Coin,
+    connection: &mut sqlx::SqliteConnection,
+    funding_account: u32,
+    in_sign: bool,
+) -> Result<()> {
+    if crate::api::sapling::check_sapling_params().downloaded {
+        return Ok(());
+    }
+    let notes = crate::pay::plan::fetch_unspent_notes_by_pool(&mut *connection, funding_account).await?;
+    let funding_sapling = !notes[1].is_empty();
+    let group_sapling = in_sign && crate::frost::sign::session_has_sapling(&mut *connection).await?;
+    if funding_sapling || group_sapling {
+        crate::api::sapling::download_sapling_params_over(
+            &coin.route(crate::pay::plan::SAPLING_PARAMS_TIMEOUT)?,
+        )
+        .await
+        .map_err(|error| error.context("Cannot download the Sapling parameters"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

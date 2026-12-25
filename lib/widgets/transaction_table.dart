@@ -9,12 +9,16 @@ class TransactionTable extends StatefulWidget {
   final void Function(int id) onTap;
   final Future<void> Function(Uint8List txid, String? newMemo) onMemoChanged;
 
+  /// After the type of the transaction [id], e.g. that it has no details.
+  final Widget Function(int id)? marker;
+
   const TransactionTable({
     super.key,
     required this.transactions,
     required this.currency,
     required this.onTap,
     required this.onMemoChanged,
+    this.marker,
   });
 
   @override
@@ -153,7 +157,8 @@ class _TransactionTableState extends State<TransactionTable> {
                           children: [
                             Icon(icon, color: color, size: 16),
                             const SizedBox(width: 6),
-                            Text(label),
+                            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+                            if (widget.marker != null) widget.marker!(tx.id),
                           ],
                         ),
                       ),

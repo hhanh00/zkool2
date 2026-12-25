@@ -45,7 +45,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 402185759;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1108353351;
 
 // Section: executor
 
@@ -291,6 +291,56 @@ fn wire__crate__api__coin__Coin_set_lwd_impl(
                         api_server_type,
                         api_url,
                     )?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__coin__Coin_set_offline_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Coin_set_offline",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
+            >>::sse_decode(&mut deserializer);
+            let api_offline = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::coin::Coin::set_offline(&*api_that_guard, api_offline)?;
                     Ok(output_ok)
                 })(),
             )
@@ -3277,42 +3327,6 @@ fn wire__crate__api__frost__export_frost_backup_impl(
                         let output_ok =
                             crate::api::frost::export_frost_backup(api_account, &*api_c_guard)
                                 .await?;
-                        Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
-fn wire__crate__api__pay__extract_transaction_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "extract_transaction",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_package = <crate::api::pay::PcztPackage>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || async move {
-                        let output_ok = crate::api::pay::extract_transaction(&api_package).await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -9471,6 +9485,37 @@ fn wire__crate__api__sync__rewind_sync_impl(
         },
     )
 }
+fn wire__crate__api__account__round_birth_height_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "round_birth_height",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_height = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Result::<_, ()>::Ok(crate::api::account::round_birth_height(api_height))?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__sync__server_sees_post_quantum_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -11528,6 +11573,112 @@ fn wire__crate__api__voting__voting_save_selection_impl(
         },
     )
 }
+fn wire__crate__api__voting_store__voting_store_check_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "voting_store_check",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_c = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_c_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_c, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_c_guard = Some(api_c.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_c_guard = api_c_guard.unwrap();
+                        let output_ok =
+                            crate::api::voting_store::voting_store_check(&*api_c_guard).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__voting_store__voting_store_erase_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "voting_store_erase",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_c = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Coin>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_c_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_c, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => api_c_guard = Some(api_c.lockable_decode_async_ref().await),
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_c_guard = api_c_guard.unwrap();
+                        let output_ok =
+                            crate::api::voting_store::voting_store_erase(&*api_c_guard).await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -13052,6 +13203,9 @@ impl SseDecode for crate::details::MissingReason {
             2 => {
                 return crate::details::MissingReason::PublicOnly;
             }
+            3 => {
+                return crate::details::MissingReason::RecipientPublicOnly;
+            }
             _ => {
                 unimplemented!("");
             }
@@ -13255,6 +13409,19 @@ impl SseDecode for Option<crate::api::voting_drive::VotingDriveStatus> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::voting_drive::VotingDriveStatus>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::voting_store::VotingStoreProblem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::voting_store::VotingStoreProblem>::sse_decode(
                 deserializer,
             ));
         } else {
@@ -13865,6 +14032,9 @@ impl SseDecode for crate::api::sync::SyncEvent {
                 };
             }
             1 => {
+                return crate::api::sync::SyncEvent::Transparent;
+            }
+            2 => {
                 let mut var_outcome = <crate::api::sync::SyncOutcome>::sse_decode(deserializer);
                 return crate::api::sync::SyncEvent::Finished {
                     outcome: var_outcome,
@@ -14322,6 +14492,18 @@ impl SseDecode for crate::api::voting::VotingSelection {
     }
 }
 
+impl SseDecode for crate::api::voting_store::VotingStoreProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_inUse = <bool>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::voting_store::VotingStoreProblem {
+            in_use: var_inUse,
+            message: var_message,
+        };
+    }
+}
+
 impl SseDecode for crate::api::zsa::ZsaHolding {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14357,102 +14539,101 @@ fn pde_ffi_dispatcher_primary_impl(
     match func_id {
         2 => wire__crate__api__coin__Coin_get_name_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__coin__Coin_open_database_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__vault__DartVault_recover_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__vault__DartVault_recover_with_prf_impl(
+        9 => wire__crate__api__vault__DartVault_recover_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__vault__DartVault_recover_with_prf_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__vault__DartVault_register_device_impl(
+        11 => wire__crate__api__vault__DartVault_register_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__vault__DartVault_set_master_password_impl(
+        12 => wire__crate__api__vault__DartVault_set_master_password_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => {
+        13 => {
             wire__crate__api__vault__DartVault_store_account_impl(port, ptr, rust_vec_len, data_len)
         }
-        13 => wire__crate__api__vault__DartVault_test_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__mempool__Mempool_cancel_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__mempool__Mempool_run_impl(port, ptr, rust_vec_len, data_len),
-        17 => {
+        14 => wire__crate__api__vault__DartVault_test_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__mempool__Mempool_cancel_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__mempool__Mempool_run_impl(port, ptr, rust_vec_len, data_len),
+        18 => {
             wire__crate__api__migrate__NoteMigration_cancel_impl(port, ptr, rust_vec_len, data_len)
         }
-        19 => wire__crate__api__migrate__NoteMigration_run_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__frost__ProtocolDriver_cancel_dkg_impl(
+        20 => wire__crate__api__migrate__NoteMigration_run_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__frost__ProtocolDriver_cancel_dkg_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__frost__ProtocolDriver_cancel_sign_impl(
+        24 => wire__crate__api__frost__ProtocolDriver_cancel_sign_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__frost__ProtocolDriver_run_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__sweep__TransparentScanner_cancel_impl(
+        26 => wire__crate__api__frost__ProtocolDriver_run_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__sweep__TransparentScanner_cancel_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => {
+        28 => {
             wire__crate__api__sweep__TransparentScanner_new_impl(port, ptr, rust_vec_len, data_len)
         }
-        28 => {
+        29 => {
             wire__crate__api__sweep__TransparentScanner_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        32 => {
+        33 => {
             wire__crate__api__voting_drive__VotingDrive_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        34 => wire__crate__api__sync__balance_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__pay__broadcast_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__pay__broadcast_bytes_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__pay__build_puri_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__sync__cache_block_time_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__sync__cancel_sync_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__db__change_db_password_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__frost__check_group_pczt_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__contacts__create_contact_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__db__create_db_impl(port, ptr, rust_vec_len, data_len),
-        45 => {
+        35 => wire__crate__api__sync__balance_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__pay__broadcast_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__pay__broadcast_bytes_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__pay__build_puri_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__sync__cache_block_time_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__sync__cancel_sync_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__db__change_db_password_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__frost__check_group_pczt_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__contacts__create_contact_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__db__create_db_impl(port, ptr, rust_vec_len, data_len),
+        46 => {
             wire__crate__api__account__create_new_category_impl(port, ptr, rust_vec_len, data_len)
         }
-        46 => wire__crate__api__account__create_new_folder_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__raptor__decode_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__account__delete_categories_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__contacts__delete_contacts_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__db__delete_db_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__account__delete_folders_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__sapling__download_sapling_params_impl(
+        47 => wire__crate__api__account__create_new_folder_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__raptor__decode_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__account__delete_account_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__account__delete_categories_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__contacts__delete_contacts_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__db__delete_db_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__account__delete_folders_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__sapling__download_sapling_params_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__account__dummy_export_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__raptor__encode_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__raptor__end_decode_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__migrate__estimate_migration_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__account__export_account_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__contacts__export_contacts_vcard_impl(
+        56 => wire__crate__api__account__dummy_export_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__raptor__encode_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__raptor__end_decode_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__migrate__estimate_migration_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__account__export_account_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__contacts__export_contacts_vcard_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__frost__export_frost_backup_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__pay__extract_transaction_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__frost__export_frost_backup_impl(port, ptr, rust_vec_len, data_len),
         64 => wire__crate__api__pay__fee_per_action_impl(port, ptr, rust_vec_len, data_len),
         65 => wire__crate__api__account__fetch_address_tx_count_impl(
             port,
@@ -14715,76 +14896,88 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__frost__restore_frost_backup_impl(port, ptr, rust_vec_len, data_len)
         }
         182 => wire__crate__api__sync__rewind_sync_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__zsa__set_asset_name_impl(port, ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__frost__set_dkg_address_impl(port, ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__frost__set_dkg_params_impl(port, ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__frost__set_dkg_params_versioned_impl(
+        185 => wire__crate__api__zsa__set_asset_name_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__frost__set_dkg_address_impl(port, ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__frost__set_dkg_params_impl(port, ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__frost__set_dkg_params_versioned_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        190 => wire__crate__api__plugin__set_plugin_enabled_impl(port, ptr, rust_vec_len, data_len),
-        191 => {
+        191 => wire__crate__api__plugin__set_plugin_enabled_impl(port, ptr, rust_vec_len, data_len),
+        192 => {
             wire__crate__api__details__set_private_details_impl(port, ptr, rust_vec_len, data_len)
         }
-        192 => {
+        193 => {
             wire__crate__api__transaction__set_tx_category_impl(port, ptr, rust_vec_len, data_len)
         }
-        193 => wire__crate__api__transaction__set_tx_price_impl(port, ptr, rust_vec_len, data_len),
-        194 => wire__crate__api__transaction__set_user_memo_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__pay__sign_transaction_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__pay__sign_transaction_with_progress_impl(
+        194 => wire__crate__api__transaction__set_tx_price_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__transaction__set_user_memo_impl(port, ptr, rust_vec_len, data_len),
+        196 => wire__crate__api__pay__sign_transaction_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__pay__sign_transaction_with_progress_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        197 => wire__crate__api__frost__signing_account_impl(port, ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__sync__synchronize_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__account__toggle_all_notes_impl(port, ptr, rust_vec_len, data_len),
-        202 => {
+        198 => wire__crate__api__frost__signing_account_impl(port, ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__sync__synchronize_impl(port, ptr, rust_vec_len, data_len),
+        201 => wire__crate__api__account__toggle_all_notes_impl(port, ptr, rust_vec_len, data_len),
+        203 => {
             wire__crate__api__account__tx_account_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        203 => wire__crate__api__account__tx_memo_default_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__account__tx_note_default_impl(port, ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__account__tx_output_default_impl(port, ptr, rust_vec_len, data_len),
-        206 => wire__crate__api__account__tx_spend_default_impl(port, ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__account__unlock_all_notes_impl(port, ptr, rust_vec_len, data_len),
-        209 => wire__crate__api__pay__unpack_transaction_impl(port, ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__account__update_account_impl(port, ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__contacts__update_contact_impl(port, ptr, rust_vec_len, data_len),
-        212 => wire__crate__api__transaction__update_historical_prices_impl(
+        204 => wire__crate__api__account__tx_memo_default_impl(port, ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__account__tx_note_default_impl(port, ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__account__tx_output_default_impl(port, ptr, rust_vec_len, data_len),
+        207 => wire__crate__api__account__tx_spend_default_impl(port, ptr, rust_vec_len, data_len),
+        209 => wire__crate__api__account__unlock_all_notes_impl(port, ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__pay__unpack_transaction_impl(port, ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__account__update_account_impl(port, ptr, rust_vec_len, data_len),
+        212 => wire__crate__api__contacts__update_contact_impl(port, ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__transaction__update_historical_prices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        213 => {
+        214 => {
             wire__crate__api__frost__upgrade_frost_account_impl(port, ptr, rust_vec_len, data_len)
         }
-        217 => {
+        218 => {
             wire__crate__api__voting__voting_clear_selection_impl(port, ptr, rust_vec_len, data_len)
         }
-        218 => {
+        219 => {
             wire__crate__api__voting__voting_load_selections_impl(port, ptr, rust_vec_len, data_len)
         }
-        219 => wire__crate__api__voting_drive__voting_prepare_round_impl(
+        220 => wire__crate__api__voting_drive__voting_prepare_round_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        220 => wire__crate__api__voting__voting_round_list_impl(port, ptr, rust_vec_len, data_len),
-        221 => wire__crate__api__voting_drive__voting_round_standing_impl(
+        221 => wire__crate__api__voting__voting_round_list_impl(port, ptr, rust_vec_len, data_len),
+        222 => wire__crate__api__voting_drive__voting_round_standing_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        222 => {
+        223 => {
             wire__crate__api__voting__voting_save_selection_impl(port, ptr, rust_vec_len, data_len)
         }
+        224 => wire__crate__api__voting_store__voting_store_check_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        225 => wire__crate__api__voting_store__voting_store_erase_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         _ => unreachable!(),
     }
 }
@@ -14800,24 +14993,25 @@ fn pde_ffi_dispatcher_sync_impl(
         1 => wire__crate__api__coin__Coin_coin_impl(ptr, rust_vec_len, data_len),
         3 => wire__crate__api__coin__Coin_new_impl(ptr, rust_vec_len, data_len),
         5 => wire__crate__api__coin__Coin_set_lwd_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__coin__Coin_set_proxy_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__coin__Coin_set_transport_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__mempool__Mempool_new_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__migrate__NoteMigration_new_impl(ptr, rust_vec_len, data_len),
-        20 => {
+        6 => wire__crate__api__coin__Coin_set_offline_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__coin__Coin_set_proxy_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__coin__Coin_set_transport_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__mempool__Mempool_new_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__migrate__NoteMigration_new_impl(ptr, rust_vec_len, data_len),
+        21 => {
             wire__crate__api__migrate__NoteMigration_update_height_impl(ptr, rust_vec_len, data_len)
         }
-        21 => wire__crate__api__frost__ProtocolDriver_cancel_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__frost__ProtocolDriver_new_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__voting_drive__VotingDrive_cancel_impl(ptr, rust_vec_len, data_len),
-        30 => {
+        22 => wire__crate__api__frost__ProtocolDriver_cancel_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__frost__ProtocolDriver_new_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__voting_drive__VotingDrive_cancel_impl(ptr, rust_vec_len, data_len),
+        31 => {
             wire__crate__api__voting_drive__VotingDrive_is_running_impl(ptr, rust_vec_len, data_len)
         }
-        31 => wire__crate__api__voting_drive__VotingDrive_new_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__voting_drive__VotingDrive_status_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__sapling__check_sapling_params_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__vault__dedupe_vault_log_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__contacts__export_contact_vcard_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__voting_drive__VotingDrive_new_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__voting_drive__VotingDrive_status_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__sapling__check_sapling_params_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__vault__dedupe_vault_log_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__contacts__export_contact_vcard_impl(ptr, rust_vec_len, data_len),
         77 => wire__crate__api__key__generate_seed_impl(ptr, rust_vec_len, data_len),
         94 => wire__crate__api__key__get_key_pools_impl(ptr, rust_vec_len, data_len),
         99 => wire__crate__api__raptor__get_qr_bytes_impl(ptr, rust_vec_len, data_len),
@@ -14843,23 +15037,24 @@ fn pde_ffi_dispatcher_sync_impl(
             data_len,
         ),
         170 => wire__crate__api__account__receivers_from_ua_impl(ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__sync__server_sees_post_quantum_impl(ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__init__set_expert_mode_impl(ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__init__set_log_stream_impl(ptr, rust_vec_len, data_len),
-        199 => wire__crate__api__pay__to_plan_impl(ptr, rust_vec_len, data_len),
-        201 => wire__crate__api__openalias__try_validate_zcash_address_impl(
+        183 => wire__crate__api__account__round_birth_height_impl(ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__sync__server_sees_post_quantum_impl(ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__init__set_expert_mode_impl(ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__init__set_log_stream_impl(ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__pay__to_plan_impl(ptr, rust_vec_len, data_len),
+        202 => wire__crate__api__openalias__try_validate_zcash_address_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        207 => wire__crate__api__account__ua_from_ufvk_impl(ptr, rust_vec_len, data_len),
-        214 => {
+        208 => wire__crate__api__account__ua_from_ufvk_impl(ptr, rust_vec_len, data_len),
+        215 => {
             wire__crate__api__address__validate_blockchain_address_impl(ptr, rust_vec_len, data_len)
         }
-        215 => {
+        216 => {
             wire__crate__api__openalias__validate_openalias_name_impl(ptr, rust_vec_len, data_len)
         }
-        216 => {
+        217 => {
             wire__crate__api__openalias__validate_zcash_address_impl(ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -15723,6 +15918,7 @@ impl flutter_rust_bridge::IntoDart for crate::details::MissingReason {
                 [1.into_dart(), error.into_into_dart().into_dart()].into_dart()
             }
             crate::details::MissingReason::PublicOnly => [2.into_dart()].into_dart(),
+            crate::details::MissingReason::RecipientPublicOnly => [3.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -16417,8 +16613,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::sync::SyncEvent {
                 time.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::sync::SyncEvent::Transparent => [1.into_dart()].into_dart(),
             crate::api::sync::SyncEvent::Finished { outcome } => {
-                [1.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
+                [2.into_dart(), outcome.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -16863,6 +17060,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::voting::VotingSelection>
     for crate::api::voting::VotingSelection
 {
     fn into_into_dart(self) -> crate::api::voting::VotingSelection {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::voting_store::VotingStoreProblem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.in_use.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::voting_store::VotingStoreProblem
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::voting_store::VotingStoreProblem>
+    for crate::api::voting_store::VotingStoreProblem
+{
+    fn into_into_dart(self) -> crate::api::voting_store::VotingStoreProblem {
         self
     }
 }
@@ -18011,6 +18229,9 @@ impl SseEncode for crate::details::MissingReason {
             crate::details::MissingReason::PublicOnly => {
                 <i32>::sse_encode(2, serializer);
             }
+            crate::details::MissingReason::RecipientPublicOnly => {
+                <i32>::sse_encode(3, serializer);
+            }
             _ => {
                 unimplemented!("");
             }
@@ -18181,6 +18402,16 @@ impl SseEncode for Option<crate::api::voting_drive::VotingDriveStatus> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::voting_drive::VotingDriveStatus>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::voting_store::VotingStoreProblem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::voting_store::VotingStoreProblem>::sse_encode(value, serializer);
         }
     }
 }
@@ -18625,8 +18856,11 @@ impl SseEncode for crate::api::sync::SyncEvent {
                 <u32>::sse_encode(height, serializer);
                 <u32>::sse_encode(time, serializer);
             }
-            crate::api::sync::SyncEvent::Finished { outcome } => {
+            crate::api::sync::SyncEvent::Transparent => {
                 <i32>::sse_encode(1, serializer);
+            }
+            crate::api::sync::SyncEvent::Finished { outcome } => {
+                <i32>::sse_encode(2, serializer);
                 <crate::api::sync::SyncOutcome>::sse_encode(outcome, serializer);
             }
             _ => {
@@ -18931,6 +19165,14 @@ impl SseEncode for crate::api::voting::VotingSelection {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.proposal_id, serializer);
         <crate::api::voting::Decision>::sse_encode(self.decision, serializer);
+    }
+}
+
+impl SseEncode for crate::api::voting_store::VotingStoreProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.in_use, serializer);
+        <String>::sse_encode(self.message, serializer);
     }
 }
 

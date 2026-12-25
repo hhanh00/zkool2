@@ -281,6 +281,8 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
                               name: "birth",
                               decoration: const InputDecoration(
                                 labelText: "Birth Height",
+                                helperText: birthHeightHelper,
+                                helperMaxLines: 2,
                                 prefixIcon: Icon(Icons.height),
                               ),
                               keyboardType: TextInputType.number,
@@ -531,7 +533,9 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
         if (!confirmed) return;
       }
 
-      final bh = birth != null ? int.parse(birth) : defaultBirth!;
+      // Rounded here too, not only in newAccount: the block time request
+      // below would tell the server the exact height (#1787).
+      final bh = roundBirthHeight(height: birth != null ? int.parse(birth) : defaultBirth!);
       AwesomeDialog? dialog;
       try {
         String message = "Please wait while we create the account";

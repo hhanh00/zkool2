@@ -8,11 +8,9 @@ use anyhow::{ensure, Context, Result};
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 
-fn transport(c: &Coin) -> crate::near_intents::Transport {
-    crate::near_intents::Transport {
-        mode: c.transport,
-        proxy: c.proxy.clone(),
-    }
+/// The route of every 1Click request: the wallet's, with a 30 s timeout.
+fn route(c: &Coin) -> Result<crate::net::http::Route> {
+    c.route(std::time::Duration::from_secs(30))
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -52,7 +50,10 @@ pub async fn near_intents_delete_closed_swap(id_swap: i64, account: u32, c: &Coi
 
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn near_intents_assets(c: &Coin) -> Result<Vec<SwapAsset>> {
-    crate::near_intents::assets(&transport(c)).await.context("Cannot list the swap assets")
+    with_context("Cannot list the swap assets", async {
+        crate::near_intents::assets(&route(c)?).await
+    })
+    .await
 }
 
 #[cfg_attr(feature = "flutter", frb)]
@@ -63,7 +64,7 @@ pub async fn near_intents_quote(request: SwapRequest, c: &Coin) -> Result<SwapQu
             c.network().network_type() == NetworkType::Main,
             "1Click requires Zcash mainnet"
         );
-        crate::near_intents::quote(request, &transport(c)).await
+        crate::near_intents::quote(request, &route(c)?).await
     })
     .await
 }
@@ -233,7 +234,10 @@ pub async fn near_intents_status(
     deposit_memo: Option<String>,
     c: &Coin,
 ) -> Result<SwapStatus> {
-    crate::near_intents::status(&deposit_address, deposit_memo.as_deref(), &transport(c)).await.context("Cannot get the swap status")
+    with_context("Cannot get the swap status", async {
+        crate::near_intents::status(&deposit_address, deposit_memo.as_deref(), &route(c)?).await
+    })
+    .await
 }
 
 /// Refresh a saved swap owned by the account. Provider failures leave
@@ -250,7 +254,7 @@ pub async fn near_intents_refresh_swap_status(
             crate::near_intents::swap_status_snapshot(&mut connection, id_swap, account).await?
         };
         // Release the database connection before contacting the provider.
-        let current = crate::near_intents::status(&address, memo.as_deref(), &transport(c)).await?;
+        let current = crate::near_intents::status(&address, memo.as_deref(), &route(c)?).await?;
         let mut connection = c.get_connection().await?;
         crate::near_intents::persist_swap_status(
             &mut connection,
@@ -273,7 +277,10 @@ pub async fn near_intents_submit_deposit(
     tx_hash: String,
     c: &Coin,
 ) -> Result<()> {
-    crate::near_intents::submit_deposit(&deposit_address, &tx_hash, &transport(c)).await.context("Cannot submit the swap deposit")
+    with_context("Cannot submit the swap deposit", async {
+        crate::near_intents::submit_deposit(&deposit_address, &tx_hash, &route(c)?).await
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -396,5 +403,16 @@ mod tests {
         assert!(stamp_deposit_submitted(&mut db, 2, 1, &hash_b).await?);
         assert!(stamped(&mut db, 2).await?);
         Ok(())
+    }
+
+    /// The proxy transport without a proxy is refused, as before swaps
+    /// used the wallet's route, rather than sent directly.
+    #[test]
+    fn swaps_refuse_the_proxy_transport_without_a_proxy() {
+        let c = Coin::new(None).set_transport(3).unwrap();
+        let error = route(&c).err().unwrap();
+        assert!(error.to_string().contains("External proxy is not configured"));
+        let c = c.set_proxy("socks5h://127.0.0.1:9050".to_owned()).unwrap();
+        assert!(matches!(route(&c).unwrap(), crate::net::http::Route::Direct(_)));
     }
 }

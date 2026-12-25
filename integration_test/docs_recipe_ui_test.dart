@@ -374,9 +374,11 @@ void main() {
       final dataPath = find.textContaining("/Documents/");
       List<Annot> noPath() => shots.blank(dataPath);
       await shots.take("recipe/images/17.database", annots: () => [shots.box(find.byTooltip("Database Manager")), ...noPath()]);
+      await tester.tap(find.text("Custom"));
+      await pumpUntil(tester, () => find.text("Proxy").evaluate().isNotEmpty, timeout: shortTimeout, what: "the transport selector");
       await tester.ensureVisible(find.text("Proxy"));
       await tester.pump();
-      await shots.take("recipe/images/19.tor", annots: () => [shots.boxAround([find.text("Direct"), find.text("Proxy")]), ...noPath()]);
+      await shots.take("recipe/images/19.tor", annots: () => [shots.boxAround([find.text("Direct").last, find.text("Proxy")]), ...noPath()]);
       await tester.ensureVisible(fieldNamed("autosync").first);
       await tester.pump();
       await shots.take("recipe/images/11.autosync", annots: () => [shots.box(fieldNamed("autosync")), ...noPath()]);

@@ -32,7 +32,7 @@ use crate::{
     ledger::{HwKind, LedgerHandle},
     pay::{
         error::Error,
-        plan::{get_orchard_pk, get_sapling_prover, IRONWOOD_PK},
+        plan::{get_orchard_pk, get_sapling_prover, has_sapling, IRONWOOD_PK},
     },
     transparent_keys::{PqKeys, PQ_SCOPE},
     Sink,
@@ -283,12 +283,15 @@ async fn sign_transaction(
     span.in_scope(|| {
         info!("Adding ZK proofs");
     });
-    let sapling_prover = get_sapling_prover().await?;
-
-    let pczt = Prover::new(pczt)
-        .map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?
-        .create_sapling_proofs(UnwrapErr(SysRng), sapling_prover, sapling_prover)
-        .map_err(|error| anyhow!("failed to create Sapling proofs: {error:?}"))?
+    let with_sapling = has_sapling(&pczt);
+    let mut prover = Prover::new(pczt).map_err(|e| anyhow::anyhow!("invalid PCZT: {e:?}"))?;
+    if with_sapling {
+        let sapling_prover = get_sapling_prover().await?;
+        prover = prover
+            .create_sapling_proofs(UnwrapErr(SysRng), sapling_prover, sapling_prover)
+            .map_err(|error| anyhow!("failed to create Sapling proofs: {error:?}"))?;
+    }
+    let pczt = prover
         .create_orchard_proof(UnwrapErr(SysRng), orchard_pk)
         .map_err(|error| anyhow!("failed to create Orchard proof: {error:?}"))?
         .create_ironwood_proof(UnwrapErr(SysRng), &IRONWOOD_PK)

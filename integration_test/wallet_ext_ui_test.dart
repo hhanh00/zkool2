@@ -91,7 +91,6 @@ void main() {
     await prefs.setString("coingecko", "");
     // The settings phase puts these back through the UI; a run that dies
     // halfway must not leave the developer's app with the test values.
-    final savedTransport = await prefs.getInt("transport");
     final savedDarkMode = await prefs.getBool("dark_mode");
     final savedPalette = await prefs.getString("palette_name");
     // The database manager points the app at the test database.
@@ -205,16 +204,13 @@ void main() {
       expect(fieldValue(tester, "lwd"), original.lwd, reason: "leaving the picker keeps the server");
 
       step("proxy transport enables the proxy field");
+      await _showCustomConnection(tester);
       expect(_proxyEnabled(tester), original.transport == 3);
       await _selectTransport(tester, "Proxy", proxyEnabled: true);
       await _enterField(tester, "proxy", _proxy);
       await _enterField(tester, "voting_config_url", _votingUrl);
 
-      step("cancel sync zeroes the autosync interval");
-      await tapTooltip(tester, "This will cancel the current sync and disable AutoSync");
-      await answerDialog(tester, "Do you want to cancel the current sync? AutoSync will be disabled too", "Ok");
-      expect(fieldValue(tester, "autosync"), "0");
-
+      await _enterField(tester, "autosync", changed.syncInterval);
       await _tapSwitch(tester, switchNamed("offline"));
       await _tapSwitch(tester, switchNamed("fx"));
       await _enterField(tester, "coingecko", _coingeckoKey);
@@ -251,6 +247,7 @@ void main() {
       step("put the settings back");
       await openMenuItem(tester, "Settings");
       await _waitForSettings(tester);
+      await _showCustomConnection(tester);
       await _selectTransport(tester, _transportLabels[original.transport]!, proxyEnabled: original.transport == 3);
       await _enterField(tester, "proxy", original.proxy);
       await _enterField(tester, "voting_config_url", original.votingConfigUrl);
@@ -791,7 +788,6 @@ void main() {
     } finally {
       await savedPrefs.restore(prefs);
       await _restorePref(prefs, "coingecko", savedApiKey);
-      await _restorePref(prefs, "transport", savedTransport);
       await _restorePref(prefs, "dark_mode", savedDarkMode);
       await _restorePref(prefs, "palette_name", savedPalette);
       if (!restarting) {
@@ -945,6 +941,17 @@ Future<void> _back(WidgetTester tester) async {
   await pumpFor(tester, const Duration(seconds: 1));
 }
 
+/// Shows the transport and proxy controls, hidden while the settings are
+/// those of Private or Direct.
+Future<void> _showCustomConnection(WidgetTester tester) async {
+  final custom = find.text("Custom");
+  await tester.ensureVisible(custom);
+  await tester.pump();
+  await tester.tap(custom);
+  await pumpUntil(tester, () => fieldNamed("proxy").evaluate().isNotEmpty,
+      timeout: shortTimeout, what: "the connection controls",);
+}
+
 bool _proxyEnabled(WidgetTester tester) => tester.widget<FormBuilderTextField>(fieldNamed("proxy")).enabled;
 
 /// Picks [label] on the transport selector and waits for the proxy field
@@ -952,7 +959,8 @@ bool _proxyEnabled(WidgetTester tester) => tester.widget<FormBuilderTextField>(f
 /// take the first one. The texts on screen are logged when it does.
 Future<void> _selectTransport(WidgetTester tester, String label, {required bool proxyEnabled}) async {
   for (var attempt = 1; attempt <= 5; attempt++) {
-    final segment = find.text(label);
+    // "Direct" is also a preset, above.
+    final segment = find.descendant(of: find.byKey(const ValueKey("custom_connection")), matching: find.text(label));
     await tester.ensureVisible(segment);
     await tester.pump();
     await tester.tap(segment, warnIfMissed: false);
@@ -1074,14 +1082,14 @@ Future<void> _expectSettingsSaved(
         proxy: await getProp(key: "proxy", c: coinContext.coin),
         syncInterval: await getProp(key: "sync_interval", c: coinContext.coin),
         qrDelay: await getProp(key: "qr_delay", c: coinContext.coin),
+        transport: await getProp(key: "transport", c: coinContext.coin),
         offline: await prefs.getBool("offline"),
-        transport: await prefs.getInt("transport"),
         coingecko: await prefs.getString("coingecko"),
       )))!;
   expect(stored.proxy, expected.proxy, reason: "proxy prop");
   expect(stored.syncInterval, expected.syncInterval, reason: "sync_interval prop");
   expect(stored.qrDelay, expected.qrSettings.delay.toString(), reason: "qr_delay prop");
   expect(stored.offline, expected.offline, reason: "offline pref");
-  expect(stored.transport, expected.transport, reason: "transport pref");
+  expect(stored.transport, expected.transport.toString(), reason: "transport prop");
   expect(stored.coingecko, expected.coingecko, reason: "coingecko pref");
 }

@@ -582,6 +582,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                             transactions: _filterTx(account.transactions),
                             currency: currency,
                             onTap: (id) => gotoTransaction(context, widget.account, id),
+                            marker: (id) => MissingDetailsMarker(account: widget.account, idTx: id),
                             onMemoChanged: (txid, newMemo) async {
                               await setUserMemo(
                                 txid: txid,
@@ -915,7 +916,12 @@ class AccountEditPageState extends ConsumerState<AccountEditPage> with RouteAwar
                           : null,
                   builder: (field) => TextField(
                     controller: _birthController,
-                    decoration: InputDecoration(labelText: 'Birth Height', errorText: field.errorText),
+                    decoration: InputDecoration(
+                      labelText: 'Birth Height',
+                      helperText: birthHeightHelper,
+                      helperMaxLines: 2,
+                      errorText: field.errorText,
+                    ),
                     keyboardType: TextInputType.number,
                     readOnly: account == null,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -980,11 +986,20 @@ class AccountEditPageState extends ConsumerState<AccountEditPage> with RouteAwar
         );
   }
 
+  /// The birth height a save would store. A typed height is rounded as
+  /// [updateAccount] does, so one that rounds to the stored height is not a
+  /// change and resets nothing (#1787).
+  int? _savedBirth(int? typed) {
+    final stored = _initialValues["birth"] as int?;
+    if (typed == null || typed == stored || typed > 0xffffffff) return typed;
+    return roundBirthHeight(height: typed);
+  }
+
   Set<String> get _changedFields {
     final fields = formKey.currentState?.fields;
     if (fields == null) return {};
     return fields.entries.where((entry) {
-      final value = entry.value.value;
+      final value = entry.key == "birth" ? _savedBirth(entry.value.value as int?) : entry.value.value;
       final initial = _initialValues[entry.key];
       return value is Uint8List || initial is Uint8List
           ? !listEquals(value as Uint8List?, initial as Uint8List?)
@@ -1027,7 +1042,7 @@ class AccountEditPageState extends ConsumerState<AccountEditPage> with RouteAwar
         final folderId = values["folder"] as int?;
         final a = saved.copyWith(
           name: accounts.length == 1 ? values["name"] as String : saved.name,
-          birth: accounts.length == 1 ? values["birth"] as int : saved.birth,
+          birth: accounts.length == 1 ? _savedBirth(values["birth"] as int)! : saved.birth,
           icon: accounts.length == 1 ? values["icon"] as Uint8List? : saved.icon,
           enabled: values["enabled"] as bool? ?? saved.enabled,
           hidden: values["hidden"] as bool? ?? saved.hidden,
@@ -1266,6 +1281,7 @@ Widget showTxHistory(BuildContext context, int account, List<Tx> transactions) {
         zsaValue: tx.zsaValue != 0 ? BigInt.from(tx.zsaValue) : null,
         zsaLabel: tx.zsaValue != 0 ? tx.assetDisplay : null,
         contactName: tx.contactName,
+        marker: MissingDetailsMarker(account: account, idTx: tx.id),
       );
       return Column(children: [
         SizedBox(height: 64, child: tile),

@@ -123,11 +123,8 @@ pub async fn create_db(db_filepath: &str, password: Option<String>, coin: u8) ->
 /// Deletes a wallet database and every file that belongs to it.
 ///
 /// The wallet file must exist; everything beside it is optional. The voting
-/// sidecar is one of those files, and leaving it behind would strand voting
-/// state that a wallet later recreated under the same name would inherit. The
-/// wallet itself runs in rollback-journal mode and never has WAL companions;
-/// the sidecar runs in WAL mode, so its `-wal`/`-shm` files exist after an
-/// unclean shutdown and are removed with it.
+/// store is part of it, and leaving it behind would strand voting state that
+/// a wallet later recreated under the same name could not open.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn delete_db(db_filepath: &str, c: &Coin) -> Result<()> {
     with_context("Cannot delete the wallet", async {
@@ -146,11 +143,11 @@ pub async fn delete_db(db_filepath: &str, c: &Coin) -> Result<()> {
 
 /// Replaces a wallet database with `data`, the bytes of a saved database.
 ///
-/// The voting sidecar describes the wallet it was created beside, so it goes
-/// with the old contents: keeping it would pair the restored wallet with
-/// ballots and share records that are not its own. The bytes land in a
-/// temporary file next to the wallet and are renamed over it, so a failed
-/// write leaves the old wallet in place rather than a truncated one.
+/// The voting store describes the wallet it was created beside, so it goes
+/// with the old contents: the restored wallet does not have its key. The
+/// bytes land in a temporary file next to the wallet and are renamed over it,
+/// so a failed write leaves the old wallet in place rather than a truncated
+/// one.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn restore_db(db_filepath: &str, data: Vec<u8>, c: &Coin) -> Result<()> {
     with_context("Cannot restore the wallet", async {
@@ -171,24 +168,20 @@ pub async fn restore_db(db_filepath: &str, data: Vec<u8>, c: &Coin) -> Result<()
 }
 
 /// Removes the files that belong to a wallet besides the wallet itself: the
-/// voting sidecar and its WAL companions. Missing files are fine.
+/// voting store and the Transparent PIR store, which are both keyed by the
+/// wallet's contents. Missing files are fine.
 fn remove_companions(wallet: &std::path::Path) {
-    let sidecar = crate::voting::sidecar::voting_db_path(wallet);
-    let _ = fs::remove_file(&sidecar);
-    for suffix in ["-wal", "-shm"] {
-        let mut companion = sidecar.as_os_str().to_os_string();
-        companion.push(suffix);
-        let _ = fs::remove_file(std::path::PathBuf::from(companion));
-    }
+    let _ = crate::net::transparent_pir::remove_store(wallet);
+    let _ = crate::voting::store::remove(wallet);
 }
 
 /// Renames a wallet database and every file that belongs to it.
 ///
 /// Refuses an existing destination: `fs::rename` overwrites silently, and the
-/// destination here is another wallet. The voting sidecar moves with the
-/// wallet so its state stays attached to the wallet it describes, and the WAL
-/// companions move too -- one left behind holds commits the renamed database
-/// would no longer see.
+/// destination here is another wallet. The voting store and the Transparent
+/// PIR store move with the wallet, which has their keys, and so do the WAL
+/// companions -- one left behind holds commits the renamed database would no
+/// longer see.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn rename_db(db_filepath: &str, new_db_filepath: &str, c: &Coin) -> Result<()> {
     with_context("Cannot rename the wallet", async {
@@ -200,24 +193,15 @@ pub async fn rename_db(db_filepath: &str, new_db_filepath: &str, c: &Coin) -> Re
 
         fs::rename(old, new)?;
 
-        let old_sidecar = crate::voting::sidecar::voting_db_path(old);
-        let new_sidecar = crate::voting::sidecar::voting_db_path(new);
-        if old_sidecar.exists() {
-            fs::rename(&old_sidecar, &new_sidecar)?;
-        }
-        for (from, to) in [
-            (old.to_path_buf(), new.to_path_buf()),
-            (old_sidecar, new_sidecar),
-        ] {
-            for suffix in ["-wal", "-shm"] {
-                let mut from_companion = from.clone().into_os_string();
-                from_companion.push(suffix);
-                let from_companion = std::path::PathBuf::from(from_companion);
-                if from_companion.exists() {
-                    let mut to_companion = to.clone().into_os_string();
-                    to_companion.push(suffix);
-                    let _ = fs::rename(from_companion, std::path::PathBuf::from(to_companion));
-                }
+        crate::net::transparent_pir::rename_store(old, new)?;
+        crate::voting::store::rename(old, new)?;
+        for suffix in ["-wal", "-shm"] {
+            let mut from = old.as_os_str().to_owned();
+            from.push(suffix);
+            let mut to = new.as_os_str().to_owned();
+            to.push(suffix);
+            if std::path::Path::new(&from).exists() {
+                let _ = fs::rename(from, to);
             }
         }
 
@@ -253,7 +237,8 @@ pub async fn list_db_names(dir: &str) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_db, remove_companions, restore_db};
+    use super::{create_db, delete_db, remove_companions, rename_db, restore_db};
+    use crate::net::transparent_pir::store_dir;
     use crate::api::coin::Coin;
 
     /// A fresh directory under the system temp dir, removed on drop.
@@ -320,12 +305,16 @@ mod tests {
         let scratch = Scratch::new("restore");
         let wallet = scratch.0.join("wallet.db");
         std::fs::write(&wallet, b"old wallet").unwrap();
-        let sidecar = crate::voting::sidecar::voting_db_path(&wallet);
-        std::fs::write(&sidecar, b"old sidecar").unwrap();
-        let mut sidecar_wal = sidecar.as_os_str().to_os_string();
-        sidecar_wal.push("-wal");
-        let sidecar_wal = std::path::PathBuf::from(sidecar_wal);
-        std::fs::write(&sidecar_wal, b"frames").unwrap();
+        // The voting data of this version, and of an older one.
+        let votes = crate::voting::store::store_path(&wallet);
+        std::fs::create_dir_all(votes.parent().unwrap()).unwrap();
+        std::fs::write(&votes, b"old votes").unwrap();
+        for name in ["wallet.db.voting", "wallet.db.voting-wal"] {
+            std::fs::write(scratch.0.join(name), b"old votes").unwrap();
+        }
+        // Keyed by the old contents: the restored wallet could not open it.
+        std::fs::create_dir_all(store_dir(&wallet)).unwrap();
+        std::fs::write(store_dir(&wallet).join("store.db"), b"old store").unwrap();
 
         let coin = Coin::new(None);
         restore_db(wallet.to_str().unwrap(), b"new wallet".to_vec(), &coin)
@@ -333,13 +322,40 @@ mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read(&wallet).unwrap(), b"new wallet");
-        assert!(!sidecar.exists());
-        assert!(!sidecar_wal.exists());
         let leftovers: Vec<_> = std::fs::read_dir(&scratch.0)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, vec![std::ffi::OsString::from("wallet.db")]);
+    }
+
+    /// The Transparent PIR store and the voting data move with a renamed
+    /// wallet and go with a deleted one.
+    #[tokio::test]
+    async fn the_stores_follow_their_wallet() {
+        let scratch = Scratch::new("pir-store");
+        let (old, new) = (scratch.0.join("old.db"), scratch.0.join("new.db"));
+        std::fs::write(&old, b"wallet").unwrap();
+        std::fs::create_dir_all(store_dir(&old)).unwrap();
+        std::fs::write(store_dir(&old).join("store.db"), b"store").unwrap();
+        let votes = crate::voting::store::store_path;
+        std::fs::create_dir_all(votes(&old).parent().unwrap()).unwrap();
+        std::fs::write(votes(&old), b"votes").unwrap();
+        std::fs::write(scratch.0.join("old.db.voting"), b"plain votes").unwrap();
+        let coin = Coin::new(None);
+
+        rename_db(old.to_str().unwrap(), new.to_str().unwrap(), &coin)
+            .await
+            .unwrap();
+        assert!(!store_dir(&old).exists());
+        assert_eq!(std::fs::read(store_dir(&new).join("store.db")).unwrap(), b"store");
+        assert_eq!(std::fs::read(votes(&new)).unwrap(), b"votes");
+        assert_eq!(std::fs::read(scratch.0.join("new.db.voting")).unwrap(), b"plain votes");
+        assert!(!votes(&old).exists() && !scratch.0.join("old.db.voting").exists());
+
+        delete_db(new.to_str().unwrap(), &coin).await.unwrap();
+        let leftovers = std::fs::read_dir(&scratch.0).unwrap().count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]

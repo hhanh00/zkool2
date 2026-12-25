@@ -50,6 +50,10 @@ pub struct DecryptedTx {
     /// Set when a private lookup left a part of the transaction unknown: why.
     /// What it found is stored, and the details stay missing.
     pub incomplete: Option<PirData>,
+    /// The hash and time of its block, fetched with it when the transaction
+    /// had no time: one found through Transparent PIR outside a scanned
+    /// range.
+    pub block: Option<(Vec<u8>, u32)>,
 }
 
 /// An output the account sent, recovered through its outgoing key, or a
@@ -448,6 +452,7 @@ pub async fn decrypt_tx(
         outputs,
         memos,
         incomplete: None,
+        block: None,
     })
 }
 
@@ -500,6 +505,15 @@ pub async fn apply_tx_details(
         return Ok(false);
     };
     let mut db_tx = connection.begin().await?;
+    if let Some((hash, time)) = &tx.block {
+        let header = crate::sync::BlockHeader {
+            height: tx.height,
+            hash: hash.clone(),
+            time: *time,
+        };
+        chain_log::set_block_time(&mut db_tx, account, tx.height, *time, true).await?;
+        chain_log::record_relevant_header(&mut db_tx, account, &header).await?;
+    }
 
     let mut output_ids = HashMap::new();
     for output in &tx.outputs {
@@ -553,9 +567,12 @@ pub async fn apply_tx_details(
 
     if let Some(reason) = &tx.incomplete {
         // Not an output the wallet knows of: a mark on the transaction,
-        // where a transparent one would be.
+        // where a transparent one would be, past those the details gave.
         let reason = reason.to_bytes().context("marking a transaction")?;
-        chain_log::record_pending_output(&mut db_tx, account, id_tx, tx.height, 0, 0, &reason)
+        let vout = (0..)
+            .find(|vout| !tx.outputs.iter().any(|o| o.pool == 0 && o.vout == *vout))
+            .unwrap_or_default();
+        chain_log::record_pending_output(&mut db_tx, account, id_tx, tx.height, 0, vout, &reason)
             .await?;
     } else {
         chain_log::clear_pending_outputs(&mut db_tx, id_tx).await?;
@@ -584,7 +601,9 @@ pub async fn apply_summaries(connection: &mut Held<'_>, account: u32) -> Result<
     Ok(())
 }
 
-async fn store_summary(
+/// Store the summary of transaction `id_tx` from its notes and spends, and
+/// whether its details are done.
+pub(crate) async fn store_summary(
     connection: &mut SqliteConnection,
     id_tx: u32,
     details: bool,
@@ -657,6 +676,41 @@ mod tests {
         );
     }
 
+    /// Details fetched with their block give a transaction without a time
+    /// its time and its header (#1788).
+    #[tokio::test]
+    async fn details_fetched_with_their_block_give_its_time() -> Result<()> {
+        use crate::sync::chain_log::{record_transaction, TransactionRow};
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        crate::db::create_schema(&mut db).await?;
+        let id_tx = record_transaction(&mut db, 1, &TransactionRow::chain(&[7], 100, 0))
+            .await?
+            .unwrap();
+        let tx = DecryptedTx {
+            txid: vec![7],
+            height: 100,
+            fee: 1_000,
+            incomplete: None,
+            block: Some((vec![9; 32], 1_234)),
+            outputs: vec![],
+            memos: vec![],
+        };
+        let session = crate::sync::session::SyncSession::new();
+        let run = session.try_begin().unwrap();
+        assert!(apply_tx_details(&mut run.held(&mut db), 1, &tx).await?);
+        let time: u32 = sqlx::query_scalar("SELECT time FROM transactions WHERE id_tx = ?")
+            .bind(id_tx)
+            .fetch_one(&mut db)
+            .await?;
+        assert_eq!(time, 1_234);
+        let header: (Vec<u8>, u32) =
+            sqlx::query_as("SELECT hash, time FROM headers WHERE account = 1 AND height = 100")
+                .fetch_one(&mut db)
+                .await?;
+        assert_eq!(header, (vec![9; 32], 1_234));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn details_are_stored_against_the_transaction_as_found_or_dropped() -> Result<()> {
         use crate::sync::chain_log::{record_transaction, TransactionRow};
@@ -670,6 +724,7 @@ mod tests {
             height: 100,
             fee: 1_000,
             incomplete: None,
+            block: None,
             outputs: vec![DecryptedOutput {
                 pool: 2,
                 vout: 0,

@@ -1,6 +1,6 @@
 //! FRB API for authenticated voting configuration and the round list.
 
-use std::{collections::HashMap, collections::HashSet, path::PathBuf};
+use std::{collections::HashMap, collections::HashSet};
 
 use anyhow::{anyhow, ensure, Result};
 #[cfg(feature = "flutter")]
@@ -154,7 +154,7 @@ pub async fn voting_round_list(account: u32, c: &Coin) -> Result<Vec<VotingRound
             .collect();
 
         let sidecar =
-            voting::sidecar::VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?)
+            voting::sidecar::VotingSidecar::open(c, wallet_id(account, c).await?)
                 .await?;
         let local: HashMap<_, _> = voting::summary::load_local_summaries(&sidecar, &inputs)
             .await?
@@ -266,7 +266,7 @@ pub async fn voting_load_selections(
     c: &Coin,
 ) -> Result<Vec<VotingSelection>> {
     with_context("Cannot load the vote selections", async {
-        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        let sidecar = VotingSidecar::open(c, wallet_id(account, c).await?).await?;
         let round_id = round_id.to_owned();
         sidecar
             .run(move |db| {
@@ -295,7 +295,7 @@ pub async fn voting_save_selection(
     c: &Coin,
 ) -> Result<()> {
     with_context("Cannot save the vote selection", async {
-        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        let sidecar = VotingSidecar::open(c, wallet_id(account, c).await?).await?;
         ensure_ballot_round(&sidecar, round_id, c).await?;
         let network = voting_network(c)?;
         let round_id = round_id.to_owned();
@@ -343,7 +343,7 @@ pub async fn voting_clear_selection(
     c: &Coin,
 ) -> Result<()> {
     with_context("Cannot clear the vote selection", async {
-        let sidecar = VotingSidecar::open(PathBuf::from(&c.db_filepath), wallet_id(account, c).await?).await?;
+        let sidecar = VotingSidecar::open(c, wallet_id(account, c).await?).await?;
         let round_id = round_id.to_owned();
         sidecar
             .run(move |db| db.clear_ballot_intent(&round_id, proposal_id))

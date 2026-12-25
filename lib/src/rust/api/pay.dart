@@ -49,9 +49,6 @@ Stream<SigningEvent> signTransactionWithProgress(
     RustLib.instance.api.crateApiPaySignTransactionWithProgress(
         package: package, account: account, c: c);
 
-Future<Uint8List> extractTransaction({required PcztPackage package}) =>
-    RustLib.instance.api.crateApiPayExtractTransaction(package: package);
-
 /// Serialize a PCZT for transport between participants.
 Future<Uint8List> packTransaction({required PcztPackage pczt}) =>
     RustLib.instance.api.crateApiPayPackTransaction(pczt: pczt);

@@ -59,11 +59,12 @@ void main() {
     await expectLater(notifier.save(draft), throwsA(isA<Exception>()));
 
     expect(api.written['lwd'], 'https://new.example', reason: 'writes before the failure landed');
+    expect(api.written['transport'], '3', reason: 'writes before the failure landed');
     expect(api.written.containsKey('currency'), isFalse, reason: 'writes after the failure did not run');
 
     notifier.reload();
     final reloaded = await container.read(appSettingsProvider.future);
-    expect(reloaded.transport, 3, reason: 'the transport preference was written before the failure');
+    expect(reloaded.transport, 0, reason: 'with no database open the loader falls back to the default');
     expect(reloaded.lwd, 'https://zec.rocks', reason: 'with no database open the loader falls back to the default');
   });
 }

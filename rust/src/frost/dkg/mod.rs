@@ -682,7 +682,7 @@ pub async fn set_dkg_params(
 ) -> Result<()> {
     check_dkg_params(id, n, t)?;
     let height = client.latest_height().await?;
-    let birth_height = height.saturating_sub(10000) + 1;
+    let birth_height = crate::account::round_birth_height(height.saturating_sub(10000) + 1);
     tracing::info!("birth_height {birth_height}");
 
     // The check and both rows under one immediate transaction, as
@@ -908,6 +908,8 @@ mod guard_tests {
         sqlx::query("DROP TRIGGER refuse_selector").execute(&mut db).await.unwrap();
         setup(&mut db, &mut client).await.unwrap();
         assert_eq!(setup_rows(&mut db).await, (1, true));
+        // 10,000 blocks below the tip, rounded down (#1787).
+        assert_eq!(get_dkg_params(&mut db, 1).await.unwrap().birth_height, 10_000);
 
         let m = setup(&mut db, &mut client).await.unwrap_err().to_string();
         assert!(m.contains("DKG is in progress"), "{m}");
