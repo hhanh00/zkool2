@@ -34,6 +34,7 @@ use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
 
 use crate::{
+    account::round_birth_height,
     api::coin::Network,
     db::{init_account_orchard, store_account_metadata, store_account_orchard_vk},
     frost::{
@@ -231,7 +232,7 @@ pub async fn restore_backup(
         .activation_height(NetworkUpgrade::Nu5)
         .context("Orchard is not active on this network")?
         .into();
-    let birth = birth.unwrap_or(activation).max(activation);
+    let birth = birth.map_or(activation, round_birth_height).max(activation);
 
     let mut tx = connection.begin().await?;
     let mut restored = Vec::with_capacity(wanted.len());
@@ -466,7 +467,8 @@ mod tests {
 
     /// Both generations from one string and one key, either key: the
     /// legacy account first under the given name, the ZIP 2005 one named
-    /// as an upgrade would name it, both at the requested birth height.
+    /// as an upgrade would name it, both at the requested birth height,
+    /// rounded down.
     #[tokio::test]
     async fn restore_can_create_both_generations_from_either_key() {
         let network = Network::Main;
@@ -486,7 +488,7 @@ mod tests {
                 &b,
                 &ufvk_of(key),
                 &[DKG_VERSION_2, DKG_VERSION_0, 1],
-                Some(2_500_000),
+                Some(2_500_750),
             )
             .await
             .unwrap();

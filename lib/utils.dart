@@ -55,6 +55,9 @@ final invertSeparator = NumberFormat.decimalPattern(locale).symbols.DECIMAL_SEP 
 
 final int zatsPerZec = 100000000;
 
+/// Under every birth height field; the rule is Rust's round_birth_height.
+const birthHeightHelper = "Rounded down to a multiple of 1,000, so the server doesn't learn the exact height";
+
 /// Formats raw zatoshi voting power as e.g. `12.5 ZEC` (up to 4 decimals).
 String formatVotingPower(BigInt zatoshi) {
   final zec = zatoshi.toDouble() / zatsPerZec;

@@ -943,16 +943,25 @@ mod input_tests {
     #[tokio::test]
     async fn an_edit_with_a_negative_birth_leaves_the_stored_birth_alone() {
         let context = context().await;
-        let created = mutate(&context, &create(0, 10)).await.unwrap();
+        let created = mutate(&context, &create(0, 1)).await.unwrap();
         let id = created["createAccount"].as_i64().unwrap();
-        assert_eq!(accounts(&context).await, vec![(id as u32, 10)]);
+        assert_eq!(accounts(&context).await, vec![(id as u32, 1)]);
 
         let edit = |birth: i32| format!("editAccount(idAccount: {id}, updateAccount: {{ birth: {birth} }})");
         assert_eq!(mutate(&context, &edit(-1)).await.unwrap_err(), "Invalid birth");
-        assert_eq!(accounts(&context).await, vec![(id as u32, 10)]);
+        assert_eq!(accounts(&context).await, vec![(id as u32, 1)]);
 
-        assert_eq!(mutate(&context, &edit(20)).await.unwrap()["editAccount"], true);
-        assert_eq!(accounts(&context).await, vec![(id as u32, 20)]);
+        assert_eq!(mutate(&context, &edit(2_500_750)).await.unwrap()["editAccount"], true);
+        assert_eq!(accounts(&context).await, vec![(id as u32, 2_500_000)]);
+    }
+
+    /// A given birth height is stored rounded down (#1787).
+    #[tokio::test]
+    async fn a_created_account_stores_its_birth_rounded_down() {
+        let context = context().await;
+        let created = mutate(&context, &create(0, 2_500_750)).await.unwrap();
+        let id = created["createAccount"].as_i64().unwrap() as u32;
+        assert_eq!(accounts(&context).await, vec![(id, 2_500_000)]);
     }
 }
 

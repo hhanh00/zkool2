@@ -1239,7 +1239,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
           seed: ra.seed,
           aindex: ra.aindex,
           useInternal: ra.useInternal,
-          birthHeight: ra.birthHeight,
+          birthHeight: roundBirthHeight(height: ra.birthHeight),
           pk: pk,
         );
         // Import into local DB
