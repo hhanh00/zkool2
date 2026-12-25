@@ -664,10 +664,10 @@ abstract class RustLibApi extends BaseApi {
       {required String alias, required Coin c});
 
   Future<OpenAliasResolution> crateApiOpenaliasResolveOpenaliasAll(
-      {required String alias});
+      {required String alias, required Coin c});
 
   Future<RawOpenAliasResolution> crateApiOpenaliasResolveOpenaliasRaw(
-      {required String alias});
+      {required String alias, required Coin c});
 
   Future<void> crateApiDbRestoreDb(
       {required String dbFilepath, required List<int> data, required Coin c});
@@ -5845,11 +5845,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<OpenAliasResolution> crateApiOpenaliasResolveOpenaliasAll(
-      {required String alias}) {
+      {required String alias, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(alias, serializer);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 177, port: port_);
       },
@@ -5858,7 +5860,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiOpenaliasResolveOpenaliasAllConstMeta,
-      argValues: [alias],
+      argValues: [alias, c],
       apiImpl: this,
     ));
   }
@@ -5866,16 +5868,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiOpenaliasResolveOpenaliasAllConstMeta =>
       const TaskConstMeta(
         debugName: "resolve_openalias_all",
-        argNames: ["alias"],
+        argNames: ["alias", "c"],
       );
 
   @override
   Future<RawOpenAliasResolution> crateApiOpenaliasResolveOpenaliasRaw(
-      {required String alias}) {
+      {required String alias, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(alias, serializer);
+        sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerCoin(
+            c, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 178, port: port_);
       },
@@ -5884,7 +5888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiOpenaliasResolveOpenaliasRawConstMeta,
-      argValues: [alias],
+      argValues: [alias, c],
       apiImpl: this,
     ));
   }
@@ -5892,7 +5896,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiOpenaliasResolveOpenaliasRawConstMeta =>
       const TaskConstMeta(
         debugName: "resolve_openalias_raw",
-        argNames: ["alias"],
+        argNames: ["alias", "c"],
       );
 
   @override

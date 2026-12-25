@@ -210,7 +210,7 @@ final class SyncStateAccountProvider
   }
 }
 
-String _$syncStateAccountHash() => r'73c27137c80fd398515de0e3a6b23686640f56e0';
+String _$syncStateAccountHash() => r'8ead22bdcb5053de245a11d69e92d0570d1df351';
 
 final class SyncStateAccountFamily extends $Family
     with

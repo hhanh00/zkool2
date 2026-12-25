@@ -1,28 +1,11 @@
-use std::sync::OnceLock;
-
-use anyhow::{anyhow, Context, Result};
-use hickory_proto::error::ProtoErrorKind;
-use hickory_resolver::{
-    config::{ResolverConfig, ResolverOpts},
-    error::{ResolveError, ResolveErrorKind},
-    TokioAsyncResolver,
-};
-use tracing::{info, warn};
+use anyhow::{anyhow, Result};
+use tracing::info;
 use zcash_address::{ConversionError, TryFromAddress, ZcashAddress};
-use zcash_protocol::consensus::NetworkType;
+use zcash_protocol::consensus::{NetworkType, Parameters as _};
 
+use crate::api::coin::Coin;
+use crate::net::doh::{self, DnssecStatus};
 use crate::pay::Recipient;
-
-/// Outcome of DNSSEC validation for an OpenAlias DNS lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DnssecStatus {
-    /// DNSSEC signatures were present and validated successfully.
-    Verified,
-    /// The domain has no DNSSEC records (RRSIGs absent) — cannot verify.
-    Unsigned,
-    /// DNSSEC records exist but validation failed — possible tampering.
-    Bogus,
-}
 
 // ---------------------------------------------------------------------------
 // OA1 record parser (replaces openalias crate)
@@ -180,110 +163,29 @@ impl TryFromAddress for NetCheck {
     type Error = ();
 }
 
-/// Build a `TokioAsyncResolver` from system config (with fallback to Google DNS),
-/// optionally enabling DNSSEC validation.
-fn build_dns_resolver(secure: bool) -> TokioAsyncResolver {
-    let mut opts = ResolverOpts::default();
-    if secure {
-        opts.validate = true;
-        opts.edns0 = true;
-    }
-
-    match hickory_resolver::system_conf::read_system_conf() {
-        Ok((config, _)) => {
-            info!("DNS resolver created from system config (DNSSEC: {secure})");
-            TokioAsyncResolver::tokio(config, opts)
-        }
-        Err(e) => {
-            info!(
-                "Failed to read system DNS config ({e}); \
-                 falling back to Google public DNS (DNSSEC: {secure})"
-            );
-            TokioAsyncResolver::tokio(ResolverConfig::google(), opts)
-        }
-    }
-}
-
-/// Cached async DNS resolver WITHOUT DNSSEC validation (works for all domains).
-fn resolver_insecure() -> &'static TokioAsyncResolver {
-    static RESOLVER_INSECURE: OnceLock<TokioAsyncResolver> = OnceLock::new();
-    RESOLVER_INSECURE.get_or_init(|| build_dns_resolver(false))
-}
-
-/// Cached async DNS resolver WITH DNSSEC validation.
-/// Only returns successfully for domains with valid DNSSEC signatures.
-fn resolver_secure() -> &'static TokioAsyncResolver {
-    static RESOLVER_SECURE: OnceLock<TokioAsyncResolver> = OnceLock::new();
-    RESOLVER_SECURE.get_or_init(|| build_dns_resolver(true))
-}
-
-/// Check whether a `ResolveError` was caused by the domain lacking DNSSEC
-/// records (as opposed to having broken/unverifiable DNSSEC records).
-fn is_unsigned_error(err: &ResolveError) -> bool {
-    match err.kind() {
-        ResolveErrorKind::Proto(proto_err) => {
-            matches!(proto_err.kind(), ProtoErrorKind::RrsigsNotPresent { .. })
-        }
-        _ => false,
-    }
-}
-
-/// Perform a DNS TXT lookup, trying DNSSEC validation first.
-///
-/// Returns the lookup result and a [`DnssecStatus`] indicating whether the
-/// response was DNSSEC-verified, unsigned, or bogus.
-async fn lookup_txt_with_dnssec(
-    fqdn: &str,
-    alias: &str,
-) -> Result<(hickory_resolver::lookup::TxtLookup, DnssecStatus)> {
-    match resolver_secure().txt_lookup(fqdn).await {
-        Ok(response) => {
-            info!("DNSSEC-validated OpenAlias resolution for {alias}");
-            Ok((response, DnssecStatus::Verified))
-        }
-        Err(e) => {
-            let status = if is_unsigned_error(&e) {
-                warn!(
-                    "Domain for OpenAlias {alias} is not DNSSEC-signed; \
-                     falling back to insecure DNS resolution"
-                );
-                DnssecStatus::Unsigned
-            } else {
-                warn!(
-                    "DNSSEC validation failed for OpenAlias {alias}: {e}. \
-                     Falling back to insecure DNS resolution — \
-                     the response may have been tampered with"
-                );
-                DnssecStatus::Bogus
-            };
-            let response = resolver_insecure()
-                .txt_lookup(fqdn)
-                .await
-                .with_context(|| format!("DNS lookup failed for OpenAlias: {alias}"))?;
-            Ok((response, status))
-        }
-    }
-}
-
-/// Perform async DNS TXT lookup and parse OA1 records into [`Oa1Record`]s.
-/// Returns the parsed records along with the DNSSEC validation status.
-async fn lookup_oa1_records(alias: &str) -> Result<(Vec<Oa1Record>, DnssecStatus)> {
+/// The OA1 records of `alias`, looked up through the connection of `c`, and
+/// what their DNSSEC signatures say. Invalid signatures are an error.
+async fn lookup_raw(alias: &str, c: &Coin) -> Result<(Vec<String>, DnssecStatus)> {
     let fqdn = alias_to_fqdn(alias).ok_or_else(|| anyhow!("Invalid OpenAlias name: {alias}"))?;
     info!("Resolving OpenAlias: {alias} → {fqdn}");
-
-    let (response, status) = lookup_txt_with_dnssec(&fqdn, alias).await?;
-
-    let records: Vec<String> = response
+    let answer = doh::lookup_txt(c, &fqdn).await?;
+    let records: Vec<String> = answer
+        .records
         .iter()
-        .flat_map(|txt| txt.iter())
-        .filter(|s| s.starts_with(b"oa1:"))
-        .map(|s| String::from_utf8_lossy(s).to_string())
+        .filter(|r| r.starts_with(b"oa1:"))
+        .map(|r| String::from_utf8_lossy(r).to_string())
         .collect();
     info!(
-        "OpenAlias DNS returned {} OA1 record(s) for {alias}: {records:?}",
-        records.len()
+        "OpenAlias DNS returned {} OA1 record(s) for {alias} ({:?}): {records:?}",
+        records.len(),
+        answer.status
     );
+    Ok((records, answer.status))
+}
 
+/// Look `alias` up and parse its OA1 records into [`Oa1Record`]s.
+async fn lookup_oa1_records(alias: &str, c: &Coin) -> Result<(Vec<Oa1Record>, DnssecStatus)> {
+    let (records, status) = lookup_raw(alias, c).await?;
     let mut addrs = Vec::new();
     for r in &records {
         match parse_oa1(r) {
@@ -299,9 +201,9 @@ async fn lookup_oa1_records(alias: &str) -> Result<(Vec<Oa1Record>, DnssecStatus
 /// Resolve an OpenAlias name and return all found cryptocurrency addresses
 /// as [`Recipient`]s, along with the DNSSEC validation status.
 ///
-/// Performs async DNS TXT lookup and parses OA1 records.
-pub async fn resolve(alias: &str) -> Result<(Vec<Recipient>, DnssecStatus)> {
-    let (addrs, status) = lookup_oa1_records(alias).await?;
+/// Looks the TXT records up through the connection of `c` and parses them.
+pub async fn resolve(alias: &str, c: &Coin) -> Result<(Vec<Recipient>, DnssecStatus)> {
+    let (addrs, status) = lookup_oa1_records(alias, c).await?;
     let recipients: Vec<Recipient> = addrs.into_iter().map(Into::into).collect();
     info!(
         "OpenAlias {alias} resolved to {} total recipient(s)",
@@ -313,8 +215,8 @@ pub async fn resolve(alias: &str) -> Result<(Vec<Recipient>, DnssecStatus)> {
 /// Resolve an OpenAlias name and return only Zcash addresses as [`Recipient`]s,
 /// along with the DNSSEC validation status.
 /// Filters by the `cryptocurrency` field being "zcash" (case-insensitive).
-pub async fn resolve_zcash(alias: &str) -> Result<(Vec<Recipient>, DnssecStatus)> {
-    let (addrs, status) = lookup_oa1_records(alias).await?;
+pub async fn resolve_zcash(alias: &str, c: &Coin) -> Result<(Vec<Recipient>, DnssecStatus)> {
+    let (addrs, status) = lookup_oa1_records(alias, c).await?;
     let zcash: Vec<_> = addrs
         .into_iter()
         .filter(|a| a.cryptocurrency.eq_ignore_ascii_case("zcash"))
@@ -391,14 +293,15 @@ pub fn validate_zcash_address(address: &str, net: NetworkType) -> bool {
 }
 
 /// Resolve an OpenAlias name and return validated Zcash [`Recipient`]s for the
-/// given network, along with the DNSSEC validation status.
+/// network of `c`, along with the DNSSEC validation status.
 /// Filters by cryptocurrency field AND validates the address
 /// string against the network type.
 pub async fn resolve_zcash_for_network(
     alias: &str,
-    net: NetworkType,
+    c: &Coin,
 ) -> Result<(Vec<Recipient>, DnssecStatus)> {
-    let (zcash_addrs, status) = resolve_zcash(alias).await?;
+    let net = c.network().network_type();
+    let (zcash_addrs, status) = resolve_zcash(alias, c).await?;
     let total = zcash_addrs.len();
     let valid: Vec<_> = zcash_addrs
         .into_iter()
@@ -420,20 +323,8 @@ pub async fn resolve_zcash_for_network(
 
 /// Get the raw OpenAlias TXT record strings for an alias (without parsing),
 /// along with the DNSSEC validation status.
-pub async fn resolve_raw(alias: &str) -> Result<(Vec<String>, DnssecStatus)> {
-    let fqdn = alias_to_fqdn(alias).ok_or_else(|| anyhow!("Invalid OpenAlias name: {alias}"))?;
-
-    let (response, status) = lookup_txt_with_dnssec(&fqdn, alias).await?;
-
-    Ok((
-        response
-            .iter()
-            .flat_map(|txt| txt.iter())
-            .filter(|s| s.starts_with(b"oa1:"))
-            .map(|s| String::from_utf8_lossy(s).to_string())
-            .collect(),
-        status,
-    ))
+pub async fn resolve_raw(alias: &str, c: &Coin) -> Result<(Vec<String>, DnssecStatus)> {
+    lookup_raw(alias, c).await
 }
 
 /// Validate an OpenAlias name format.
@@ -589,35 +480,10 @@ mod tests {
         assert!(parse_oa1("not an oa1 record").is_none());
     }
 
-    #[test]
-    fn test_dnssec_status_variants() {
-        // Verify the enum values are distinct
-        assert_ne!(DnssecStatus::Verified, DnssecStatus::Unsigned);
-        assert_ne!(DnssecStatus::Verified, DnssecStatus::Bogus);
-        assert_ne!(DnssecStatus::Unsigned, DnssecStatus::Bogus);
-
-        // Verify Copy/Clone
-        let s = DnssecStatus::Verified;
-        let _ = s; // Copy
-        let _ = s.clone();
-    }
-
-    #[test]
-    fn test_build_dns_resolver_smoke() {
-        // Smoke test: verify the resolvers can be built without panicking
-        let _ = build_dns_resolver(true);
-        let _ = build_dns_resolver(false);
-
-        // Verify the cached singletons return the same pointer
-        let secure = resolver_secure();
-        let insecure = resolver_insecure();
-        assert!(std::ptr::eq(
-            secure as *const _,
-            resolver_secure() as *const _,
-        ));
-        assert!(std::ptr::eq(
-            insecure as *const _,
-            resolver_insecure() as *const _,
-        ));
+    #[tokio::test]
+    async fn an_offline_wallet_resolves_nothing() {
+        let c = Coin::new(None).set_transport(0).unwrap().set_offline(true).unwrap();
+        let err = resolve_raw("donate@example.org", &c).await.unwrap_err();
+        assert!(err.to_string().to_lowercase().contains("offline"), "{err}");
     }
 }

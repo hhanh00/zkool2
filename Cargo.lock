@@ -3091,18 +3091,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "enum-as-inner"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1e6a265c649f3f5979b601d26f1d05ada116434c87741c9493cb56218f76cbc"
-dependencies = [
- "heck 0.5.0",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "enum-ordinalize"
 version = "3.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4314,6 +4302,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c480823ed7c2c5d0f09c41020cb6b7c28029ce60ec42dc942158dcf22f8e0a4d"
 dependencies = [
  "async-trait",
+ "bitflags 2.13.1",
  "bytes 1.12.1",
  "cfg-if 1.0.4",
  "data-encoding",
@@ -4321,14 +4310,19 @@ dependencies = [
  "futures-io",
  "futures-util",
  "h2 0.4.15",
- "hickory-proto 0.26.3",
+ "hickory-proto",
  "http 1.5.0",
  "idna",
  "ipnet",
  "jni",
+ "lru-cache",
+ "parking_lot",
  "rand 0.10.2",
+ "ring",
  "rustls 0.23.43",
+ "rustls-pki-types",
  "thiserror 2.0.20",
+ "time",
  "tinyvec",
  "tokio 1.53.1",
  "tokio-rustls 0.26.4",
@@ -4339,35 +4333,11 @@ dependencies = [
 
 [[package]]
 name = "hickory-proto"
-version = "0.24.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92652067c9ce6f66ce53cc38d1169daa36e6e7eb7dd3b63b5103bd9d97117248"
-dependencies = [
- "async-trait",
- "cfg-if 1.0.4",
- "data-encoding",
- "enum-as-inner",
- "futures-channel",
- "futures-io",
- "futures-util",
- "idna",
- "ipnet",
- "once_cell",
- "rand 0.8.7",
- "ring",
- "thiserror 1.0.69",
- "tinyvec",
- "tokio 1.53.1",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "hickory-proto"
 version = "0.26.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12b92608f679a6fa515dd1d15c1ff89443026e391200a2c840c7afcba482893d"
 dependencies = [
+ "bitflags 2.13.1",
  "data-encoding",
  "idna",
  "ipnet",
@@ -4376,31 +4346,12 @@ dependencies = [
  "prefix-trie",
  "rand 0.10.2",
  "ring",
+ "rustls-pki-types",
  "thiserror 2.0.20",
+ "time",
  "tinyvec",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "hickory-resolver"
-version = "0.24.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbb117a1ca520e111743ab2f6688eddee69db4e0ea242545a604dce8a66fd22e"
-dependencies = [
- "cfg-if 1.0.4",
- "futures-util",
- "hickory-proto 0.24.4",
- "ipconfig",
- "lru-cache",
- "once_cell",
- "parking_lot",
- "rand 0.8.7",
- "resolv-conf",
- "smallvec",
- "thiserror 1.0.69",
- "tokio 1.53.1",
- "tracing",
 ]
 
 [[package]]
@@ -4412,7 +4363,7 @@ dependencies = [
  "cfg-if 1.0.4",
  "futures-util",
  "hickory-net",
- "hickory-proto 0.26.3",
+ "hickory-proto",
  "ipconfig",
  "ipnet",
  "jni",
@@ -7157,7 +7108,7 @@ dependencies = [
  "encoding_rs",
  "fastrand",
  "h2 0.4.15",
- "hickory-resolver 0.26.3",
+ "hickory-resolver",
  "http 1.5.0",
  "inventory",
  "itertools 0.14.0",
@@ -7577,7 +7528,7 @@ version = "1.22.0"
 source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
 dependencies = [
  "futures",
- "hickory-proto 0.26.3",
+ "hickory-proto",
  "rand 0.8.7",
  "smoltcp",
  "thiserror 2.0.20",
@@ -9858,8 +9809,7 @@ dependencies = [
  "halo2_gadgets",
  "halo2_proofs",
  "hex",
- "hickory-proto 0.24.4",
- "hickory-resolver 0.24.4",
+ "hickory-net",
  "hidapi",
  "hmac 0.12.1",
  "http-body 1.1.0",

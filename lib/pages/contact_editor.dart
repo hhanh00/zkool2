@@ -293,12 +293,6 @@ class ContactEditPageState extends ConsumerState<ContactEditPage> {
                   'The response could not be cryptographically verified. '
                   'Proceed anyway?',
             ),
-          'bogus' => (
-              'DNSSEC validation failed',
-              'DNSSEC validation FAILED for $alias! '
-                  'The response may have been tampered with. '
-                  'Proceed at your own risk?',
-            ),
           _ => ('Untrusted response', 'Proceed anyway?'),
         };
         final confirmed = await confirmDialog(

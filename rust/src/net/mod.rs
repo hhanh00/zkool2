@@ -8,6 +8,7 @@ use tonic::async_trait;
 
 use crate::{api::coin::Network, lwd::*, Hash32};
 
+pub mod doh;
 pub mod http;
 pub mod idle;
 pub mod lwd;

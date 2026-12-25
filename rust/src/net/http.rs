@@ -39,7 +39,7 @@ pub struct StreamHttpResponse {
 
 /// Gives a stream the wallet opens itself the connection metadata Hyper's
 /// pooled client requires. I/O is delegated unchanged to `TokioIo`.
-struct StreamConnection<S>(TokioIo<S>);
+pub(crate) struct StreamConnection<S>(pub(crate) TokioIo<S>);
 
 impl<S> Connection for StreamConnection<S> {
     fn connected(&self) -> Connected {
