@@ -665,7 +665,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'e19602ba182fb02037078e703757fadd03c7c2ab';
+    r'50a8c71efd173cfe396e05cbd5b3fe942a4b9ae0';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();

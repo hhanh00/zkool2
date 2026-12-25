@@ -190,6 +190,7 @@ Future<void> openTestWallet({
   var c = await Coin().openDatabase(dbFilepath: dbPath, password: null);
   await putProp(key: "lwd", value: lwd, c: c);
   await putProp(key: "is_light_node", value: "true", c: c);
+  await putProp(key: "transport", value: "0", c: c);
   for (final e in props.entries) {
     await putProp(key: e.key, value: e.value, c: c);
   }

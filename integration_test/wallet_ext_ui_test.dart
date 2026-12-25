@@ -91,7 +91,6 @@ void main() {
     await prefs.setString("coingecko", "");
     // The settings phase puts these back through the UI; a run that dies
     // halfway must not leave the developer's app with the test values.
-    final savedTransport = await prefs.getInt("transport");
     final savedDarkMode = await prefs.getBool("dark_mode");
     final savedPalette = await prefs.getString("palette_name");
     // The database manager points the app at the test database.
@@ -791,7 +790,6 @@ void main() {
     } finally {
       await savedPrefs.restore(prefs);
       await _restorePref(prefs, "coingecko", savedApiKey);
-      await _restorePref(prefs, "transport", savedTransport);
       await _restorePref(prefs, "dark_mode", savedDarkMode);
       await _restorePref(prefs, "palette_name", savedPalette);
       if (!restarting) {
@@ -1074,14 +1072,14 @@ Future<void> _expectSettingsSaved(
         proxy: await getProp(key: "proxy", c: coinContext.coin),
         syncInterval: await getProp(key: "sync_interval", c: coinContext.coin),
         qrDelay: await getProp(key: "qr_delay", c: coinContext.coin),
+        transport: await getProp(key: "transport", c: coinContext.coin),
         offline: await prefs.getBool("offline"),
-        transport: await prefs.getInt("transport"),
         coingecko: await prefs.getString("coingecko"),
       )))!;
   expect(stored.proxy, expected.proxy, reason: "proxy prop");
   expect(stored.syncInterval, expected.syncInterval, reason: "sync_interval prop");
   expect(stored.qrDelay, expected.qrSettings.delay.toString(), reason: "qr_delay prop");
   expect(stored.offline, expected.offline, reason: "offline pref");
-  expect(stored.transport, expected.transport, reason: "transport pref");
+  expect(stored.transport, expected.transport.toString(), reason: "transport prop");
   expect(stored.coingecko, expected.coingecko, reason: "coingecko pref");
 }

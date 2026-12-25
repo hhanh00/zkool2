@@ -418,8 +418,12 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final offline = await prefs.getBool("offline") ?? false;
     final proxy = (hasDb ? await getProp(key: "proxy", c: c) : null) ?? "";
     // Transport: 0 = direct, 1 = Tor (arti), 2 = Nym mixnet, 3 = proxy.
-    // Migrate from the legacy use_tor bool / proxy-implies-proxy behavior.
-    int transport = await prefs.getInt("transport") ??
+    // Each wallet has its own (#1785). One without it keeps what applied
+    // before: the app-wide preference, no longer written, then the legacy
+    // use_tor bool / proxy-implies-proxy behavior.
+    final storedTransport = hasDb ? await getProp(key: "transport", c: c) : null;
+    final transport = int.tryParse(storedTransport ?? "") ??
+        await prefs.getInt("transport") ??
         ((await prefs.getBool("use_tor") ?? false)
             ? 1
             : proxy.isNotEmpty
@@ -575,7 +579,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "sync_interval", value: settings.syncInterval, c: c);
     await prefs.setBool("pin_lock", settings.needPin);
     await prefs.setBool("offline", settings.offline);
-    await prefs.setInt("transport", settings.transport);
+    await putProp(key: "transport", value: settings.transport.toString(), c: c);
     await putProp(key: "proxy", value: settings.proxy, c: c);
     await prefs.setBool("get_fx", settings.getFx);
     await prefs.setString("coingecko", settings.coingecko);
