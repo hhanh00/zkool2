@@ -31,7 +31,7 @@ use crate::api::coin::{Coin, Network};
 use crate::net::pir::{server_url, PirMode};
 use crate::net::transparent_pir::{
     display_hash, existing_store_key, open_store, pass, remove_store, rollback_store, store_key,
-    Exchange, Pass, WalletChain,
+    Exchange, OnAttempt, Pass, WalletChain,
 };
 use crate::pay::plan::get_transparent_receiver;
 use crate::transparent_keys::post_quantum_start;
@@ -158,6 +158,7 @@ pub(crate) async fn used_addresses(
     addresses: &[String],
     from: u32,
     end: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<HashSet<String>> {
     let network = c.network();
@@ -178,7 +179,7 @@ pub(crate) async fn used_addresses(
     if entries.is_empty() {
         return Ok(HashSet::new());
     }
-    let events = retrieve(c, connection, &[account], &entries, end, end, cancel).await?;
+    let events = retrieve(c, connection, &[account], &entries, end, end, on_attempt, cancel).await?;
     Ok(events
         .iter()
         .filter(|stored| stored.event.height() <= end.height)
@@ -210,13 +211,14 @@ pub(crate) async fn transparent_pir_lookup(
     accounts: &[u32],
     range_end: &BlockHeader,
     tip: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<Lookup> {
     let scripts = Scripts::load(&c.network(), connection, accounts).await?;
     let events = if scripts.entries.is_empty() {
         vec![]
     } else {
-        retrieve(c, connection, accounts, &scripts.entries, range_end, tip, cancel).await?
+        retrieve(c, connection, accounts, &scripts.entries, range_end, tip, on_attempt, cancel).await?
     };
     debug!("transparent PIR: {} events for {} scripts", events.len(), scripts.entries.len());
     Ok(Lookup { scripts, events })
@@ -272,6 +274,7 @@ async fn retrieve(
     entries: &[ScriptEntry],
     range_end: &BlockHeader,
     tip: &BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 ) -> Result<Vec<StoredEvent>> {
     let key = store_key(connection).await?;
@@ -302,6 +305,7 @@ async fn retrieve(
             hash: display_hash(&tip.hash),
         },
         known,
+        on_attempt,
         handle.clone(),
         cancel.clone(),
     );

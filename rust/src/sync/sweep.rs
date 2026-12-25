@@ -18,10 +18,12 @@ use crate::transparent_keys::{
 };
 use super::transparent_pir::{run_mode, PrivateLookupFailed};
 use crate::net::pq_support::PqLookups;
+use crate::net::transparent_pir::OnAttempt;
 use crate::Client;
 
 /// Scan the account's transparent address chains, reporting each address
-/// through `progress_fn` as it is tried, and return how many were added.
+/// through `progress_fn` as it is tried and each attempt of a private lookup
+/// through `on_attempt`, and return how many were added.
 /// Runs to the end, or to the cancel, in the caller's task: its error is
 /// the caller's to report, where a detached task dropped it (#1502).
 ///
@@ -40,6 +42,7 @@ pub async fn transparent_sweep(
     gap_limit: u32,
     public_lookup: bool,
     progress_fn: impl Fn(String),
+    on_attempt: OnAttempt,
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
     let network = &c.network();
@@ -64,6 +67,7 @@ pub async fn transparent_sweep(
             gap_limit,
             use_internal,
             &progress_fn,
+            on_attempt,
             cancellation_token,
         )
         .await
@@ -221,6 +225,7 @@ async fn private_scan(
     gap_limit: u32,
     use_internal: bool,
     progress_fn: &impl Fn(String),
+    on_attempt: OnAttempt,
     cancellation_token: CancellationToken,
 ) -> Result<usize> {
     let network = &c.network();
@@ -232,6 +237,7 @@ async fn private_scan(
         account,
         from: start_height,
         end,
+        on_attempt,
         cancel: cancellation_token.clone(),
     };
     windowed_scan(
@@ -264,6 +270,7 @@ struct PirLookup<'a> {
     account: u32,
     from: u32,
     end: super::BlockHeader,
+    on_attempt: OnAttempt,
     cancel: CancellationToken,
 }
 
@@ -274,8 +281,18 @@ impl UsedLookup for PirLookup<'_> {
         addresses: &[String],
     ) -> Result<HashSet<String>> {
         let (c, account, from) = (self.c, self.account, self.from);
-        super::transparent_pir::used_addresses(c, connection, account, addresses, from, &self.end, self.cancel.clone())
-            .await
+        (self.on_attempt)(1);
+        super::transparent_pir::used_addresses(
+            c,
+            connection,
+            account,
+            addresses,
+            from,
+            &self.end,
+            self.on_attempt.clone(),
+            self.cancel.clone(),
+        )
+        .await
     }
 }
 
@@ -774,7 +791,7 @@ mod tests {
             let mut client: Client = Box::new(UsedAddresses(HashSet::new(), asked.clone()));
             let token = CancellationToken::new();
             let result =
-                transparent_sweep(&coin, &mut db, &mut client, 1, 1000, 2, public, |_| {}, token).await;
+                transparent_sweep(&coin, &mut db, &mut client, 1, 1000, 2, public, |_| {}, Arc::new(|_| {}), token).await;
             assert_eq!(asked.load(Ordering::SeqCst) > 0, goes_public, "{mode:?} {public}");
             assert_eq!(result.is_ok(), goes_public, "{mode:?} {public}");
             if let Err(e) = result {

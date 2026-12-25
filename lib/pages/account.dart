@@ -36,6 +36,7 @@ import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/transaction_table.dart';
 import 'package:zkool/widgets/whats_new.dart';
 import 'package:zkool/widgets/private_lookup.dart';
+import 'package:zkool/widgets/sync_status.dart';
 
 /// Upgrade a legacy FROST group to ZIP 2005: create the sibling account
 /// (or find the existing one), then, when the legacy account still holds
@@ -504,13 +505,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
                                     icon: const Icon(Icons.cancel),
                                   ),
                                 ]),
-                                if (sync.cancelling)
-                                  const Text("Cancelling Synchronization")
-                                else if (sync.attempt > 0)
-                                  Text(
-                                    "Synchronization failed. Retrying in ${sync.retryInSeconds} s "
-                                    "(attempt ${sync.attempt} of ${SynchronizerNotifier.maxRetries})",
-                                  ),
+                                const SyncStatus(),
                                 Gap(8),
                               ],
                               DisplayPanel(

@@ -32,6 +32,7 @@ import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/private_lookup.dart';
+import 'package:zkool/widgets/sync_status.dart';
 import 'package:zkool/vault.dart';
 import 'package:zkool/widgets/theme.dart';
 import 'package:zkool/widgets/whats_new.dart';
@@ -116,12 +117,17 @@ sealed class SyncState with _$SyncState {
     @Default(false) bool cancelling,
     /// Null while nothing is running or waiting to retry.
     SyncKind? kind,
-    /// The retry about to run, 1-based; 0 while a run is in progress.
+    /// The retry about to run, or running until it makes progress, 1-based;
+    /// 0 otherwise.
     @Default(0) int attempt,
-    /// How long the current backoff wait is, for the page to show.
+    /// Why the last run failed, while waiting for the next; null otherwise.
+    String? failure,
+    /// What is left of that wait, counted down.
     @Default(0) int retryInSeconds,
-    /// The transparent addresses are being looked up through Transparent PIR.
-    @Default(false) bool transparent,
+    /// The attempt, of [lookupAttempts], at a private lookup of the
+    /// transparent addresses; 0 when there is none in progress.
+    @Default(0) int lookupAttempt,
+    @Default(0) int lookupAttempts,
   }) = _SyncState;
 }
 
@@ -135,14 +141,14 @@ class SyncStateAccount extends _$SyncStateAccount {
     final account = accounts.firstWhereOrNull((a) => a.id == accountId);
     if (account == null) return null;
     final ss = ref.watch(synchronizerProvider);
-    if (ss.accounts.any((a) => a.id == account.id)) {
+    // No range while a sync waits to try again, or starts to.
+    if (ss.end > 0 && ss.accounts.any((a) => a.id == account.id)) {
       return SyncProgressAccount(
         account: account,
         start: max(ss.start, account.height),
         end: ss.end,
         height: max(ss.height, account.height),
         time: max(ss.time, account.time),
-        transparent: ss.transparent,
       );
     } else {
       return SyncProgressAccount(
@@ -170,8 +176,6 @@ sealed class SyncProgressAccount with _$SyncProgressAccount {
     required int end,
     required int height,
     required int time,
-    /// The transparent addresses are being looked up through Transparent PIR.
-    @Default(false) bool transparent,
   }) = _SyncProgressAccount;
 
   double progress() => (height - start) / (end - start);
@@ -241,7 +245,20 @@ class SmallProgressWidget extends StatelessWidget {
   final TextStyle? style;
   const SmallProgressWidget(this.account, {this.style, super.key});
   @override
-  Widget build(BuildContext context) => ProgressWidget(account, style: style, builder: (context, status, style) => Text("${status.height}", style: style));
+  Widget build(BuildContext context) => ProgressWidget(
+        account,
+        style: style,
+        // On one line, whatever it says: the rows of the list keep their
+        // height (#1636).
+        builder: (context, status, style) => Consumer(
+          builder: (context, ref, _) => Text(
+            ref.watch(synchronizerProvider.select((s) => shortSyncStatus(s, account.id))) ?? "${status.height}",
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
 }
 
 class HeroProgressWidget extends StatelessWidget {
@@ -257,9 +274,7 @@ class HeroProgressWidget extends StatelessWidget {
         TextSpan(
           children: [
             TextSpan(text: "${status.height}", style: t.bodyLarge!.merge(style)),
-            if (status.transparent)
-              TextSpan(text: " Transparent", style: t.labelSmall)
-            else if (status.end - status.height > 0)
+            if (status.end - status.height > 0)
               TextSpan(
                 text: " tip-${status.end - status.height}",
                 style: t.labelSmall,
@@ -1052,16 +1067,17 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
       accounts: accounts,
       time: minAccount.$2,
       kind: kind,
+      attempt: retryCount,
     );
   }
 
   void update(int height, int time) {
-    state = state.copyWith(height: height, time: time, transparent: false);
+    state = state.copyWith(height: height, time: time, attempt: 0, lookupAttempt: 0);
   }
 
-  /// The Transparent PIR lookups of a range started; the next height ends them.
-  void transparent() {
-    state = state.copyWith(transparent: true);
+  /// The private lookup of a range is at this attempt; the next height ends it.
+  void privateLookup(int attempt, int attempts) {
+    state = state.copyWith(lookupAttempt: attempt, lookupAttempts: attempts);
   }
 
   void end() {
@@ -1081,7 +1097,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     if (!syncInProgress || state.cancelling) return;
     state = state.copyWith(cancelling: true);
     _pending.clear();
-    _waiting?.complete();
+    _endWait();
     // This signals Rust; the sync mutation owns cleanup once Rust exits.
     await cancelSync(c: coinContext.coin);
   }
@@ -1134,11 +1150,25 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
     if (kind == SyncKind.manual) pending.kind = SyncKind.manual;
   }
 
-  /// Waits out a backoff unless a cancel ends it first; false when cancelled.
+  /// Ends the backoff wait now, if there is one: the next attempt starts.
+  void retryNow() => _endWait();
+
+  void _endWait() {
+    if (_waiting case final waiting? when !waiting.isCompleted) waiting.complete();
+  }
+
+  /// Waits out a backoff, counting it down, unless a cancel or
+  /// [retryNow] ends it first; false when cancelled.
   Future<bool> _wait(Duration delay) async {
     final waiting = Completer<void>();
     _waiting = waiting;
-    await Future.any([Future<void>.delayed(delay), waiting.future]);
+    final end = Timer(delay, _endWait);
+    final countdown = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (ref.mounted) state = state.copyWith(retryInSeconds: max(0, state.retryInSeconds - 1));
+    });
+    await waiting.future;
+    end.cancel();
+    countdown.cancel();
     _waiting = null;
     return !state.cancelling;
   }
@@ -1158,6 +1188,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
 
     while (true) {
       late Duration delay;
+      late String failure;
       String? lookupFailure;
       try {
         logger.i("Starting Synchronization");
@@ -1185,8 +1216,8 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
               case SyncEvent_Progress(:final height, :final time):
                 retryCount = 0;
                 update(height, time);
-              case SyncEvent_Transparent():
-                transparent();
+              case SyncEvent_PrivateLookup(:final attempt, :final attempts):
+                privateLookup(attempt, attempts);
               case SyncEvent_PrivateLookupFailed(:final reason):
                 lookupFailure = reason;
               case SyncEvent_Finished(outcome: final finished):
@@ -1262,6 +1293,7 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
           return;
         }
         delay = retryDelay(retryCount);
+        failure = errorDisplayText(e).replaceFirst("Cannot synchronize: ", "");
         logger.e("Sync error: $e\n\nRetrying in ${delay.inSeconds} seconds (attempt $retryCount of $maxRetries)");
       } finally {
         end();
@@ -1279,8 +1311,15 @@ class SynchronizerNotifier extends _$SynchronizerNotifier {
         continue;
       }
       // The wait is visible on the page, with its cancel button live.
-      state = state.copyWith(kind: kind, attempt: retryCount, retryInSeconds: delay.inSeconds);
+      state = state.copyWith(
+        kind: kind,
+        accounts: accounts,
+        attempt: retryCount,
+        failure: failure,
+        retryInSeconds: delay.inSeconds,
+      );
       if (!await _wait(delay)) return;
+      state = state.copyWith(failure: null, retryInSeconds: 0);
     }
   }
 
@@ -1478,6 +1517,8 @@ class TransparentScan extends _$TransparentScan {
           switch (event) {
             case ScanEvent_Address(:final address):
               state = address;
+            case ScanEvent_PrivateLookup(:final attempt, :final attempts):
+              state = privateLookupStatus(attempt, attempts);
             case ScanEvent_PrivateLookupFailed(:final reason):
               lookupFailure = reason;
           }

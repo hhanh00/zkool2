@@ -430,6 +430,12 @@ String errorRawText(Object error) => error is AnyhowException ? error.message : 
 /// here so none of them shows a backtrace.
 String errorDisplayText(Object error) => compactAnyhowError(errorRawText(error));
 
+/// [text] with one period at its end, to be followed by another sentence.
+String asSentence(String text) {
+  final trimmed = text.trim();
+  return trimmed.endsWith(".") ? trimmed : "$trimmed.";
+}
+
 /// Show a transient warning in a snackbar. Used for errors we recover from
 /// automatically — e.g. a DKG or signing round that will retry on the next
 /// tick — so they should not interrupt with a modal error dialog. Shows the

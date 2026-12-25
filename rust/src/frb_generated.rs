@@ -13723,6 +13723,14 @@ impl SseDecode for crate::api::sweep::ScanEvent {
                 };
             }
             1 => {
+                let mut var_attempt = <u32>::sse_decode(deserializer);
+                let mut var_attempts = <u32>::sse_decode(deserializer);
+                return crate::api::sweep::ScanEvent::PrivateLookup {
+                    attempt: var_attempt,
+                    attempts: var_attempts,
+                };
+            }
+            2 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::sweep::ScanEvent::PrivateLookupFailed { reason: var_reason };
             }
@@ -14006,7 +14014,12 @@ impl SseDecode for crate::api::sync::SyncEvent {
                 };
             }
             1 => {
-                return crate::api::sync::SyncEvent::Transparent;
+                let mut var_attempt = <u32>::sse_decode(deserializer);
+                let mut var_attempts = <u32>::sse_decode(deserializer);
+                return crate::api::sync::SyncEvent::PrivateLookup {
+                    attempt: var_attempt,
+                    attempts: var_attempts,
+                };
             }
             2 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
@@ -16301,8 +16314,14 @@ impl flutter_rust_bridge::IntoDart for crate::api::sweep::ScanEvent {
             crate::api::sweep::ScanEvent::Address { address } => {
                 [0.into_dart(), address.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::sweep::ScanEvent::PrivateLookup { attempt, attempts } => [
+                1.into_dart(),
+                attempt.into_into_dart().into_dart(),
+                attempts.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::sweep::ScanEvent::PrivateLookupFailed { reason } => {
-                [1.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [2.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -16614,7 +16633,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::sync::SyncEvent {
                 time.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::sync::SyncEvent::Transparent => [1.into_dart()].into_dart(),
+            crate::api::sync::SyncEvent::PrivateLookup { attempt, attempts } => [
+                1.into_dart(),
+                attempt.into_into_dart().into_dart(),
+                attempts.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::sync::SyncEvent::PrivateLookupFailed { reason } => {
                 [2.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
@@ -18662,8 +18686,13 @@ impl SseEncode for crate::api::sweep::ScanEvent {
                 <i32>::sse_encode(0, serializer);
                 <String>::sse_encode(address, serializer);
             }
-            crate::api::sweep::ScanEvent::PrivateLookupFailed { reason } => {
+            crate::api::sweep::ScanEvent::PrivateLookup { attempt, attempts } => {
                 <i32>::sse_encode(1, serializer);
+                <u32>::sse_encode(attempt, serializer);
+                <u32>::sse_encode(attempts, serializer);
+            }
+            crate::api::sweep::ScanEvent::PrivateLookupFailed { reason } => {
+                <i32>::sse_encode(2, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             _ => {
@@ -18881,8 +18910,10 @@ impl SseEncode for crate::api::sync::SyncEvent {
                 <u32>::sse_encode(height, serializer);
                 <u32>::sse_encode(time, serializer);
             }
-            crate::api::sync::SyncEvent::Transparent => {
+            crate::api::sync::SyncEvent::PrivateLookup { attempt, attempts } => {
                 <i32>::sse_encode(1, serializer);
+                <u32>::sse_encode(attempt, serializer);
+                <u32>::sse_encode(attempts, serializer);
             }
             crate::api::sync::SyncEvent::PrivateLookupFailed { reason } => {
                 <i32>::sse_encode(2, serializer);

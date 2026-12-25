@@ -52,7 +52,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(SyncEvent_Progress value)? progress,
-    TResult Function(SyncEvent_Transparent value)? transparent,
+    TResult Function(SyncEvent_PrivateLookup value)? privateLookup,
     TResult Function(SyncEvent_PrivateLookupFailed value)? privateLookupFailed,
     TResult Function(SyncEvent_Finished value)? finished,
     required TResult orElse(),
@@ -61,8 +61,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that);
-      case SyncEvent_Transparent() when transparent != null:
-        return transparent(_that);
+      case SyncEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that);
       case SyncEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that);
       case SyncEvent_Finished() when finished != null:
@@ -88,7 +88,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(SyncEvent_Progress value) progress,
-    required TResult Function(SyncEvent_Transparent value) transparent,
+    required TResult Function(SyncEvent_PrivateLookup value) privateLookup,
     required TResult Function(SyncEvent_PrivateLookupFailed value)
         privateLookupFailed,
     required TResult Function(SyncEvent_Finished value) finished,
@@ -97,8 +97,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress():
         return progress(_that);
-      case SyncEvent_Transparent():
-        return transparent(_that);
+      case SyncEvent_PrivateLookup():
+        return privateLookup(_that);
       case SyncEvent_PrivateLookupFailed():
         return privateLookupFailed(_that);
       case SyncEvent_Finished():
@@ -121,7 +121,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(SyncEvent_Progress value)? progress,
-    TResult? Function(SyncEvent_Transparent value)? transparent,
+    TResult? Function(SyncEvent_PrivateLookup value)? privateLookup,
     TResult? Function(SyncEvent_PrivateLookupFailed value)? privateLookupFailed,
     TResult? Function(SyncEvent_Finished value)? finished,
   }) {
@@ -129,8 +129,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that);
-      case SyncEvent_Transparent() when transparent != null:
-        return transparent(_that);
+      case SyncEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that);
       case SyncEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that);
       case SyncEvent_Finished() when finished != null:
@@ -155,7 +155,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(int height, int time)? progress,
-    TResult Function()? transparent,
+    TResult Function(int attempt, int attempts)? privateLookup,
     TResult Function(String reason)? privateLookupFailed,
     TResult Function(SyncOutcome outcome)? finished,
     required TResult orElse(),
@@ -164,8 +164,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that.height, _that.time);
-      case SyncEvent_Transparent() when transparent != null:
-        return transparent();
+      case SyncEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that.attempt, _that.attempts);
       case SyncEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that.reason);
       case SyncEvent_Finished() when finished != null:
@@ -191,7 +191,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult when<TResult extends Object?>({
     required TResult Function(int height, int time) progress,
-    required TResult Function() transparent,
+    required TResult Function(int attempt, int attempts) privateLookup,
     required TResult Function(String reason) privateLookupFailed,
     required TResult Function(SyncOutcome outcome) finished,
   }) {
@@ -199,8 +199,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress():
         return progress(_that.height, _that.time);
-      case SyncEvent_Transparent():
-        return transparent();
+      case SyncEvent_PrivateLookup():
+        return privateLookup(_that.attempt, _that.attempts);
       case SyncEvent_PrivateLookupFailed():
         return privateLookupFailed(_that.reason);
       case SyncEvent_Finished():
@@ -223,7 +223,7 @@ extension SyncEventPatterns on SyncEvent {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(int height, int time)? progress,
-    TResult? Function()? transparent,
+    TResult? Function(int attempt, int attempts)? privateLookup,
     TResult? Function(String reason)? privateLookupFailed,
     TResult? Function(SyncOutcome outcome)? finished,
   }) {
@@ -231,8 +231,8 @@ extension SyncEventPatterns on SyncEvent {
     switch (_that) {
       case SyncEvent_Progress() when progress != null:
         return progress(_that.height, _that.time);
-      case SyncEvent_Transparent() when transparent != null:
-        return transparent();
+      case SyncEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that.attempt, _that.attempts);
       case SyncEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that.reason);
       case SyncEvent_Finished() when finished != null:
@@ -319,21 +319,77 @@ class _$SyncEvent_ProgressCopyWithImpl<$Res>
 
 /// @nodoc
 
-class SyncEvent_Transparent extends SyncEvent {
-  const SyncEvent_Transparent() : super._();
+class SyncEvent_PrivateLookup extends SyncEvent {
+  const SyncEvent_PrivateLookup({required this.attempt, required this.attempts})
+      : super._();
+
+  final int attempt;
+  final int attempts;
+
+  /// Create a copy of SyncEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  $SyncEvent_PrivateLookupCopyWith<SyncEvent_PrivateLookup> get copyWith =>
+      _$SyncEvent_PrivateLookupCopyWithImpl<SyncEvent_PrivateLookup>(
+          this, _$identity);
 
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
-        (other.runtimeType == runtimeType && other is SyncEvent_Transparent);
+        (other.runtimeType == runtimeType &&
+            other is SyncEvent_PrivateLookup &&
+            (identical(other.attempt, attempt) || other.attempt == attempt) &&
+            (identical(other.attempts, attempts) ||
+                other.attempts == attempts));
   }
 
   @override
-  int get hashCode => runtimeType.hashCode;
+  int get hashCode {
+    return Object.hash(runtimeType, attempt, attempts);
+  }
 
   @override
   String toString() {
-    return 'SyncEvent.transparent()';
+    return 'SyncEvent.privateLookup(attempt: $attempt, attempts: $attempts)';
+  }
+}
+
+/// @nodoc
+abstract mixin class $SyncEvent_PrivateLookupCopyWith<$Res>
+    implements $SyncEventCopyWith<$Res> {
+  factory $SyncEvent_PrivateLookupCopyWith(SyncEvent_PrivateLookup value,
+          $Res Function(SyncEvent_PrivateLookup) _then) =
+      _$SyncEvent_PrivateLookupCopyWithImpl;
+  @useResult
+  $Res call({int attempt, int attempts});
+}
+
+/// @nodoc
+class _$SyncEvent_PrivateLookupCopyWithImpl<$Res>
+    implements $SyncEvent_PrivateLookupCopyWith<$Res> {
+  _$SyncEvent_PrivateLookupCopyWithImpl(this._self, this._then);
+
+  final SyncEvent_PrivateLookup _self;
+  final $Res Function(SyncEvent_PrivateLookup) _then;
+
+  /// Create a copy of SyncEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  $Res call({
+    Object? attempt = null,
+    Object? attempts = null,
+  }) {
+    return _then(SyncEvent_PrivateLookup(
+      attempt: null == attempt
+          ? _self.attempt
+          : attempt // ignore: cast_nullable_to_non_nullable
+              as int,
+      attempts: null == attempts
+          ? _self.attempts
+          : attempts // ignore: cast_nullable_to_non_nullable
+              as int,
+    ));
   }
 }
 

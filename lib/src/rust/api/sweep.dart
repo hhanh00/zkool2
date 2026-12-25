@@ -41,6 +41,14 @@ sealed class ScanEvent with _$ScanEvent {
     required String address,
   }) = ScanEvent_Address;
 
+  /// The addresses are being looked up privately. Sent again with each
+  /// attempt at a block check that failed, from the second on, and with the
+  /// first once one worked.
+  const factory ScanEvent.privateLookup({
+    required int attempt,
+    required int attempts,
+  }) = ScanEvent_PrivateLookup;
+
   /// The scan stopped because the addresses could not be looked up
   /// privately, and nothing was asked publicly: the user is to say what to
   /// do. What it had found is kept. The last event.

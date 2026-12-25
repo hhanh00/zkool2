@@ -10,6 +10,7 @@ use crate::io::SyncHeight;
 use crate::net::pir::PirMode;
 use crate::Sink;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use sqlx::Connection;
 
@@ -27,6 +28,7 @@ mod transparent;
 mod transparent_pir;
 
 use plan::{plan_sync, AccountSyncState, SyncRange};
+use crate::net::transparent_pir::{OnAttempt, CHECK_ATTEMPTS};
 use session::{Held, SyncRun};
 
 pub use shielded::{
@@ -187,7 +189,7 @@ async fn run_sync<S: Sink<SyncEvent> + Send + 'static>(
     }
     let (tx_progress, mut rx_progress) = channel::<SyncProgress>(1);
     // The steps that report no height, such as the Transparent PIR lookups.
-    let (tx_step, mut rx_step) = channel::<SyncEvent>(1);
+    let (tx_step, mut rx_step) = channel::<SyncEvent>(16);
     tokio::spawn(async move {
         loop {
             let event = tokio::select! {
@@ -314,7 +316,12 @@ async fn run_range(
     let private = match pir {
         PirMode::Off => None,
         _ => {
-            let _ = tx_step.send(SyncEvent::Transparent).await;
+            let step = tx_step.clone();
+            // Only shown: one that finds the channel full is dropped.
+            let on_attempt: OnAttempt = Arc::new(move |attempt| {
+                let _ = step.try_send(SyncEvent::PrivateLookup { attempt, attempts: CHECK_ATTEMPTS });
+            });
+            on_attempt(1);
             let tip = server_headers.get(&mut *client, &network, params.current_height).await?;
             let lookup = transparent_pir::transparent_pir_lookup(
                 c,
@@ -322,6 +329,7 @@ async fn run_range(
                 &account_ids,
                 &end_header,
                 &tip,
+                on_attempt,
                 run.cancellation(),
             )
             .await;

@@ -216,6 +216,9 @@ void main() {
     await tapDialog(tester, 'Run');
     final first = api.scanners.single;
     expect(first.public, isFalse);
+    first.progress.add(const ScanEvent.privateLookup(attempt: 2, attempts: 3));
+    await settle(tester);
+    expect(find.textContaining('block check failed, attempt 2 of 3'), findsOneWidget);
     first.progress.add(const ScanEvent.privateLookupFailed(reason: 'server down'));
     unawaited(first.progress.close());
     await settle(tester);

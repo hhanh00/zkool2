@@ -8,8 +8,11 @@ use crate::frb_generated::StreamSink;
 #[cfg(feature = "flutter")]
 use crate::{
     api::coin::Coin,
+    net::transparent_pir::CHECK_ATTEMPTS,
     sync::{transparent_sweep, PrivateLookupFailed},
 };
+#[cfg(feature = "flutter")]
+use std::sync::Arc;
 #[cfg(feature = "flutter")]
 use flutter_rust_bridge::frb;
 
@@ -18,6 +21,10 @@ use flutter_rust_bridge::frb;
 pub enum ScanEvent {
     /// The address being tried.
     Address { address: String },
+    /// The addresses are being looked up privately. Sent again with each
+    /// attempt at a block check that failed, from the second on, and with the
+    /// first once one worked.
+    PrivateLookup { attempt: u32, attempts: u32 },
     /// The scan stopped because the addresses could not be looked up
     /// privately, and nothing was asked publicly: the user is to say what to
     /// do. What it had found is kept. The last event.
@@ -56,7 +63,7 @@ impl TransparentScanner {
         with_context("Cannot scan the transparent addresses", async {
             let mut connection = c.get_connection().await?;
             let mut client = c.client().await?;
-            let addresses = events.clone();
+            let (addresses, lookups) = (events.clone(), events.clone());
             let result = transparent_sweep(
                 c,
                 &mut connection,
@@ -68,6 +75,9 @@ impl TransparentScanner {
                 move |address| {
                     let _ = addresses.add(ScanEvent::Address { address });
                 },
+                Arc::new(move |attempt| {
+                    let _ = lookups.add(ScanEvent::PrivateLookup { attempt, attempts: CHECK_ATTEMPTS });
+                }),
                 self.cancellation_token.clone(),
             )
             .await;

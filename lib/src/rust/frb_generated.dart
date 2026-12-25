@@ -9002,6 +9002,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           address: dco_decode_String(raw[1]),
         );
       case 1:
+        return ScanEvent_PrivateLookup(
+          attempt: dco_decode_u_32(raw[1]),
+          attempts: dco_decode_u_32(raw[2]),
+        );
+      case 2:
         return ScanEvent_PrivateLookupFailed(
           reason: dco_decode_String(raw[1]),
         );
@@ -9217,7 +9222,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           time: dco_decode_u_32(raw[2]),
         );
       case 1:
-        return SyncEvent_Transparent();
+        return SyncEvent_PrivateLookup(
+          attempt: dco_decode_u_32(raw[1]),
+          attempts: dco_decode_u_32(raw[2]),
+        );
       case 2:
         return SyncEvent_PrivateLookupFailed(
           reason: dco_decode_String(raw[1]),
@@ -11679,6 +11687,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_address = sse_decode_String(deserializer);
         return ScanEvent_Address(address: var_address);
       case 1:
+        var var_attempt = sse_decode_u_32(deserializer);
+        var var_attempts = sse_decode_u_32(deserializer);
+        return ScanEvent_PrivateLookup(
+            attempt: var_attempt, attempts: var_attempts);
+      case 2:
         var var_reason = sse_decode_String(deserializer);
         return ScanEvent_PrivateLookupFailed(reason: var_reason);
       default:
@@ -11904,7 +11917,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_time = sse_decode_u_32(deserializer);
         return SyncEvent_Progress(height: var_height, time: var_time);
       case 1:
-        return SyncEvent_Transparent();
+        var var_attempt = sse_decode_u_32(deserializer);
+        var var_attempts = sse_decode_u_32(deserializer);
+        return SyncEvent_PrivateLookup(
+            attempt: var_attempt, attempts: var_attempts);
       case 2:
         var var_reason = sse_decode_String(deserializer);
         return SyncEvent_PrivateLookupFailed(reason: var_reason);
@@ -14133,8 +14149,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case ScanEvent_Address(address: final address):
         sse_encode_i_32(0, serializer);
         sse_encode_String(address, serializer);
-      case ScanEvent_PrivateLookupFailed(reason: final reason):
+      case ScanEvent_PrivateLookup(
+          attempt: final attempt,
+          attempts: final attempts
+        ):
         sse_encode_i_32(1, serializer);
+        sse_encode_u_32(attempt, serializer);
+        sse_encode_u_32(attempts, serializer);
+      case ScanEvent_PrivateLookupFailed(reason: final reason):
+        sse_encode_i_32(2, serializer);
         sse_encode_String(reason, serializer);
     }
   }
@@ -14301,8 +14324,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(0, serializer);
         sse_encode_u_32(height, serializer);
         sse_encode_u_32(time, serializer);
-      case SyncEvent_Transparent():
+      case SyncEvent_PrivateLookup(
+          attempt: final attempt,
+          attempts: final attempts
+        ):
         sse_encode_i_32(1, serializer);
+        sse_encode_u_32(attempt, serializer);
+        sse_encode_u_32(attempts, serializer);
       case SyncEvent_PrivateLookupFailed(reason: final reason):
         sse_encode_i_32(2, serializer);
         sse_encode_String(reason, serializer);

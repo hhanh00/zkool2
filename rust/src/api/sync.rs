@@ -153,8 +153,10 @@ pub enum SyncOutcome {
 pub enum SyncEvent {
     Progress { height: u32, time: u32 },
     /// The transparent addresses are being looked up through Transparent
-    /// PIR, before the shielded scan of the range.
-    Transparent,
+    /// PIR, before the shielded scan of the range. Sent again with each
+    /// attempt at a block check that failed, from the second on, and with the
+    /// first once one worked.
+    PrivateLookup { attempt: u32, attempts: u32 },
     /// The sync stopped because that lookup failed, and nothing was asked
     /// publicly: the user is to say what to do. The last event.
     PrivateLookupFailed {

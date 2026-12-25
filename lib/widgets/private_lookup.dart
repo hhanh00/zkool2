@@ -4,6 +4,7 @@ import 'package:gap/gap.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/attention_banner.dart';
 
 /// What the user does about a private lookup that failed (#1800).
@@ -32,7 +33,7 @@ Future<PrivateLookupChoice?> askPrivateLookup(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("Your transparent addresses could not be looked up privately: ${_sentence(reason)} "
+            Text("Your transparent addresses could not be looked up privately: ${asSentence(reason)} "
                 "The $run stopped, and nothing was asked publicly."),
             const Gap(16),
             Text(canGoPublic
@@ -56,12 +57,6 @@ Future<PrivateLookupChoice?> askPrivateLookup(
       );
     },
   );
-}
-
-/// [reason] with one period at its end.
-String _sentence(String reason) {
-  final text = reason.trim();
-  return text.endsWith(".") ? text : "$text.";
 }
 
 /// Tells that the last sync of [account], or of any account when null,

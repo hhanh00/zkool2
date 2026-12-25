@@ -52,6 +52,7 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult maybeMap<TResult extends Object?>({
     TResult Function(ScanEvent_Address value)? address,
+    TResult Function(ScanEvent_PrivateLookup value)? privateLookup,
     TResult Function(ScanEvent_PrivateLookupFailed value)? privateLookupFailed,
     required TResult orElse(),
   }) {
@@ -59,6 +60,8 @@ extension ScanEventPatterns on ScanEvent {
     switch (_that) {
       case ScanEvent_Address() when address != null:
         return address(_that);
+      case ScanEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that);
       case ScanEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that);
       case _:
@@ -82,6 +85,7 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult map<TResult extends Object?>({
     required TResult Function(ScanEvent_Address value) address,
+    required TResult Function(ScanEvent_PrivateLookup value) privateLookup,
     required TResult Function(ScanEvent_PrivateLookupFailed value)
         privateLookupFailed,
   }) {
@@ -89,6 +93,8 @@ extension ScanEventPatterns on ScanEvent {
     switch (_that) {
       case ScanEvent_Address():
         return address(_that);
+      case ScanEvent_PrivateLookup():
+        return privateLookup(_that);
       case ScanEvent_PrivateLookupFailed():
         return privateLookupFailed(_that);
     }
@@ -109,12 +115,15 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult? mapOrNull<TResult extends Object?>({
     TResult? Function(ScanEvent_Address value)? address,
+    TResult? Function(ScanEvent_PrivateLookup value)? privateLookup,
     TResult? Function(ScanEvent_PrivateLookupFailed value)? privateLookupFailed,
   }) {
     final _that = this;
     switch (_that) {
       case ScanEvent_Address() when address != null:
         return address(_that);
+      case ScanEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that);
       case ScanEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that);
       case _:
@@ -137,6 +146,7 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult maybeWhen<TResult extends Object?>({
     TResult Function(String address)? address,
+    TResult Function(int attempt, int attempts)? privateLookup,
     TResult Function(String reason)? privateLookupFailed,
     required TResult orElse(),
   }) {
@@ -144,6 +154,8 @@ extension ScanEventPatterns on ScanEvent {
     switch (_that) {
       case ScanEvent_Address() when address != null:
         return address(_that.address);
+      case ScanEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that.attempt, _that.attempts);
       case ScanEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that.reason);
       case _:
@@ -167,12 +179,15 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult when<TResult extends Object?>({
     required TResult Function(String address) address,
+    required TResult Function(int attempt, int attempts) privateLookup,
     required TResult Function(String reason) privateLookupFailed,
   }) {
     final _that = this;
     switch (_that) {
       case ScanEvent_Address():
         return address(_that.address);
+      case ScanEvent_PrivateLookup():
+        return privateLookup(_that.attempt, _that.attempts);
       case ScanEvent_PrivateLookupFailed():
         return privateLookupFailed(_that.reason);
     }
@@ -193,12 +208,15 @@ extension ScanEventPatterns on ScanEvent {
   @optionalTypeArgs
   TResult? whenOrNull<TResult extends Object?>({
     TResult? Function(String address)? address,
+    TResult? Function(int attempt, int attempts)? privateLookup,
     TResult? Function(String reason)? privateLookupFailed,
   }) {
     final _that = this;
     switch (_that) {
       case ScanEvent_Address() when address != null:
         return address(_that.address);
+      case ScanEvent_PrivateLookup() when privateLookup != null:
+        return privateLookup(_that.attempt, _that.attempts);
       case ScanEvent_PrivateLookupFailed() when privateLookupFailed != null:
         return privateLookupFailed(_that.reason);
       case _:
@@ -269,6 +287,82 @@ class _$ScanEvent_AddressCopyWithImpl<$Res>
           ? _self.address
           : address // ignore: cast_nullable_to_non_nullable
               as String,
+    ));
+  }
+}
+
+/// @nodoc
+
+class ScanEvent_PrivateLookup extends ScanEvent {
+  const ScanEvent_PrivateLookup({required this.attempt, required this.attempts})
+      : super._();
+
+  final int attempt;
+  final int attempts;
+
+  /// Create a copy of ScanEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  $ScanEvent_PrivateLookupCopyWith<ScanEvent_PrivateLookup> get copyWith =>
+      _$ScanEvent_PrivateLookupCopyWithImpl<ScanEvent_PrivateLookup>(
+          this, _$identity);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is ScanEvent_PrivateLookup &&
+            (identical(other.attempt, attempt) || other.attempt == attempt) &&
+            (identical(other.attempts, attempts) ||
+                other.attempts == attempts));
+  }
+
+  @override
+  int get hashCode {
+    return Object.hash(runtimeType, attempt, attempts);
+  }
+
+  @override
+  String toString() {
+    return 'ScanEvent.privateLookup(attempt: $attempt, attempts: $attempts)';
+  }
+}
+
+/// @nodoc
+abstract mixin class $ScanEvent_PrivateLookupCopyWith<$Res>
+    implements $ScanEventCopyWith<$Res> {
+  factory $ScanEvent_PrivateLookupCopyWith(ScanEvent_PrivateLookup value,
+          $Res Function(ScanEvent_PrivateLookup) _then) =
+      _$ScanEvent_PrivateLookupCopyWithImpl;
+  @useResult
+  $Res call({int attempt, int attempts});
+}
+
+/// @nodoc
+class _$ScanEvent_PrivateLookupCopyWithImpl<$Res>
+    implements $ScanEvent_PrivateLookupCopyWith<$Res> {
+  _$ScanEvent_PrivateLookupCopyWithImpl(this._self, this._then);
+
+  final ScanEvent_PrivateLookup _self;
+  final $Res Function(ScanEvent_PrivateLookup) _then;
+
+  /// Create a copy of ScanEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  $Res call({
+    Object? attempt = null,
+    Object? attempts = null,
+  }) {
+    return _then(ScanEvent_PrivateLookup(
+      attempt: null == attempt
+          ? _self.attempt
+          : attempt // ignore: cast_nullable_to_non_nullable
+              as int,
+      attempts: null == attempts
+          ? _self.attempts
+          : attempts // ignore: cast_nullable_to_non_nullable
+              as int,
     ));
   }
 }

@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
@@ -237,6 +237,13 @@ fn failure(error: &anyhow::Error) -> HttpFailure {
 /// Opens a new connection to the wallet's own server.
 pub type Connect = Box<dyn Fn() -> BoxFuture<'static, Result<Client>> + Send + Sync>;
 
+/// Told which attempt at a block check is about to be made: the second and
+/// the third as they come, and the first again once one has worked.
+pub type OnAttempt = Arc<dyn Fn(u32) + Send + Sync>;
+
+/// How many times a block is asked for before the lookup fails.
+pub const CHECK_ATTEMPTS: u32 = RETRY_DELAYS.len() as u32 + 1;
+
 /// The waits before the second and the third request for a block (#1800).
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
@@ -257,6 +264,7 @@ pub struct WalletChain {
     client: Mutex<Option<Client>>,
     failure: Mutex<Option<String>>,
     retry_delays: [Duration; 2],
+    on_attempt: OnAttempt,
     handle: Handle,
     cancel: CancellationToken,
 }
@@ -268,6 +276,7 @@ impl WalletChain {
         connect: Connect,
         tip: Anchor,
         mut known: BTreeMap<u64, String>,
+        on_attempt: OnAttempt,
         handle: Handle,
         cancel: CancellationToken,
     ) -> Self {
@@ -280,6 +289,7 @@ impl WalletChain {
             client: Mutex::new(None),
             failure: Mutex::new(None),
             retry_delays: RETRY_DELAYS,
+            on_attempt,
             handle,
             cancel,
         }
@@ -329,18 +339,23 @@ impl WalletChain {
         let mut attempt = 1;
         loop {
             let error = match self.try_fetch(client, height).await {
-                Ok(hash) => return Ok(hash),
+                Ok(hash) => {
+                    if attempt > 1 {
+                        (self.on_attempt)(1);
+                    }
+                    return Ok(hash);
+                }
                 Err(error) => error,
             };
             warn!(
-                "checking block {height} failed (attempt {attempt} of {}): {error:#}",
-                self.retry_delays.len() + 1
+                "checking block {height} failed (attempt {attempt} of {CHECK_ATTEMPTS}): {error:#}"
             );
             let Some(delay) = delays.next() else {
                 return Err(error);
             };
-            tokio::time::sleep(*delay).await;
             attempt += 1;
+            (self.on_attempt)(attempt);
+            tokio::time::sleep(*delay).await;
         }
     }
 
@@ -507,7 +522,6 @@ pub fn display_entry<E: HttpExchange>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
     use tokio_stream::wrappers::ReceiverStream;
     use tonic::async_trait;
     use zcash_primitives::transaction::Transaction;
@@ -676,12 +690,14 @@ mod tests {
     }
 
     /// A chain over a server failing its first `fail` block requests, with
-    /// the connections opened and the requests received.
+    /// the connections opened, the requests received and the attempts told.
     fn chain(
         fail: usize,
         delay: Duration,
         cancel: CancellationToken,
-    ) -> (WalletChain, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    ) -> (WalletChain, Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<Mutex<Vec<u32>>>) {
+        let attempts = Arc::new(Mutex::new(vec![]));
+        let told = attempts.clone();
         let connections = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(AtomicUsize::new(0));
         let connect: Connect = {
@@ -697,18 +713,19 @@ mod tests {
             connect,
             target(),
             BTreeMap::new(),
+            Arc::new(move |attempt| told.lock().unwrap().push(attempt)),
             Handle::current(),
             cancel,
         );
         chain.retry_delays = [delay; 2];
-        (chain, connections, requests)
+        (chain, connections, requests, attempts)
     }
 
     /// A block request that fails is made again, on a new connection, and
     /// the connection that worked is kept (#1800).
     #[tokio::test]
     async fn a_failed_block_check_is_tried_again() {
-        let (chain, connections, requests) = chain(2, Duration::ZERO, CancellationToken::new());
+        let (chain, connections, requests, attempts) = chain(2, Duration::ZERO, CancellationToken::new());
         let chain = tokio::task::spawn_blocking(move || {
             assert_eq!(chain.hash_at(START), Some(hex::encode([START as u8; 32])));
             assert!(chain.hash_at(START + 1).is_some());
@@ -719,13 +736,14 @@ mod tests {
         assert_eq!(connections.load(Ordering::SeqCst), 3);
         assert_eq!(requests.load(Ordering::SeqCst), 4);
         assert_eq!(chain.failure(), None);
+        assert_eq!(*attempts.lock().unwrap(), [2, 3, 1]);
     }
 
     /// After the third failure the server's last error is reported, and no
     /// other height is asked for.
     #[tokio::test]
     async fn a_block_check_that_keeps_failing_reports_the_servers_error() {
-        let (chain, _, requests) = chain(usize::MAX, Duration::ZERO, CancellationToken::new());
+        let (chain, _, requests, attempts) = chain(usize::MAX, Duration::ZERO, CancellationToken::new());
         let chain = tokio::task::spawn_blocking(move || {
             assert_eq!(chain.is_accepted(START, "00"), Acceptance::Unknown);
             assert_eq!(chain.is_accepted(START + 1, "00"), Acceptance::Unknown);
@@ -734,6 +752,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(requests.load(Ordering::SeqCst), 3);
+        assert_eq!(*attempts.lock().unwrap(), [2, 3]);
         assert_eq!(
             chain.failure().unwrap(),
             format!("block {START} could not be checked with the wallet's server: server error 3")
@@ -744,7 +763,7 @@ mod tests {
     #[tokio::test]
     async fn a_cancel_stops_the_block_check() {
         let cancel = CancellationToken::new();
-        let (chain, _, requests) = chain(usize::MAX, Duration::from_secs(3600), cancel.clone());
+        let (chain, _, requests, _) = chain(usize::MAX, Duration::from_secs(3600), cancel.clone());
         let check = tokio::task::spawn_blocking(move || (chain.hash_at(START), chain.failure()));
         while requests.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(1)).await;

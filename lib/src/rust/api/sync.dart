@@ -95,8 +95,13 @@ sealed class SyncEvent with _$SyncEvent {
   }) = SyncEvent_Progress;
 
   /// The transparent addresses are being looked up through Transparent
-  /// PIR, before the shielded scan of the range.
-  const factory SyncEvent.transparent() = SyncEvent_Transparent;
+  /// PIR, before the shielded scan of the range. Sent again with each
+  /// attempt at a block check that failed, from the second on, and with the
+  /// first once one worked.
+  const factory SyncEvent.privateLookup({
+    required int attempt,
+    required int attempts,
+  }) = SyncEvent_PrivateLookup;
 
   /// The sync stopped because that lookup failed, and nothing was asked
   /// publicly: the user is to say what to do. The last event.

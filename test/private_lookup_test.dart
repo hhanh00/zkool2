@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart' show AnyhowException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zkool/router.dart' show navigatorKey;
 import 'package:zkool/src/rust/api/account.dart';
@@ -12,6 +13,7 @@ import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/private_lookup.dart';
+import 'package:zkool/widgets/sync_status.dart';
 
 // A sync whose private lookup of the transparent addresses fails stops, and
 // asks nothing publicly unless the user says so, for that sync only (#1800).
@@ -143,7 +145,8 @@ void main() {
   late SynchronizerNotifier synchronizer;
   final accounts = [_account(1, 'Savings'), _account(2, 'Daily')];
 
-  /// A page with the notices of the account list and of account 2.
+  /// A page with the notices of the account list and of account 2, the sync
+  /// status of the account page, and the list's for account 1.
   Future<void> open(WidgetTester tester, {PirMode mode = PirMode.whenPossible, bool locked = false}) async {
     await tester.pumpWidget(ProviderScope(
       overrides: [
@@ -156,7 +159,12 @@ void main() {
         home: Scaffold(
           body: Consumer(builder: (context, ref, _) {
             ref.watch(lifecycleProvider);
-            return const Column(children: [PrivateLookupNotice(), PrivateLookupNotice(account: 2)]);
+            return Column(children: [
+              const PrivateLookupNotice(),
+              const PrivateLookupNotice(account: 2),
+              const SyncStatus(),
+              SizedBox(width: 250, child: SmallProgressWidget(accounts.first)),
+            ]);
           }),
         ),
       ),
@@ -273,6 +281,68 @@ void main() {
     expect(api.requests.last.$2, isTrue);
     await finish(tester);
     expect(find.text(_notice), findsNothing);
+  });
+
+  testWidgets('the private lookup and its attempts are shown until the scan goes on', (tester) async {
+    await open(tester);
+    final height = tester.getSize(find.byType(SmallProgressWidget)).height;
+    await start(tester, [accounts.first], kind: SyncKind.auto);
+    api.streams.last.add(const SyncEvent.privateLookup(attempt: 1, attempts: 3));
+    await settle(tester);
+    expect(find.text('Looking up transparent addresses privately'), findsOneWidget);
+    expect(find.text('Private lookup'), findsOneWidget);
+    api.streams.last.add(const SyncEvent.privateLookup(attempt: 2, attempts: 3));
+    await settle(tester);
+    expect(
+      find.text('Looking up transparent addresses privately: block check failed, attempt 2 of 3'),
+      findsOneWidget,
+    );
+    expect(find.text('Private lookup, attempt 2 of 3'), findsOneWidget);
+    expect(tester.getSize(find.byType(SmallProgressWidget)).height, height, reason: 'the row does not move');
+
+    api.streams.last.add(const SyncEvent.progress(height: 150, time: 0));
+    await settle(tester);
+    expect(find.textContaining('rivate'), findsNothing);
+    expect(find.text('150'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('a failed sync counts down to its next attempt, and Retry now skips the wait', (tester) async {
+    await open(tester);
+    synchronizer.retryDelay = (_) => const Duration(seconds: 30);
+    await start(tester, [accounts.first]);
+    Future<void> fail() async {
+      api.streams.last.addError(AnyhowException('Cannot synchronize\n\nCaused by:\n    connection reset'));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await fail();
+    expect(find.text('Sync failed: connection reset.'), findsOneWidget);
+    expect(find.text('Next attempt in 30 s (1 of 10)'), findsOneWidget);
+    expect(find.text('Retrying in 30 s (1 of 10)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Next attempt in 24 s (1 of 10)'), findsOneWidget);
+    expect(find.text('Retrying in 24 s (1 of 10)'), findsOneWidget);
+    expect(api.requests, hasLength(1));
+
+    await tester.tap(find.text('Retry now'));
+    await settle(tester);
+    expect(api.requests, hasLength(2));
+    expect(find.text('Attempt 1 of 10'), findsOneWidget);
+    expect(find.text('Retry now'), findsNothing);
+
+    // Without it, the wait runs out by itself.
+    await fail();
+    expect(find.text('Next attempt in 30 s (2 of 10)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 31));
+    await settle(tester);
+    expect(api.requests, hasLength(3));
+    expect(find.text('Attempt 2 of 10'), findsOneWidget);
+    api.streams.last.add(const SyncEvent.progress(height: 150, time: 0));
+    await settle(tester);
+    expect(find.textContaining('of 10'), findsNothing, reason: 'it makes progress');
+    await finish(tester);
   });
 
   testWidgets('a locked app shows no question over the lock', (tester) async {
