@@ -126,7 +126,7 @@ void main() {
       await answerDialog(tester, "Database saved", "Ok");
       picker.picks.add(picker.saved.last);
       await tapTooltip(tester, "Load Database");
-      await answerDialog(tester, "Are you sure you want to restore the database? This file erase the contents of the selected database", "Ok");
+      await answerDialog(tester, "Are you sure you want to restore the database? This file erases the contents of the selected database and its voting data", "Ok");
       await answerDialog(tester, "Database restored", "Ok");
       await tester.tap(find.byIcon(Icons.delete));
       await answerDialog(tester, "Do you really want to delete the selected databases? This will remove all your data and cannot be undone!", "Ok");

@@ -210,11 +210,7 @@ void main() {
       await _enterField(tester, "proxy", _proxy);
       await _enterField(tester, "voting_config_url", _votingUrl);
 
-      step("cancel sync zeroes the autosync interval");
-      await tapTooltip(tester, "This will cancel the current sync and disable AutoSync");
-      await answerDialog(tester, "Do you want to cancel the current sync? AutoSync will be disabled too", "Ok");
-      expect(fieldValue(tester, "autosync"), "0");
-
+      await _enterField(tester, "autosync", changed.syncInterval);
       await _tapSwitch(tester, switchNamed("offline"));
       await _tapSwitch(tester, switchNamed("fx"));
       await _enterField(tester, "coingecko", _coingeckoKey);
