@@ -13,6 +13,7 @@ import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/router.dart';
+import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/whats_new.dart';
 
 class SplashPage extends ConsumerStatefulWidget {
@@ -109,7 +110,16 @@ class SplashPageState extends ConsumerState<SplashPage> {
     final news = await whatsNewToOffer(hasAccounts: accounts.any((a) => !a.internal));
     ref.read(whatsNewOfferProvider.notifier).set(news);
 
-    final settings = await ref.read(appSettingsProvider.future);
+    var settings = await ref.read(appSettingsProvider.future);
+    if (accounts.isEmpty) {
+      if (!mounted) return;
+      // Before anything connects.
+      if (await choosePrivacy(context, settings, c: c)) {
+        ref.invalidate(appSettingsProvider);
+        settings = await ref.read(appSettingsProvider.future);
+      }
+      if (!mounted) return;
+    }
     if (settings.vault && !settings.offline) {
       // initialize the Vault via provider
       await ref.read(vaultProvider.future);

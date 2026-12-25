@@ -18,6 +18,7 @@ import 'package:zkool/src/rust/api/mempool.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/privacy_choice.dart';
 
 import 'platform_fakes.dart';
 
@@ -65,10 +66,17 @@ class _Api implements RustLibApi {
   /// The properties and accounts of each wallet.
   final props = <String, Map<String, String>>{};
   final accounts = <String, List<Account>>{};
+  final networks = <String, String>{};
+  final details = <String, PrivateDetails>{};
 
   /// Each request: what, for which wallet, over which transport.
   final requests = <String>[];
   void record(String what, Coin c) => requests.add('$what ${(c as _Coin).file} ${c.transport ?? "unset"}');
+  /// The properties of a wallet the question writes.
+  Map<String, String> connection(String wallet) => {
+        for (final e in props[wallet]!.entries)
+          if (e.key == 'transport' || e.key == privacyAskedProp) e.key: e.value,
+      };
   Iterable<String> of(String what) => requests.where((r) => r.startsWith('$what '));
 
   @override
@@ -84,10 +92,13 @@ class _Api implements RustLibApi {
   Future<void> crateApiDbPutProp({required String key, required String value, required Coin c}) async =>
       props.putIfAbsent((c as _Coin).file, () => {})[key] = value;
   @override
-  Future<String> crateApiNetworkGetNetworkName({required Coin c}) async => 'mainnet';
+  Future<String> crateApiNetworkGetNetworkName({required Coin c}) async => networks[(c as _Coin).file] ?? 'mainnet';
   @override
   Future<PrivateDetails> crateApiDetailsGetPrivateDetails({required Coin c}) async =>
-      const PrivateDetails(mode: PirMode.off, server: '');
+      details[(c as _Coin).file] ?? const PrivateDetails(mode: PirMode.off, server: '');
+  @override
+  Future<void> crateApiDetailsSetPrivateDetails({required PrivateDetails settings, required Coin c}) async =>
+      details[(c as _Coin).file] = settings;
   @override
   Future<List<Account>> crateApiAccountListAccounts({required Coin c}) async => accounts[(c as _Coin).file] ?? [];
 
@@ -148,6 +159,8 @@ void main() {
     api.requests.clear();
     api.props.clear();
     api.accounts.clear();
+    api.networks.clear();
+    api.details.clear();
     mempool = _Mempool(api);
   });
   tearDown(() => dir.deleteSync(recursive: true));
@@ -162,11 +175,18 @@ void main() {
 
   void addWallet(String name, {required int transport, bool hasAccount = true}) {
     File('${dir.path}/$name.db').writeAsStringSync('');
-    api.props[name] = {'transport': '$transport'};
+    api.props[name] = {'transport': '$transport', 'privacy_asked': 'true'};
     api.accounts[name] = [if (hasAccount) _account(1)];
   }
 
-  Future<ProviderContainer> start(WidgetTester tester) async {
+  /// A wallet just created: no property, no account.
+  void newWallet(String name, {String? network, Map<String, String> props = const {}}) {
+    File('${dir.path}/$name.db').writeAsStringSync('');
+    api.props[name] = {...props};
+    if (network != null) api.networks[name] = network;
+  }
+
+  Future<ProviderContainer> start(WidgetTester tester, {bool asks = false}) async {
     router = GoRouter(navigatorKey: navigatorKey, initialLocation: '/splash', routes: [
       GoRoute(path: '/', builder: (context, state) => const Scaffold(body: Text('open'))),
       GoRoute(path: '/splash', builder: (context, state) => const SplashPage()),
@@ -176,7 +196,8 @@ void main() {
     addTearDown(router.dispose);
     await tester.pumpWidget(ProviderScope(child: MaterialApp.router(key: appKey, routerConfig: router)));
     await settle(tester);
-    expect(find.text('open'), findsOneWidget);
+    expect(find.text('open'), asks ? findsNothing : findsOneWidget);
+    expect(find.byType(PrivacyDialog), asks ? findsOneWidget : findsNothing);
     return ProviderScope.containerOf(appKey.currentContext!);
   }
 
@@ -246,5 +267,133 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
     expect(api.requests, isEmpty);
     await stop(tester, container);
+  });
+
+  group('a new wallet asks how to connect, before anything does', () {
+    /// Opens it with a price to fetch, and leaves the question unanswered.
+    Future<ProviderContainer> ask(WidgetTester tester, {String? network, Map<String, Object> prefs = const {}}) async {
+      useInMemoryPrefs({'database': 'new', 'get_fx': true, ...prefs});
+      newWallet('new', network: network);
+      final container = await start(tester, asks: true);
+      await tester.pump(const Duration(minutes: 1));
+      expect(api.requests, isEmpty);
+      return container;
+    }
+
+    Future<void> answer(WidgetTester tester) async {
+      await tester.tap(find.text('Continue'));
+      await settle(tester);
+      expect(find.text('open'), findsOneWidget);
+    }
+
+    testWidgets('Private is preselected: Tor, private details when possible', (tester) async {
+      final container = await ask(tester);
+      expect(find.textContaining('Where possible, looks up'), findsOneWidget);
+      await answer(tester);
+      expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
+      expect(api.details['new']!.mode, PirMode.whenPossible);
+      expect(api.requests, ['price new 1']);
+      final settings = container.read(appSettingsProvider).requireValue;
+      expect(settings.transport, 1);
+      expect(settings.privateDetails.mode, PirMode.whenPossible);
+      await stop(tester, container);
+    });
+
+    testWidgets('Direct', (tester) async {
+      // Tor, last chosen in another wallet, does not decide for this one.
+      final container = await ask(tester, prefs: {'transport': 1});
+      await tester.tap(find.text('Direct'));
+      await tester.pump();
+      await answer(tester);
+      expect(api.connection('new'), {'transport': '0', 'privacy_asked': 'true'});
+      expect(api.details['new']!.mode, PirMode.off);
+      expect(api.requests, ['price new 0']);
+      await stop(tester, container);
+    });
+
+    testWidgets('off Mainnet, Private is Tor alone', (tester) async {
+      final container = await ask(tester, network: 'testnet');
+      expect(find.textContaining('through Tor'), findsOneWidget);
+      expect(find.textContaining('Where possible, looks up'), findsNothing);
+      await answer(tester);
+      expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
+      expect(api.details, isEmpty);
+      await stop(tester, container);
+    });
+
+    testWidgets('it cannot be dismissed', (tester) async {
+      final container = await ask(tester);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(PrivacyDialog), findsOneWidget);
+      expect(api.connection('new'), isEmpty);
+      await answer(tester);
+      await stop(tester, container);
+    });
+
+    testWidgets('offline too', (tester) async {
+      final container = await ask(tester, prefs: {'offline': true});
+      await answer(tester);
+      expect(api.props['new']!['privacy_asked'], 'true');
+      expect(api.requests, isEmpty);
+      await stop(tester, container);
+    });
+
+    testWidgets('it fits a small phone with large text', (tester) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final container = await ask(tester);
+      expect(tester.takeException(), isNull);
+      await answer(tester);
+      await stop(tester, container);
+    });
+  });
+
+  testWidgets('a wallet with an account is not asked', (tester) async {
+    useInMemoryPrefs({'database': 'old'});
+    newWallet('old');
+    api.accounts['old'] = [_account(1)];
+    final container = await start(tester);
+    expect(api.connection('old'), isEmpty);
+    await stop(tester, container);
+  });
+
+  testWidgets('a wallet already asked is not asked again', (tester) async {
+    useInMemoryPrefs({'database': 'asked'});
+    addWallet('asked', transport: 1, hasAccount: false);
+    final container = await start(tester);
+    await stop(tester, container);
+  });
+
+  testWidgets('a wallet on a local server is direct and not asked', (tester) async {
+    // Tor, last chosen in another wallet, does not reach it.
+    useInMemoryPrefs({'database': 'local', 'transport': 1});
+    newWallet('local', network: 'regnet');
+    final container = await start(tester);
+    expect(api.connection('local'), {'transport': '0'});
+    expect(container.read(appSettingsProvider).requireValue.transport, 0);
+    await stop(tester, container);
+  });
+
+  testWidgets('it is asked once its server is another', (tester) async {
+    useInMemoryPrefs({'database': 'local'});
+    newWallet('local', network: 'regnet', props: {'transport': '0', 'lwd': 'https://zebra.example'});
+    final container = await start(tester, asks: true);
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    await stop(tester, container);
+  });
+
+  test('local servers', () {
+    for (final url in ['http://localhost:8137', 'http://LOCALHOST', 'http://127.0.0.1:9067', 'http://127.1.2.3', 'http://[::1]:9067']) {
+      expect(isLocalServer(url), isTrue, reason: url);
+    }
+    for (final url in ['https://zec.rocks', 'http://192.168.1.5:9067', 'https://localhost.example', 'nym://a.b@c', '', 'http://[bad']) {
+      expect(isLocalServer(url), isFalse, reason: url);
+    }
   });
 }
