@@ -567,9 +567,12 @@ pub async fn apply_tx_details(
 
     if let Some(reason) = &tx.incomplete {
         // Not an output the wallet knows of: a mark on the transaction,
-        // where a transparent one would be.
+        // where a transparent one would be, past those the details gave.
         let reason = reason.to_bytes().context("marking a transaction")?;
-        chain_log::record_pending_output(&mut db_tx, account, id_tx, tx.height, 0, 0, &reason)
+        let vout = (0..)
+            .find(|vout| !tx.outputs.iter().any(|o| o.pool == 0 && o.vout == *vout))
+            .unwrap_or_default();
+        chain_log::record_pending_output(&mut db_tx, account, id_tx, tx.height, 0, vout, &reason)
             .await?;
     } else {
         chain_log::clear_pending_outputs(&mut db_tx, id_tx).await?;

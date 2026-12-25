@@ -1,10 +1,12 @@
 //! The details pass: the memos, recipients and fee of the wallet's
 //! transactions, which the scan does not see.
 //!
-//! They come from the wallet's server, by transaction id, or privately, by
-//! position in the Ironwood tree (see [`crate::net::pir`]). Which of the two
-//! a transaction gets is decided by [`MissingTx::plan`], from the setting
-//! and from what the wallet knows of the transaction. The rule is that a
+//! They come from the wallet's server, by transaction id, or privately: by
+//! position in the Ironwood tree (see [`crate::net::pir`]), or for a
+//! transparent payment by its txid display entry (see
+//! [`crate::net::transparent_pir::display_entry`]). Which one a transaction
+//! gets is decided by [`MissingTx::plan`], from the setting and from what the
+//! wallet knows of the transaction. The rule is that a
 //! private lookup that fails is never followed by a public one: the details
 //! stay missing and the next pass tries again.
 //!
@@ -14,7 +16,7 @@
 //! outside the session ([`fetch`]).
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -23,7 +25,11 @@ use orchard::{
     note::ExtractedNoteCommitment,
 };
 use sqlx::{sqlite::SqliteRow, Row as _, SqliteConnection};
+use tokio_util::sync::CancellationToken;
 use zakura_pir_client::enhance::{transport::Transport, EnhanceRecord};
+use zakura_pir_client::transparent::{AddressKind, DisplayEntry, TxidDisplayService};
+use zcash_keys::encoding::AddressCodec as _;
+use zcash_transparent::address::TransparentAddress;
 
 use crate::{
     api::coin::{Coin, Network},
@@ -34,6 +40,7 @@ use crate::{
     net::pir::{
         self, HttpTransport, PendingAction, PirAction, PirData, PirError, PirMode, PirSession,
     },
+    net::transparent_pir::{display_entry, Exchange},
     pay::fee::{resolve_cost_per_action, FeeManager, InputPricing},
     sync::{
         driver::{Apply, DETAILS_BATCH},
@@ -116,6 +123,8 @@ enum Plan {
     Public,
     /// The outputs to look up, by index in the transaction.
     Private(BTreeMap<u32, PendingAction>),
+    /// A transparent payment: its txid display entry, looked up once.
+    Display,
     /// Not without the user's consent.
     AskUser,
 }
@@ -139,6 +148,9 @@ struct OwnNote {
 struct MissingTx {
     txid: Vec<u8>,
     height: u32,
+    /// What the transaction pays in fees, as far as the wallet knows: 0 when
+    /// it does not.
+    fee: u64,
     notes: Vec<OwnNote>,
     /// Pool and value of the notes it spent.
     spends: Vec<(u8, i64)>,
@@ -209,8 +221,8 @@ impl MissingTx {
         account: u32,
         id_tx: u32,
     ) -> Result<Option<Self>> {
-        let Some((txid, height)) = sqlx::query_as::<_, (Vec<u8>, u32)>(
-            "SELECT txid, height FROM transactions
+        let Some((txid, height, fee)) = sqlx::query_as::<_, (Vec<u8>, u32, i64)>(
+            "SELECT txid, height, fee FROM transactions
             WHERE account = ? AND id_tx = ? AND details = FALSE",
         )
         .bind(account)
@@ -245,6 +257,7 @@ impl MissingTx {
         let mut tx = Self {
             txid,
             height,
+            fee: u64::try_from(fee).unwrap_or_default(),
             notes,
             spends,
             outputs: vec![],
@@ -277,8 +290,13 @@ impl MissingTx {
         }
         // With it on, the addresses were looked up privately (#1788): a
         // request by id would tell the server which transaction is ours.
-        // Its fee came with the lookup.
+        // Its fee came with the lookup. A transparent payment's recipient is
+        // in its display entry, looked up privately too; what that lookup
+        // left unknown is marked, and waits for the user.
         if in_pool(&[0]) {
+            if self.transparent_spend() && self.pending.is_empty() {
+                return Plan::Display;
+            }
             return Plan::AskUser;
         }
         // Waits for the user whatever the setting: going public because a
@@ -435,6 +453,68 @@ impl MissingTx {
             Err(_) => tx.fee = server_fee.unwrap_or_default(),
         }
         Ok(tx)
+    }
+
+    /// Read the display entry of a [`Plan::Display`]: the fee and the first
+    /// two transparent outputs of the transaction (#1788).
+    ///
+    /// The entry is the server's word, as the history was. When the two
+    /// disagree, on the fee or on amounts the account's coins alone paid,
+    /// nothing of it is stored and the transaction waits for the user. An
+    /// entry that describes only a part of the transaction (more outputs, a
+    /// script with no address, a shielded part, another payer) gives what it
+    /// has, and the rest waits for the user too.
+    fn read_display(&self, network: &Network, entry: &DisplayEntry) -> DecryptedTx {
+        let mut tx = DecryptedTx {
+            txid: self.txid.clone(),
+            height: self.height,
+            fee: entry.fee,
+            outputs: vec![],
+            memos: vec![],
+            incomplete: None,
+            block: None,
+        };
+        if self.fee != 0 && self.fee != entry.fee {
+            tx.incomplete = Some(PirData::Unexplained);
+            return tx;
+        }
+        // A shielded part is a shielded recipient, which the entry does not
+        // name.
+        let mut partial = entry.shielded_components || entry.more_than_two_outputs();
+        for (vout, output) in entry.outputs.iter().enumerate() {
+            let Some(output) = output else {
+                continue;
+            };
+            let address = match output.address.kind {
+                AddressKind::P2pkh => TransparentAddress::PublicKeyHash(output.address.hash),
+                AddressKind::P2sh => TransparentAddress::ScriptHash(output.address.hash),
+                _ => {
+                    partial = true;
+                    continue;
+                }
+            };
+            tx.outputs.push(DecryptedOutput {
+                pool: 0,
+                vout: vout as u32,
+                value: output.value,
+                address: address.encode(network),
+            });
+        }
+        let spent: i64 = self.spends.iter().map(|(_, value)| value).sum();
+        let paid: u64 = tx.outputs.iter().map(|o| o.value).sum();
+        if !partial && u64::try_from(spent).ok() != Some(paid + entry.fee) {
+            if entry.input_count as usize == self.spends.len() {
+                tx.outputs.clear();
+                tx.incomplete = Some(PirData::Unexplained);
+                return tx;
+            }
+            // Someone else's coins paid into it as well.
+            partial = true;
+        }
+        if partial {
+            tx.incomplete = Some(PirData::PublicOnly);
+        }
+        tx
     }
 }
 
@@ -734,10 +814,60 @@ async fn look_up(
     Ok(Some(details))
 }
 
+/// Where display entries come from; a trait so that they can be tested
+/// without a server.
+trait Displays {
+    /// The display entry of `txid` (internal byte order), mined at `height`.
+    async fn entry(&mut self, txid: [u8; 32], height: u32) -> Result<DisplayEntry, PirError>;
+}
+
+/// The private details server's txid display, which the history passes'
+/// server serves too.
+struct DisplayServer {
+    service: Arc<TxidDisplayService>,
+    exchange: Arc<Exchange>,
+}
+
+impl Displays for DisplayServer {
+    async fn entry(&mut self, txid: [u8; 32], height: u32) -> Result<DisplayEntry, PirError> {
+        let service = Arc::clone(&self.service);
+        let exchange = Arc::clone(&self.exchange);
+        // The client is synchronous, like the history passes.
+        tokio::task::spawn_blocking(move || display_entry(&service, &*exchange, txid, height))
+            .await
+            .unwrap_or_else(|e| Err(PirError::Unreachable(e.to_string())))
+    }
+}
+
+/// Look one transparent payment up by its display entry; `None` as with
+/// [`look_up`].
+async fn look_up_display(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    displays: &mut impl Displays,
+    mode: PirMode,
+    account: u32,
+    id_tx: u32,
+) -> Result<Option<Result<DecryptedTx, PirError>>> {
+    let Some(tx) = MissingTx::load(connection, account, id_tx).await? else {
+        return Ok(None);
+    };
+    let keys = Keys::load(connection, account).await?;
+    if tx.plan(mode, &keys) != Plan::Display {
+        return Ok(None);
+    }
+    let txid: [u8; 32] = tx.txid.as_slice().try_into()?;
+    let entry = displays.entry(txid, tx.height).await;
+    Ok(Some(entry.map(|entry| tx.read_display(network, &entry))))
+}
+
 /// Whether the error is the server's, so that the next lookup would meet it
 /// too.
 fn stops_the_pass(error: &PirError) -> bool {
-    !matches!(error, PirError::NotYetCovered | PirError::Unreadable(_))
+    !matches!(
+        error,
+        PirError::NotYetCovered | PirError::TooFewRecent | PirError::Unreadable(_)
+    )
 }
 
 /// Look up everything that is planned to be, one transaction at a time, each
@@ -752,6 +882,7 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
     }
 
     let mut wanted = vec![];
+    let mut displays = vec![];
     for &account in accounts {
         let keys = Keys::load(&mut connection, account).await?;
         let mut waiting = 0;
@@ -759,6 +890,7 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
             let tx = MissingTx::load(&mut connection, account, id_tx).await?;
             match tx.map(|tx| tx.plan(setting, &keys)) {
                 Some(Plan::Private(_)) => wanted.push((account, id_tx, txid)),
+                Some(Plan::Display) => displays.push((account, id_tx, txid)),
                 Some(Plan::AskUser) => waiting += 1,
                 _ => {}
             }
@@ -768,6 +900,26 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
                 "account {account}: the details of {waiting} transactions are {}",
                 MissingReason::PublicOnly
             );
+        }
+    }
+    if !displays.is_empty() {
+        let server = async {
+            let url = pir::server_url(&mut connection).await?;
+            let route = c.route(LOOKUP_TIMEOUT)?;
+            let handle = tokio::runtime::Handle::current();
+            Ok::<_, anyhow::Error>(DisplayServer {
+                service: Arc::new(TxidDisplayService::new()),
+                exchange: Arc::new(Exchange::new(route, &url, handle, CancellationToken::new())),
+            })
+        }
+        .await;
+        match server {
+            Ok(mut server) => fetch_displays(c, &mut connection, &mut server, &displays).await?,
+            Err(e) => {
+                for (account, _, txid) in &displays {
+                    c.details.failed(*account, txid, format!("{e:#}"));
+                }
+            }
         }
     }
     if wanted.is_empty() {
@@ -840,6 +992,44 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
         if complete {
             c.details.succeeded(*account, txid);
         }
+    }
+    Ok(())
+}
+
+/// Look up the display entries of `wanted`, one at a time, each stored
+/// before the next one is asked for. A lookup that fails leaves the
+/// transaction for the next pass, and is never followed by a public request.
+async fn fetch_displays(
+    c: &Coin,
+    connection: &mut SqliteConnection,
+    displays: &mut impl Displays,
+    wanted: &[(u32, u32, Vec<u8>)],
+) -> Result<()> {
+    let network = c.network();
+    for (i, (account, id_tx, txid)) in wanted.iter().enumerate() {
+        let mode = mode(c, connection).await?;
+        let found =
+            look_up_display(&network, connection, displays, mode, *account, *id_tx).await?;
+        let tx = match found {
+            None => continue,
+            Some(Ok(tx)) => tx,
+            Some(Err(e)) if stops_the_pass(&e) => {
+                for (account, _, txid) in &wanted[i..] {
+                    c.details.failed(*account, txid, e.to_string());
+                }
+                break;
+            }
+            Some(Err(e)) => {
+                c.details.failed(*account, txid, e.to_string());
+                continue;
+            }
+        };
+        let details = Apply::TxDetails {
+            account: *account,
+            txs: vec![tx],
+        };
+        c.driver()?.apply(c, details).await?;
+        c.details.succeeded(*account, txid);
     }
     Ok(())
 }
@@ -1672,25 +1862,269 @@ mod tests {
         assert_eq!(reasons, [(ids[1], MissingReason::PublicOnly)]);
     }
 
-    /// With the setting on, a transparent payment misses only its
-    /// recipient; one with a shielded part misses more (#1788).
+    /// With the setting on, a transparent payment is looked up by its
+    /// display entry; one with a shielded part waits for the user (#1788).
     #[tokio::test]
-    async fn a_transparent_payment_misses_only_its_recipient() {
+    async fn a_transparent_payment_is_planned_for_its_display_entry() {
         let (coin, ours) = wallet().await;
         let mut db = coin.get_connection().await.unwrap();
         let note = seal(1, &ours, 70_000, None, "", Shape::default());
         let (transparent, _) = scanned(&mut db, 1, &[(0, 80_000)], &[]).await;
         let (mixed, _) = scanned(&mut db, 2, &[(0, 80_000)], &[(&note, true)]).await;
+        assert_eq!(plan(&mut db, PirMode::Off, transparent).await, Plan::Public);
         for mode in [PirMode::WhenPossible, PirMode::Always] {
             set_private_details(&coin, mode, "").await.unwrap();
+            assert_eq!(plan(&mut db, mode, transparent).await, Plan::Display);
             assert_eq!(
                 missing(&coin, ACCOUNT).await.unwrap(),
                 [
-                    (transparent, MissingReason::RecipientPublicOnly),
+                    (transparent, MissingReason::NotFetchedYet),
                     (mixed, MissingReason::PublicOnly)
                 ],
                 "{mode:?}"
             );
         }
+    }
+
+    /// Display entries by txid, and the txids asked for.
+    #[derive(Default)]
+    struct Entries {
+        entries: HashMap<[u8; 32], Result<DisplayEntry, PirError>>,
+        asked: Vec<[u8; 32]>,
+    }
+
+    impl Displays for Entries {
+        async fn entry(&mut self, txid: [u8; 32], _: u32) -> Result<DisplayEntry, PirError> {
+            self.asked.push(txid);
+            self.entries
+                .get(&txid)
+                .cloned()
+                .unwrap_or(Err(PirError::NotYetCovered))
+        }
+    }
+
+    /// The entry of a payment of the account's `inputs` inputs, paying
+    /// `outputs` (value, kind, the byte of its hash) out of `count`.
+    fn display(
+        fee: u64,
+        inputs: u32,
+        outputs: &[(u64, AddressKind, u8)],
+        count: u32,
+    ) -> DisplayEntry {
+        use zakura_pir_client::transparent::testing::shard::txid::Tag;
+        use zakura_pir_client::transparent::{EntryAddress, EntryOutput};
+        let mut slots = [None, None];
+        for (slot, (value, kind, byte)) in slots.iter_mut().zip(outputs) {
+            *slot = Some(EntryOutput {
+                value: *value,
+                address: EntryAddress {
+                    kind: *kind,
+                    hash: [*byte; 20],
+                },
+            });
+        }
+        DisplayEntry {
+            tag: Tag([1; 16]),
+            coinbase: false,
+            shielded_components: false,
+            multiple_source_scripts: false,
+            shielded_and_transparent_funding: false,
+            fee,
+            input_count: inputs,
+            output_count: count,
+            source: EntryAddress {
+                kind: AddressKind::P2pkh,
+                hash: [9; 20],
+            },
+            outputs: slots,
+        }
+    }
+
+    /// A transparent payment of 80,000 recorded by the history, with its
+    /// fee of 10,000.
+    async fn transparent_payment(db: &mut SqliteConnection, id: u8) -> u32 {
+        let (id_tx, _) = scanned(db, id, &[(0, 80_000)], &[]).await;
+        chain_log::set_transaction_fee(db, id_tx, 10_000).await.unwrap();
+        id_tx
+    }
+
+    async fn display_pass(coin: &Coin, entries: &mut Entries, ids: &[u32]) {
+        let mut db = coin.get_connection().await.unwrap();
+        let mut wanted = vec![];
+        for &id_tx in ids {
+            let txid: Vec<u8> = sqlx::query_scalar("SELECT txid FROM transactions WHERE id_tx = ?")
+                .bind(id_tx)
+                .fetch_one(&mut *db)
+                .await
+                .unwrap();
+            wanted.push((ACCOUNT, id_tx, txid));
+        }
+        fetch_displays(coin, &mut db, entries, &wanted).await.unwrap();
+    }
+
+    /// Pool, index, value, address and mark of an output.
+    type Output = (u8, u32, i64, String, Option<Vec<u8>>);
+
+    /// The transaction's outputs.
+    async fn outputs(db: &mut SqliteConnection, id_tx: u32) -> Vec<Output> {
+        sqlx::query_as(
+            "SELECT pool, vout, value, address, pir_data FROM outputs WHERE tx = ? ORDER BY vout",
+        )
+        .bind(id_tx)
+        .fetch_all(db)
+        .await
+        .unwrap()
+    }
+
+    fn p2pkh(byte: u8) -> String {
+        TransparentAddress::PublicKeyHash([byte; 20]).encode(&Network::Main)
+    }
+
+    /// The entry of a transparent payment gives its recipient and its
+    /// change, so it needs nothing more (#1788).
+    #[tokio::test]
+    async fn a_transparent_payment_is_read_from_its_display_entry() {
+        let (coin, _) = wallet().await;
+        let mut db = coin.get_connection().await.unwrap();
+        set_private_details(&coin, PirMode::Always, "").await.unwrap();
+        let id_tx = transparent_payment(&mut db, 1).await;
+        let paid = [(50_000, AddressKind::P2pkh, 1), (20_000, AddressKind::P2sh, 2)];
+        let mut entries = Entries::default();
+        entries.entries.insert([1; 32], Ok(display(10_000, 1, &paid, 2)));
+        display_pass(&coin, &mut entries, &[id_tx]).await;
+
+        let p2sh = TransparentAddress::ScriptHash([2; 20]).encode(&Network::Main);
+        assert_eq!(
+            outputs(&mut db, id_tx).await,
+            [(0, 0, 50_000, p2pkh(1), None), (0, 1, 20_000, p2sh, None)]
+        );
+        let (fee, _, _, details) = summary(&mut db, id_tx).await;
+        assert_eq!((fee, details), (10_000, true));
+        assert!(missing(&coin, ACCOUNT).await.unwrap().is_empty());
+    }
+
+    /// An entry that describes a part of the payment gives what it has; the
+    /// rest waits for the user, and the entry is not asked for again.
+    #[tokio::test]
+    async fn a_display_entry_of_a_part_is_kept_and_not_asked_for_again() {
+        let one = |kind| [(50_000, kind, 1)];
+        let more = [(50_000, AddressKind::P2pkh, 1), (10_000, AddressKind::P2pkh, 2)];
+        let shielded = DisplayEntry {
+            shielded_components: true,
+            ..display(10_000, 1, &one(AddressKind::P2pkh), 1)
+        };
+        type Case = (&'static str, DisplayEntry, Vec<Output>);
+        let cases: [Case; 4] = [
+            (
+                "more than two outputs",
+                display(10_000, 1, &more, 3),
+                vec![
+                    (0, 0, 50_000, p2pkh(1), None),
+                    (0, 1, 10_000, p2pkh(2), None),
+                    (0, 2, 0, String::new(), Some(vec![1])),
+                ],
+            ),
+            (
+                "a script with no address",
+                display(10_000, 1, &one(AddressKind::Other), 1),
+                vec![(0, 0, 0, String::new(), Some(vec![1]))],
+            ),
+            (
+                "a shielded part",
+                shielded,
+                vec![
+                    (0, 0, 50_000, p2pkh(1), None),
+                    (0, 1, 0, String::new(), Some(vec![1])),
+                ],
+            ),
+            (
+                "another payer",
+                display(10_000, 2, &[(100_000, AddressKind::P2pkh, 1)], 1),
+                vec![
+                    (0, 0, 100_000, p2pkh(1), None),
+                    (0, 1, 0, String::new(), Some(vec![1])),
+                ],
+            ),
+        ];
+        for (case, entry, expected) in cases {
+            let (coin, _) = wallet().await;
+            let mut db = coin.get_connection().await.unwrap();
+            set_private_details(&coin, PirMode::WhenPossible, "").await.unwrap();
+            let id_tx = transparent_payment(&mut db, 1).await;
+            let mut entries = Entries::default();
+            entries.entries.insert([1; 32], Ok(entry));
+            display_pass(&coin, &mut entries, &[id_tx]).await;
+            assert_eq!(outputs(&mut db, id_tx).await, expected, "{case}");
+            assert_eq!(
+                missing(&coin, ACCOUNT).await.unwrap(),
+                [(id_tx, MissingReason::RecipientPublicOnly)],
+                "{case}"
+            );
+            display_pass(&coin, &mut entries, &[id_tx]).await;
+            assert_eq!(entries.asked.len(), 1, "{case}");
+        }
+    }
+
+    /// An entry the history contradicts is not stored: the transaction
+    /// waits for the user, and is looked up again on another server.
+    #[tokio::test]
+    async fn a_display_entry_the_history_contradicts_is_not_stored() {
+        let paid = [(50_000, AddressKind::P2pkh, 1), (20_000, AddressKind::P2pkh, 2)];
+        let short = [(50_000, AddressKind::P2pkh, 1), (10_000, AddressKind::P2pkh, 2)];
+        for (case, entry) in [
+            ("another fee", display(15_000, 1, &paid, 2)),
+            ("amounts that do not add up", display(10_000, 1, &short, 2)),
+        ] {
+            let (coin, _) = wallet().await;
+            let mut db = coin.get_connection().await.unwrap();
+            set_private_details(&coin, PirMode::Always, "").await.unwrap();
+            let id_tx = transparent_payment(&mut db, 1).await;
+            let mut entries = Entries::default();
+            entries.entries.insert([1; 32], Ok(entry));
+            display_pass(&coin, &mut entries, &[id_tx]).await;
+            assert_eq!(
+                outputs(&mut db, id_tx).await,
+                [(0, 0, 0, String::new(), Some(vec![0]))],
+                "{case}"
+            );
+            let (fee, _, _, details) = summary(&mut db, id_tx).await;
+            assert_eq!((fee, details), (10_000, false), "{case}");
+            assert_eq!(plan(&mut db, PirMode::Always, id_tx).await, Plan::AskUser);
+
+            set_private_details(&coin, PirMode::Always, "https://other.example")
+                .await
+                .unwrap();
+            assert_eq!(plan(&mut db, PirMode::Always, id_tx).await, Plan::Display, "{case}");
+        }
+    }
+
+    /// A lookup the server refuses for now is reported and asked again on
+    /// the next pass, never publicly; one the server cannot serve stops the
+    /// pass.
+    #[tokio::test]
+    async fn a_refused_display_lookup_is_asked_again_on_the_next_pass() {
+        let (coin, _) = wallet().await;
+        let mut db = coin.get_connection().await.unwrap();
+        set_private_details(&coin, PirMode::WhenPossible, "").await.unwrap();
+        let first = transparent_payment(&mut db, 1).await;
+        let second = transparent_payment(&mut db, 2).await;
+        let mut entries = Entries::default();
+        entries.entries.insert([1; 32], Err(PirError::TooFewRecent));
+        display_pass(&coin, &mut entries, &[first]).await;
+        display_pass(&coin, &mut entries, &[first]).await;
+        assert_eq!(entries.asked, [[1; 32], [1; 32]]);
+        let failed = MissingReason::Failed {
+            error: PirError::TooFewRecent.to_string(),
+        };
+        assert_eq!(missing_reason(&coin, ACCOUNT, first).await.unwrap(), Some(failed));
+
+        entries.entries.insert([1; 32], Err(PirError::Busy));
+        entries.asked.clear();
+        display_pass(&coin, &mut entries, &[first, second]).await;
+        assert_eq!(entries.asked, [[1; 32]], "the busy server is not asked again");
+        let busy = MissingReason::Failed {
+            error: PirError::Busy.to_string(),
+        };
+        assert_eq!(missing_reason(&coin, ACCOUNT, second).await.unwrap(), Some(busy));
     }
 }

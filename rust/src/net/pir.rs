@@ -85,6 +85,11 @@ pub enum PirError {
     /// The action is newer than what the server has indexed.
     #[error("the private details server has not reached this transaction yet")]
     NotYetCovered,
+    /// Its recent blocks hold too few transactions to hide it among (#1788).
+    #[error(
+        "the private details server has too few recent transactions to hide this one among yet"
+    )]
+    TooFewRecent,
 }
 
 impl PirError {

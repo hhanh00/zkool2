@@ -7,6 +7,10 @@
 //! pass runs on a blocking thread, and its HTTP requests and chain lookups go
 //! back to the runtime through [`Handle::block_on`].
 //!
+//! A transparent payment's recipients come the same way, from its txid
+//! display entry ([`display_entry`]): the server learns the shard of its
+//! height, not the txid.
+//!
 //! The engine keeps its own state next to the wallet database, in the
 //! folder `<wallet.db>.pir`. That state names the wallet's scripts, so it
 //! is encrypted like the wallet database: the store is opened on a
@@ -33,12 +37,14 @@ use zakura_pir_client::transparent::engine::{
 };
 use zakura_pir_client::transparent::engine_store::SqliteStore;
 use zakura_pir_client::transparent::{
-    HttpExchange, HttpFailure, HttpMethod, HttpReply, HttpRequest, TransparentPirHttp,
+    DisplayEntry, HttpExchange, HttpFailure, HttpMethod, HttpReply, HttpRequest,
+    TransparentPirHttp, TxidDisplayService, TxidError, TxidLookup,
 };
 use zakura_pir_protocol::transparent::filter::ShardMap;
 
 use crate::api::coin::Network;
 use crate::net::http::Route;
+use crate::net::pir::PirError;
 use crate::Client;
 
 /// The shard schema this wallet reads. A server that serves another one
@@ -398,6 +404,35 @@ fn publication(
     bail!("the server's shard map and init disagree")
 }
 
+/// The display entry of the transaction `txid` (internal byte order) mined
+/// at `height`: its fee and its first two transparent outputs, looked up
+/// privately. The server learns the shard of the height, not the txid
+/// (#1788). Blocking, like the history passes.
+pub fn display_entry<E: HttpExchange>(
+    service: &TxidDisplayService,
+    exchange: &E,
+    txid: [u8; 32],
+    height: u32,
+) -> Result<DisplayEntry, PirError> {
+    let lookup = service.lookup(exchange, txid, u64::from(height), &|| false);
+    match lookup.found {
+        Ok(TxidLookup::Found { entry, .. }) => Ok(entry),
+        // A mined transaction it has no entry for yet: its shard is still
+        // being published.
+        Ok(TxidLookup::Absent | TxidLookup::PlacementUnknown(_)) => Err(PirError::NotYetCovered),
+        // A query would narrow the txid down to a few: it waits for more
+        // blocks.
+        Ok(TxidLookup::RecentBelowFloor) => Err(PirError::TooFewRecent),
+        Ok(TxidLookup::Unsupported) => Err(PirError::UpdateNeeded),
+        Err(TxidError::Unavailable { .. }) => Err(PirError::Busy),
+        Err(TxidError::Refused(status)) => {
+            Err(PirError::Unreachable(format!("HTTP status {status}")))
+        }
+        Err(TxidError::Protocol(kind)) => Err(PirError::Unreadable(format!("{kind:?}"))),
+        Err(error) => Err(PirError::Unreachable(error.to_string())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +762,70 @@ mod tests {
                 metered.bytes.get(),
                 started.elapsed()
             );
+            Ok(())
+        })
+        .await?
+    }
+
+    /// The crate's txid display publication as an exchange: one recent
+    /// shard that holds no entry.
+    struct Displays(zakura_pir_client::transparent::testing::TxidPublication);
+
+    impl HttpExchange for Displays {
+        fn send(&self, request: &HttpRequest) -> Result<HttpReply, HttpFailure> {
+            Ok(self.0.answer(request.method, &request.path, &request.body))
+        }
+    }
+
+    /// A display lookup sends its whole private transcript, and a txid the
+    /// server holds no entry for is not covered yet (#1788).
+    #[test]
+    fn a_display_lookup_of_a_txid_without_an_entry_is_not_covered_yet() {
+        let publication = zakura_pir_client::transparent::testing::TxidPublication::new(100, 200);
+        let metered = Metered {
+            inner: Displays(publication),
+            requests: Default::default(),
+            bytes: Default::default(),
+        };
+        let service = TxidDisplayService::new();
+        let found = display_entry(&service, &metered, [7; 32], 150);
+        assert_eq!(found, Err(PirError::NotYetCovered));
+        assert!(metered.requests.get() > 2, "the private query was sent");
+    }
+
+    /// Live: the display entry of `ZKOOL_PIR_TXID` (`<txid as shown>:<height>`)
+    /// on Mainnet, twice, with what each lookup cost: the first sets the
+    /// client up. Run by hand with `--ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the Mainnet server"]
+    async fn mainnet_display_cost() -> Result<()> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let given = std::env::var("ZKOOL_PIR_TXID").context("ZKOOL_PIR_TXID=<txid>:<height>")?;
+        let (txid, height) = given.split_once(':').context("<txid>:<height>")?;
+        let mut txid: [u8; 32] = hex::decode(txid)?.try_into().map_err(|_| anyhow!("a txid"))?;
+        txid.reverse();
+        let height: u32 = height.parse()?;
+        let route = Route::Direct(reqwest::Client::new());
+        let server = crate::net::pir::DEFAULT_SERVER.to_owned();
+        let handle = Handle::current();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let metered = Metered {
+                inner: Exchange::new(route, &server, handle, CancellationToken::new()),
+                requests: Default::default(),
+                bytes: Default::default(),
+            };
+            let service = TxidDisplayService::new();
+            for lookup in ["first", "second"] {
+                let (requests, bytes) = (metered.requests.get(), metered.bytes.get());
+                let started = std::time::Instant::now();
+                let entry = display_entry(&service, &metered, txid, height);
+                eprintln!(
+                    "{lookup} lookup: {} requests, {} bytes, {:?}: {entry:?}",
+                    metered.requests.get() - requests,
+                    metered.bytes.get() - bytes,
+                    started.elapsed()
+                );
+            }
             Ok(())
         })
         .await?
