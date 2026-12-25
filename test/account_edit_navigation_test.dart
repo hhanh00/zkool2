@@ -11,6 +11,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/utils.dart' show birthHeightHelper;
 
 class _FakeCoin implements Coin {
   @override
@@ -23,6 +24,9 @@ class _Api implements RustLibApi {
 
   @override
   Coin crateApiCoinCoinNew({int? defaultCoin}) => _FakeCoin();
+
+  @override
+  int crateApiAccountRoundBirthHeight({required int height}) => height < 1000 ? 1 : height - height % 1000;
 
   @override
   Future<void> crateApiAccountUpdateAccount({required AccountUpdate update, required Coin c}) async {
@@ -80,14 +84,14 @@ class _Settings extends AppSettingsNotifier {
       );
 }
 
-Account _account({int id = 1, bool fixedInternalChange = false}) => Account(
+Account _account({int id = 1, int birth = 100, bool fixedInternalChange = false}) => Account(
       coin: 3,
       id: id,
       name: 'Original',
       aindex: 0,
       dindex: 0,
       useInternal: false,
-      birth: 100,
+      birth: birth,
       folder: const Folder(id: 0, name: ''),
       position: 0,
       hidden: false,
@@ -196,7 +200,7 @@ void main() {
 
   testWidgets('birth height changes warn and reset only after save confirmation', (tester) async {
     final router = await openEditor(tester);
-    await tester.enterText(find.byType(TextField).at(1), '200');
+    await tester.enterText(find.byType(TextField).at(1), '2500750');
     expect(api.updates, isEmpty);
     expect(api.resets, isEmpty);
     router.pop();
@@ -204,9 +208,32 @@ void main() {
     expect(find.textContaining('clear the affected accounts'), findsOneWidget);
     await tester.tap(find.text('Save and leave'));
     await tester.pumpAndSettle();
-    expect(api.updates.single.birth, 200);
+    expect(api.updates.single.birth, 2500000);
     expect(api.resets, [1]);
     expect(find.text('Account list'), findsOneWidget);
+  });
+
+  testWidgets('a birth height that rounds to the stored one changes nothing (#1787)', (tester) async {
+    final router = await openEditor(tester, accounts: [_account(birth: 2500000)]);
+    expect(find.text(birthHeightHelper), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(1), '2500750');
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Account list'), findsOneWidget, reason: 'nothing to confirm');
+    expect(api.updates, isEmpty);
+    expect(api.resets, isEmpty);
+  });
+
+  testWidgets('an exact birth height from before the rounding stays when something else changes', (tester) async {
+    final router = await openEditor(tester, accounts: [_account(birth: 2500750)]);
+    await tester.enterText(find.byType(TextField).first, 'Renamed');
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('clear the affected accounts'), findsNothing);
+    await tester.tap(find.text('Save and leave'));
+    await tester.pumpAndSettle();
+    expect(api.updates.single.birth, isNull);
+    expect(api.resets, isEmpty);
   });
 
   testWidgets('internal change is staged and reset on confirmed exit', (tester) async {

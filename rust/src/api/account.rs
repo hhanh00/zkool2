@@ -268,7 +268,7 @@ pub async fn update_account(update: &AccountUpdate, c: &Coin) -> Result<()> {
                 .execute(&mut *connection)
                 .await?;
         }
-        if let Some(ref birth) = update.birth {
+        if let Some(birth) = update.birth.map(crate::account::round_birth_height) {
             sqlx::query("UPDATE accounts SET birth = ? WHERE id_account = ?")
                 .bind(birth)
                 .bind(update.id)
@@ -332,6 +332,13 @@ pub async fn reorder_account(old_position: u32, new_position: u32, c: &Coin) -> 
         crate::db::reorder_account(&mut connection, old_position, new_position).await
     })
     .await
+}
+
+/// The birth height an account created or edited at `height` gets. The app
+/// rounds what it uses itself: a request for the block, the vault entry.
+#[cfg_attr(feature = "flutter", frb(sync))]
+pub fn round_birth_height(height: u32) -> u32 {
+    crate::account::round_birth_height(height)
 }
 
 #[cfg_attr(feature = "flutter", frb)]

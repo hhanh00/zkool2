@@ -26,7 +26,7 @@ use zcash_protocol::memo::Memo;
 use zip32::AccountId;
 
 use crate::{
-    account::{get_account_seed, get_orchard_vk, new_account},
+    account::{get_account_seed, get_orchard_vk, new_account, round_birth_height},
     api::{account::NewAccount, coin::Network},
     db::{init_account_orchard, store_account_metadata, store_account_orchard_vk},
     pay::{
@@ -708,6 +708,7 @@ pub async fn ensure_broadcast_account_from_sk(
     if let Some(found) = lookup_broadcast_account_from_sk(network, connection, sk).await? {
         return Ok(found);
     }
+    let birth_height = round_birth_height(birth_height);
     let fvk = FullViewingKey::from(sk);
     let mut tx = connection.begin().await?;
     let account =

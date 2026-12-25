@@ -2097,4 +2097,20 @@ mod malformed_backup_tests {
         assert_eq!(stored, [0, 4, 0]);
         Ok(())
     }
+
+    /// An imported account is an existing one: its birth height is not
+    /// rounded (#1787).
+    #[tokio::test]
+    async fn a_backup_keeps_its_exact_birth_height() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let mut backup = exported(&mut db).await?;
+        backup.birth = 2_500_750;
+        import(&mut db, &backup).await?;
+        let births: Vec<u32> = sqlx::query_scalar("SELECT birth FROM accounts ORDER BY id_account")
+            .fetch_all(&mut db)
+            .await?;
+        assert_eq!(births, [1, 2_500_750]);
+        Ok(())
+    }
 }

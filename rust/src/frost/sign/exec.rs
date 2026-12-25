@@ -78,7 +78,7 @@ pub async fn ensure_mailbox(
     state: &SignState,
     height: u32,
 ) -> Result<()> {
-    let birth_height = height.saturating_sub(10000) + 1;
+    let birth_height = crate::account::round_birth_height(height.saturating_sub(10000) + 1);
     ensure_mailbox_from_seed(network, connection, state.account, birth_height).await?;
     let sk = group_sk(network, connection, state.account).await?;
     let session_sk = session_broadcast_sk(network, &sk, &state.sighash)?;

@@ -18,7 +18,7 @@ use anyhow::{bail, Context, Result};
 use sqlx::SqliteConnection;
 
 use crate::{
-    account::get_orchard_vk,
+    account::{get_orchard_vk, round_birth_height},
     api::{
         coin::Network,
         pay::PcztPackage,
@@ -152,9 +152,10 @@ pub async fn upgrade_account(
             .ok_or_else(|| anyhow::anyhow!("account {account} not found"))?;
     let name = format!("{account_name} (ZIP 2005)");
 
+    let birth = round_birth_height(height);
     let sibling =
-        store_account_metadata(&mut *tx, &name, &None, &None, height, false, false).await?;
-    init_account_orchard(network, &mut *tx, sibling, height).await?;
+        store_account_metadata(&mut *tx, &name, &None, &None, birth, false, false).await?;
+    init_account_orchard(network, &mut *tx, sibling, birth).await?;
     store_account_orchard_vk(&mut *tx, sibling, &fvk).await?;
     sqlx::query(
         "INSERT INTO dkg_params(account, id, n, t, seed, birth_height, name, dkg_version, sk)
@@ -165,7 +166,7 @@ pub async fn upgrade_account(
     .bind(n)
     .bind(t)
     .bind(&seed)
-    .bind(height)
+    .bind(birth)
     .bind(&group_name)
     .bind(DKG_VERSION_2)
     .bind(sk.to_bytes().to_vec())
@@ -327,7 +328,7 @@ mod tests {
         let (legacy, sk, ak) = legacy_account(&mut db).await;
         assert_eq!(sibling_of(&mut db, legacy).await.unwrap(), None);
 
-        let sibling = upgrade_account(&Network::Main, &mut db, legacy, 500).await.unwrap();
+        let sibling = upgrade_account(&Network::Main, &mut db, legacy, 2_500_750).await.unwrap();
         assert_ne!(sibling, legacy);
         assert_eq!(sibling_of(&mut db, legacy).await.unwrap(), Some(sibling));
         assert_eq!(sibling_of(&mut db, sibling).await.unwrap(), None);
@@ -348,6 +349,17 @@ mod tests {
         let legacy_fvk = get_orchard_vk(&mut db, legacy).await.unwrap().unwrap();
         assert_eq!(fvk.to_bytes()[..64], legacy_fvk.to_bytes()[..64]);
         assert_ne!(fvk.to_bytes()[64..], legacy_fvk.to_bytes()[64..]);
+
+        // Born at the height of the upgrade, rounded down.
+        let births: (u32, u32) = sqlx::query_as(
+            "SELECT a.birth, d.birth_height FROM accounts a
+            JOIN dkg_params d ON d.account = a.id_account WHERE id_account = ?",
+        )
+        .bind(sibling)
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+        assert_eq!(births, (2_500_000, 2_500_000));
 
         // Same parameters and shares, version 2, same sk.
         let (id, n, t, version, sk_bytes): (u8, u8, u8, u8, Vec<u8>) = sqlx::query_as(
