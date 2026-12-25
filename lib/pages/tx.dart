@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:convert/convert.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
@@ -14,7 +12,6 @@ import 'package:zkool/pages/swaps.dart';
 import 'package:zkool/pages/raptor.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/frost.dart';
-import 'package:zkool/src/rust/api/mempool.dart';
 import 'package:zkool/src/rust/api/pay.dart';
 import 'package:zkool/src/rust/pay.dart';
 import 'package:zkool/store.dart';
@@ -414,7 +411,6 @@ class MempoolPage extends ConsumerWidget {
             itemBuilder: (context, index) {
               final tx = mempool.unconfirmedTx[index];
               return ListTile(
-                onTap: () => onMempoolTx(context, ref, tx.$1),
                 title: CopyableText(tx.$1),
                 subtitle: Text(tx.$2),
                 trailing: Text(tx.$3.toString()),
@@ -423,36 +419,6 @@ class MempoolPage extends ConsumerWidget {
             itemCount: mempool.unconfirmedTx.length,
           );
         },
-      ),
-    );
-  }
-
-  onMempoolTx(BuildContext context, WidgetRef ref, String txId) async {
-    final c = coinContext.coin;
-    final mempoolTx = await getMempoolTx(txId: txId, c: c);
-    if (!context.mounted) return;
-    await GoRouter.of(context).push("/mempool_view", extra: mempoolTx);
-  }
-}
-
-class MempoolTxViewPage extends ConsumerWidget {
-  final Uint8List rawTx;
-  const MempoolTxViewPage(this.rawTx, {super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Pushed over the guarded mempool list; it needs the guard itself,
-    // or it stays readable when the wallet locks on top of it (#1572).
-    if (ref.watch(lifecycleProvider).value ?? false) return PinLock();
-    return Scaffold(
-      appBar: AppBar(title: Text("Mempool Transaction")),
-      body: Padding(
-        padding: EdgeInsets.all(16),
-        child: SingleChildScrollView(
-          child: CopyableText(
-            hex.encode(rawTx),
-          ),
-        ),
       ),
     );
   }

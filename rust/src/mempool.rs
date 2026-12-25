@@ -17,7 +17,7 @@ use zcash_keys::{
 };
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::transaction::{
-    components::sapling::zip212_enforcement, Authorized, Transaction, TransactionData,
+    components::sapling::zip212_enforcement, Authorized, TransactionData,
 };
 use zcash_protocol::memo::Memo;
 
@@ -376,17 +376,6 @@ pub async fn decode_raw_transaction(
     Ok(notes)
 }
 
-pub async fn get_mempool_tx(
-    network: &Network,
-    client: &mut Client,
-    tx_id: &str,
-) -> Result<Transaction> {
-    let mut tx_id = hex::decode(tx_id)?;
-    tx_id.reverse();
-    let (_, tx) = client.transaction(network, &tx_id).await?;
-    Ok(tx)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +387,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_stream::wrappers::ReceiverStream;
     use tonic::async_trait;
+    use zcash_primitives::transaction::Transaction;
 
     type TxStream = ReceiverStream<Result<(u32, Transaction, usize)>>;
 

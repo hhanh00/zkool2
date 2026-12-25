@@ -12,9 +12,6 @@ part 'mempool.freezed.dart';
 // These functions are ignored because they are not marked as `pub`: `next_run`, `run_mempool`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`
 
-Future<Uint8List> getMempoolTx({required String txId, required Coin c}) =>
-    RustLib.instance.api.crateApiMempoolGetMempoolTx(txId: txId, c: c);
-
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Mempool>>
 abstract class Mempool implements RustOpaqueInterface {
   Future<void> cancel();

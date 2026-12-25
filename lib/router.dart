@@ -177,7 +177,6 @@ GoRouter router(bool disclaimerAccepted, bool recoveryMode, {String? initialLoca
         GoRoute(path: '/swaps', builder: (context, state) => SwapsPage(account: state.accountId)),
         GoRoute(path: '/market', builder: (context, state) => MarketPrice()),
         GoRoute(path: '/mempool', builder: (context, state) => MempoolPage()),
-        GoRoute(path: '/mempool_view', builder: (context, state) => MempoolTxViewPage(state.extra as Uint8List)),
         GoRoute(path: '/folders', builder: (context, state) => FolderPage()),
         GoRoute(path: '/categories', builder: (context, state) => CategoryPage()),
         GoRoute(path: '/contacts', builder: (context, state) => ContactListPage()),

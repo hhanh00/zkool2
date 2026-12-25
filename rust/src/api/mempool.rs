@@ -3,8 +3,8 @@ use anyhow::Result;
 use tokio::runtime::Runtime;
 pub use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "flutter")]
 use crate::api::coin::Coin;
-use crate::with_context;
 #[cfg(feature = "flutter")]
 use crate::frb_generated::StreamSink;
 #[cfg(feature = "flutter")]
@@ -129,19 +129,6 @@ impl Mempool {
         self.cancel_token = Some(token.clone());
         token
     }
-}
-
-#[cfg_attr(feature = "flutter", frb)]
-pub async fn get_mempool_tx(tx_id: &str, c: &Coin) -> Result<Vec<u8>> {
-    with_context("Cannot read the mempool transaction", async {
-        let mut client = c.client().await?;
-        let tx = crate::mempool::get_mempool_tx(&c.network(), &mut client, tx_id).await?;
-        let mut tx_bytes = vec![];
-        tx.write(&mut tx_bytes)?;
-
-        Ok(tx_bytes)
-    })
-    .await
 }
 
 #[cfg(test)]
