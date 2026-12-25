@@ -9,12 +9,7 @@ use anyhow::{ensure, Context, Result};
 use flutter_rust_bridge::frb;
 
 /// The route of every 1Click request: the wallet's, with a 30 s timeout.
-/// The proxy transport without a proxy is refused rather than sent directly.
 fn route(c: &Coin) -> Result<crate::net::http::Route> {
-    ensure!(
-        c.transport != Some(3) || !c.proxy.is_empty() || c.is_mixnet(),
-        "External proxy is not configured"
-    );
     c.route(std::time::Duration::from_secs(30))
 }
 

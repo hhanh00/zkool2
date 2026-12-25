@@ -283,14 +283,20 @@ impl Coin {
     }
 
     /// The transport the wallet's owner chose; an error offline, and until it
-    /// is applied. Every connection, to the server or over HTTP, asks for it
+    /// is applied, and for a proxy without an address. Every connection, to the server or over HTTP, asks for it
     /// first.
     fn transport(&self) -> Result<u8> {
         if self.offline {
             anyhow::bail!("offline mode is on");
         }
-        self.transport
-            .ok_or_else(|| anyhow::anyhow!("the wallet's connection is not set up yet"))
+        let transport = self
+            .transport
+            .ok_or_else(|| anyhow::anyhow!("the wallet's connection is not set up yet"))?;
+        // Refused rather than sent directly. A `nym://` server needs no proxy.
+        if transport == 3 && self.proxy.is_empty() && !self.is_mixnet() {
+            anyhow::bail!("External proxy is not configured");
+        }
+        Ok(transport)
     }
 
     async fn client_idle(&self, idle: std::time::Duration) -> Result<Client> {
@@ -322,10 +328,9 @@ impl Coin {
                     2 => connect_over_nym(&self.url).await?,
                     #[cfg(not(feature = "nym"))]
                     2 => anyhow::bail!("Nym transport is not enabled in this build"),
-                    3 if !self.proxy.is_empty() => {
-                        connect_over_proxy(&self.url, &self.proxy).await?
-                    }
-                    _ => lwd_endpoint(&self.url, false)?.connect().await?,
+                    3 => connect_over_proxy(&self.url, &self.proxy).await?,
+                    0 => lwd_endpoint(&self.url, false)?.connect().await?,
+                    other => anyhow::bail!("unsupported transport {other}"),
                 };
                 let client = crate::net::lwd::LwdClient::new(CompactTxStreamerClient::new(
                     IdleTimeout::new(channel, idle),
@@ -954,10 +959,10 @@ mod route_tests {
     }
 
     /// A wallet just opened connects nowhere until its transport is applied,
-    /// nor does one in offline mode, whatever the server: not to the server,
-    /// not over HTTP (#1785).
+    /// nor does one in offline mode, or set to a proxy without an address: not
+    /// to the server, not over HTTP (#1785).
     #[tokio::test]
-    async fn nothing_connects_before_the_transport_is_applied_or_offline() -> Result<()> {
+    async fn nothing_connects_without_the_transport_the_user_chose() -> Result<()> {
         // Counts the connections the server gets.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
@@ -972,10 +977,16 @@ mod route_tests {
         for (server_type, server) in servers {
             let unset = opened.set_lwd(server_type, server)?;
             let offline = unset.set_transport(0)?.set_offline(true)?;
-            for (coin, refused) in [
+            let no_proxy = unset.set_transport(3)?;
+            let mut cases = vec![
                 (unset, "the wallet's connection is not set up yet"),
                 (offline, "offline mode is on"),
-            ] {
+            ];
+            // A `nym://` server is reached over the mixnet, without the proxy.
+            if !no_proxy.is_mixnet() {
+                cases.push((no_proxy, "External proxy is not configured"));
+            }
+            for (coin, refused) in cases {
                 assert_eq!(coin.client().await.err().unwrap().to_string(), refused);
                 assert_eq!(coin.sync_client().await.err().unwrap().to_string(), refused);
                 let route = coin.route(Duration::from_secs(1));
