@@ -657,7 +657,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
     final explanation = switch (details.mode) {
-      PirMode.off => "The server can tell which transactions and addresses are yours.",
+      PirMode.off => "The server can tell which transactions and transparent addresses are yours.",
       PirMode.whenPossible => "Looked up privately when it can be. The server can tell the rest are yours.",
       PirMode.always => "Looked up privately. Never falls back to a public lookup.",
     };
@@ -697,7 +697,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                   (
                     title: "Off",
                     points: [
-                      "The server is asked for each transaction by its id and for each address's history, "
+                      "The server is asked for each transaction by its id and for each transparent address's history, "
                           "so it can tell which ones are yours.",
                     ],
                   ),
@@ -706,7 +706,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     points: [
                       "Lookups don't reveal which ones are yours.",
                       "Sapling and Orchard payment details can't be looked up privately, so they are requested by id.",
-                      "If the private lookup of your addresses fails, the sync stops and asks you before a public one.",
+                      "If the private lookup of your transparent addresses fails, the sync stops and asks you before a public one.",
                       "A transparent payment whose recipients can't all be looked up waits for you to fetch it.",
                     ],
                   ),
@@ -715,7 +715,7 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                     points: [
                       "Lookups don't reveal which ones are yours.",
                       "Sapling and Orchard payments stay without details until you fetch them yourself.",
-                      "If the private lookup of your addresses fails, the sync stops with an error.",
+                      "If the private lookup of your transparent addresses fails, the sync stops with an error.",
                     ],
                   ),
                 ],
