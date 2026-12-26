@@ -142,7 +142,9 @@ Future<Uint8List> exportAccount(
     RustLib.instance.api
         .crateApiAccountExportAccount(id: id, passphrase: passphrase, c: c);
 
-Future<void> importAccount(
+/// Import an account backup. Returns whether the account's current address
+/// had to be changed to the next valid one (#1810).
+Future<bool> importAccount(
         {required String passphrase,
         required List<int> data,
         required Coin c}) =>

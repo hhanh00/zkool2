@@ -274,6 +274,17 @@ impl SaplingViewingKeys {
         }
     }
 
+    /// The first external address at or after `dindex`, and its index: about
+    /// half of the indexes have no valid Sapling address. The full key and
+    /// its incoming key find the same one.
+    pub fn find_address(&self, dindex: u32) -> Option<(u32, sapling_crypto::PaymentAddress)> {
+        let (di, address) = match self {
+            SaplingViewingKeys::Full(dfvk) => dfvk.find_address(dindex.into()),
+            SaplingViewingKeys::Incoming(ivk) => ivk.find_address(dindex),
+        }?;
+        Some((di.try_into().ok()?, address))
+    }
+
     /// The diversifier index of a received note from its raw diversifier,
     /// when the key produced that address; an incoming key only for the
     /// external scope.

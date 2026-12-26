@@ -12,8 +12,8 @@ use sqlx::{
     Connection, Decode, Encode, Row, Sqlite, SqliteConnection, Type,
 };
 use std::io::prelude::*;
-use tracing::info;
-use zcash_keys::keys::sapling::{DiversifiableFullViewingKey, ExtendedSpendingKey};
+use tracing::{info, warn};
+use zcash_keys::keys::sapling::ExtendedSpendingKey;
 use zstd::DEFAULT_COMPRESSION_LEVEL;
 
 use crate::api::coin::Network;
@@ -595,11 +595,14 @@ fn check_imported_keys(network: &Network, io_account: &IOAccount) -> Result<()> 
 
 /// Import an exported account. For a caller holding the sync session: the
 /// sync driver, so a sync cannot pick the account up half-written.
+///
+/// Returns whether the account's receiving index had to move: older versions
+/// could leave it at one with no valid Sapling address (#1810).
 pub async fn import_account(
     network: &Network,
     connection: &mut crate::sync::session::Held<'_>,
     data: &[u8],
-) -> Result<()> {
+) -> Result<bool> {
     let mut decoder = zstd::Decoder::new(data)?;
     let mut data = String::new();
     decoder.read_to_string(&mut data)?;
@@ -723,50 +726,16 @@ pub async fn import_account(
         .bind(&skeys.ivk)
         .execute(&mut *tx)
         .await?;
-        // The backup file carries only the sapling keys; the address column
-        // would stay at its empty default, which select_account_sapling
-        // cannot decode (it panicked on it). Derive the address from the
-        // imported keys, mirroring new_account's derivation: from the full
-        // key, or from the incoming key of an incoming-only account.
-        let address = match (skeys.xsk.as_ref(), skeys.xvk.as_ref(), skeys.ivk.as_ref()) {
-            (Some(xsk), _, _) => {
-                let sxvk = ExtendedSpendingKey::from_bytes(&xsk.0)
-                    .map_err(|_| anyhow!("invalid sapling xsk in account backup"))?
-                    .to_diversifiable_full_viewing_key();
-                crate::account::derive_sapling_address(network, &sxvk, io_account.dindex)
-            }
-            (None, Some(xvk), _) => {
-                let bytes: [u8; 128] = xvk
-                    .0
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| anyhow!("invalid sapling xvk length in account backup"))?;
-                let sxvk = DiversifiableFullViewingKey::from_bytes(&bytes)
-                    .ok_or_else(|| anyhow!("invalid sapling xvk in account backup"))?;
-                crate::account::derive_sapling_address(network, &sxvk, io_account.dindex)
-            }
-            (None, None, Some(ivk)) => {
-                let bytes: [u8; 64] = ivk
-                    .0
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| anyhow!("invalid sapling ivk length in account backup"))?;
-                let ivk = sapling_crypto::zip32::IncomingViewingKey::from_bytes(&bytes)
-                    .into_option()
-                    .ok_or_else(|| anyhow!("invalid sapling ivk in account backup"))?;
-                ivk.address_at(io_account.dindex)
-                    .ok_or_else(|| anyhow!("no sapling address at the backup's diversifier index"))?
-                    .encode(network)
-            }
-            (None, None, None) => {
-                anyhow::bail!("the sapling keys in the account backup carry no viewing key")
-            }
-        };
-        sqlx::query("UPDATE sapling_accounts SET address = ?2 WHERE account = ?1")
-            .bind(new_id_account)
-            .bind(&address)
-            .execute(&mut *tx)
-            .await?;
+        if let Some(xsk) = skeys.xsk.as_ref() {
+            ExtendedSpendingKey::from_bytes(&xsk.0)
+                .map_err(|_| anyhow!("invalid sapling xsk in account backup"))?;
+        }
+        // Decoded here to refuse a bad key by name; the address is derived
+        // from it below.
+        crate::db::sapling_viewing_keys(&mut tx, new_id_account)
+            .await
+            .context("invalid sapling keys in account backup")?
+            .ok_or_else(|| anyhow!("the sapling keys in the account backup carry no viewing key"))?;
     }
     info!("Importing orchard key");
     if let Some(okeys) = io_account.okeys.as_ref() {
@@ -799,6 +768,21 @@ pub async fn import_account(
         .await?;
         let new_id_taddress = r.last_insert_rowid() as u32;
         new_taddresses.insert(taddr.id_taddress, new_id_taddress);
+    }
+
+    // The backup file carries only the sapling keys, so this also stores the
+    // address, which select_account_sapling cannot decode when empty.
+    let dindex =
+        crate::account::set_receiving_index(network, &mut tx, new_id_account, io_account.dindex)
+            .await?;
+    let moved = dindex != io_account.dindex;
+    if moved {
+        warn!(
+            "Account {new_id_account}: no sapling address at the backup's index {}, moved to {dindex}",
+            io_account.dindex
+        );
+        crate::account::store_receiving_transparent_address(network, &mut tx, new_id_account, dindex)
+            .await?;
     }
 
     info!("Importing sync heights");
@@ -1081,7 +1065,7 @@ pub async fn import_account(
     crate::transparent_keys::backfill_pq_addresses(network, &mut tx).await?;
     tx.commit().await?;
 
-    Ok(())
+    Ok(moved)
 }
 
 /// A DKG participant id in a backup must lie in the group's `1..=n`
@@ -1458,7 +1442,7 @@ mod incoming_only_export_tests {
 
     type KeyRow = (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
 
-    async fn key_rows(db: &mut SqliteConnection, account: u32) -> Result<(KeyRow, KeyRow, KeyRow, String)> {
+    pub(super) async fn key_rows(db: &mut SqliteConnection, account: u32) -> Result<(KeyRow, KeyRow, KeyRow, String)> {
         let t = sqlx::query_as("SELECT xsk, xvk, ivk FROM transparent_accounts WHERE account = ?")
             .bind(account)
             .fetch_one(&mut *db)
@@ -1967,7 +1951,7 @@ mod malformed_backup_tests {
         Ok(encoder.finish()?)
     }
 
-    async fn import(db: &mut SqliteConnection, io_account: &IOAccount) -> Result<()> {
+    async fn import(db: &mut SqliteConnection, io_account: &IOAccount) -> Result<bool> {
         let session = crate::sync::session::SyncSession::new();
         let run = session.try_begin().unwrap();
         import_account(&NETWORK, &mut run.held(db), &packed(io_account)?).await
@@ -2018,6 +2002,49 @@ mod malformed_backup_tests {
         assert_eq!(account_count(&mut db).await?, 1, "nothing of the refused backups was written");
         import(&mut db, &good).await?;
         assert_eq!(account_count(&mut db).await?, 2);
+        Ok(())
+    }
+
+    /// A backup taken at an index with no valid Sapling address, which older
+    /// versions could leave, restores at the next valid one, and says so. One
+    /// at a valid index restores there (#1810).
+    #[tokio::test]
+    async fn a_backup_at_an_invalid_sapling_index_restores_at_the_next_valid_one() -> Result<()> {
+        use crate::keys::SaplingViewingKeys;
+
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        create_schema(&mut db).await?;
+        let full = exported(&mut db).await?;
+        let keys = crate::db::sapling_viewing_keys(&mut db, 1).await?.unwrap();
+        let SaplingViewingKeys::Full(dfvk) = &keys else { panic!("a seed has the full key") };
+        let mut incoming = full.clone();
+        let skeys = incoming.skeys.as_mut().unwrap();
+        skeys.xsk = None;
+        skeys.xvk = None;
+        skeys.ivk = Some(HexBytes(dfvk.to_external_ivk().to_bytes().to_vec()));
+
+        let next = |from| keys.find_address(from).unwrap();
+        let invalid = (full.dindex + 1..).find(|i| next(*i).0 != *i).unwrap();
+        let valid = next(invalid).0;
+        for backup in [full, incoming] {
+            for (dindex, expect_moved) in [(invalid, true), (valid, false)] {
+                let mut backup = backup.clone();
+                backup.dindex = dindex;
+                assert_eq!(import(&mut db, &backup).await?, expect_moved);
+                let account: u32 = sqlx::query_scalar("SELECT MAX(id_account) FROM accounts")
+                    .fetch_one(&mut db)
+                    .await?;
+                assert_eq!(crate::db::get_account_dindex(&mut db, account).await?, valid);
+                let (_, _, _, address) = super::incoming_only_export_tests::key_rows(&mut db, account).await?;
+                assert_eq!(address, next(invalid).1.encode(&NETWORK));
+                if expect_moved {
+                    // The change of its next payment needs both rows.
+                    for internal in [false, true] {
+                        crate::account::transparent_change_address(&mut db, account, internal, valid).await?;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

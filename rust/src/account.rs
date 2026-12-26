@@ -20,7 +20,7 @@ use crate::{
         decode_bech32, is_valid_phrase, is_valid_sapling_key, is_valid_transparent_key,
         is_valid_ufvk, is_valid_uivk,
     },
-    keys::{sapling_dfvk_to_fvk, SaplingAddressDerivation, ScopeExt},
+    keys::{sapling_dfvk_to_fvk, SaplingAddressDerivation, SaplingViewingKeys, ScopeExt},
     ledger::{HwKind, LedgerHandle},
     pay::pool::PoolMask,
 };
@@ -32,7 +32,7 @@ use crate::{
         key::generate_seed,
     },
     db::{
-        begin_immediate, get_account_dindex, store_account_hw, store_account_metadata,
+        begin_immediate, get_account_dindex, sapling_viewing_keys, store_account_hw, store_account_metadata,
     },
     pay::pool::{ALL_POOLS, POOL_IRONWOOD, POOL_ORCHARD, POOL_SAPLING, POOL_TRANSPARENT},
 };
@@ -76,7 +76,7 @@ use crate::{
     api::account::FrostParams,
     sync::chain_log,
     transparent_keys::{
-        advance_pq_address, ensure_pq_addresses, ensure_transparent_address, DerivedTransparentAddr, TransparentKeySource,
+        advance_pq_address, ensure_pq_addresses, ensure_transparent_address, TransparentKeySource,
     },
     warp::{AuthPath, Witness, MERKLE_DEPTH},
 };
@@ -1215,6 +1215,36 @@ mod new_account_tests {
             .encode(&NETWORK)
     }
 
+    /// An incoming-only account gives the same new addresses as its full
+    /// account, and every receiver changes each time (#1810).
+    #[tokio::test]
+    async fn new_addresses_of_an_incoming_only_account_match_its_full_account() {
+        let mut db = sqlx::SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        crate::db::create_schema(&mut db).await.unwrap();
+        let ufvk = usk().to_unified_full_viewing_key();
+        let full = watch_account(&mut db, ufvk.encode(&NETWORK).unwrap(), "full").await;
+        let uivk = ufvk.to_unified_incoming_viewing_key().encode(&NETWORK).unwrap();
+        let incoming = watch_account(&mut db, uivk, "incoming").await;
+
+        let mut previous = get_addresses(&NETWORK, &mut db, full, ALL_POOLS).await.unwrap();
+        let mut skipped = false;
+        for _ in 0..6 {
+            for account in [full, incoming] {
+                generate_next_dindex(&NETWORK, &mut db, account).await.unwrap();
+            }
+            let f = get_addresses(&NETWORK, &mut db, full, ALL_POOLS).await.unwrap();
+            let i = get_addresses(&NETWORK, &mut db, incoming, ALL_POOLS).await.unwrap();
+            assert_eq!(i.diversifier_index, f.diversifier_index);
+            assert_eq!((&i.taddr, &i.saddr, &i.oaddr, &i.ua), (&f.taddr, &f.saddr, &f.oaddr, &f.ua));
+            assert!(f.saddr.is_some() && f.saddr != previous.saddr);
+            assert_ne!(f.oaddr, previous.oaddr);
+            assert_ne!(f.taddr, previous.taddr);
+            skipped |= f.diversifier_index > previous.diversifier_index + 1;
+            previous = f;
+        }
+        assert!(skipped, "the seed has an index with no valid Sapling address in the range");
+    }
+
     /// The address browser lists an incoming-only account's external
     /// addresses per pool, derived from its incoming keys, and nothing for
     /// the internal scope it cannot derive (#1568).
@@ -2023,16 +2053,56 @@ pub async fn get_account_full_address(
     Ok(address)
 }
 
-/// Whether `generate_next_dindex` can give `dindex` to an account with the
-/// Sapling key `svk`: it skips the indexes with no valid Sapling address,
-/// and skips none for an account without that key.
-pub fn is_receiving_index(svk: Option<&DiversifiableFullViewingKey>, dindex: u32) -> bool {
-    match svk {
-        Some(svk) => svk
-            .find_address(dindex.into())
-            .is_some_and(|(di, _)| u32::try_from(di) == Ok(dindex)),
-        None => true,
+/// Whether `dindex` can be a receiving index of an account with the Sapling
+/// keys `skeys`: the indexes with no valid Sapling address are skipped, and
+/// none is for an account without such keys.
+pub fn is_receiving_index(skeys: Option<&SaplingViewingKeys>, dindex: u32) -> bool {
+    skeys.is_none_or(|keys| keys.find_address(dindex).is_some_and(|(found, _)| found == dindex))
+}
+
+/// Move the account to its first receiving index at or after `from`, and
+/// return it. The stored Sapling address moves with the index, whether the
+/// account has the full key or the incoming one (#1810). Run it in a
+/// transaction; the caller stores the transparent addresses at the index.
+pub async fn set_receiving_index(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    account: u32,
+    from: u32,
+) -> Result<u32> {
+    let dindex = match sapling_viewing_keys(connection, account).await? {
+        Some(keys) => {
+            let (dindex, address) = keys
+                .find_address(from)
+                .ok_or_else(|| anyhow!("account {account} has no sapling address from index {from}"))?;
+            sqlx::query("UPDATE sapling_accounts SET address = ?2 WHERE account = ?1")
+                .bind(account)
+                .bind(address.encode(network))
+                .execute(&mut *connection)
+                .await?;
+            dindex
+        }
+        // without sapling, any dindex is ok
+        None => from,
+    };
+    update_dindex(connection, account, dindex, false).await?;
+    Ok(dindex)
+}
+
+/// Store the account's transparent receiving address at `dindex`, with its
+/// change address when the account uses internal change. Nothing for an
+/// account with no key to derive them from.
+pub async fn store_receiving_transparent_address(
+    network: &Network,
+    connection: &mut SqliteConnection,
+    account: u32,
+    dindex: u32,
+) -> Result<()> {
+    if let Some(source) = TransparentKeySource::try_load(network, connection, account).await? {
+        ensure_transparent_address(connection, network, &source, account, 0, dindex).await?;
+        ensure_internal_change_address(network, connection, account, dindex).await?;
     }
+    Ok(())
 }
 
 pub async fn generate_next_dindex(
@@ -2043,55 +2113,9 @@ pub async fn generate_next_dindex(
     // Reads the keys and dindex before it updates them: taken for writing,
     // so a sync holding the write lock is waited out, not failed on (#1458).
     let mut db_tx = begin_immediate(connection).await?;
-    let (mut dindex,): (u32,) =
-        sqlx::query_as("SELECT dindex FROM accounts WHERE id_account = ?")
-            .bind(account)
-            .fetch_optional(&mut *db_tx)
-            .await?
-            .ok_or_else(|| anyhow!("account {account} not found"))?;
-    // Next Sapling address. Some dindex must be skipped because they do not
-    // correspond to a valid sapling address
-    let svk = get_sapling_vk(&mut db_tx, account).await?;
-    if let Some(svk) = svk.as_ref() {
-        dindex += 1;
-        let (di, address) = svk.find_address(dindex.into()).unwrap();
-        dindex = di.try_into()?;
-        let address = address.encode(network);
-        sqlx::query("UPDATE sapling_accounts SET address = ?2 WHERE account = ?1")
-            .bind(account)
-            .bind(&address)
-            .execute(&mut *db_tx)
-            .await?;
-    } else {
-        // without sapling, any dindex is ok, just increment
-        dindex += 1;
-    }
-
-    sqlx::query("UPDATE accounts SET dindex = ? WHERE id_account = ?")
-        .bind(dindex)
-        .bind(account)
-        .execute(&mut *db_tx)
-        .await?;
-
-    let address = match TransparentKeySource::try_load(network, &mut db_tx, account).await? {
-        Some(source) => Some(source.derive(network, 0, dindex).await?),
-        None => None,
-    };
-
-    if let Some(DerivedTransparentAddr { sk, pk, address }) = address {
-        store_account_transparent_addr(
-            &mut db_tx,
-            account,
-            0,
-            dindex,
-            sk,
-            &pk,
-            &address,
-            false,
-        )
-        .await?;
-        ensure_internal_change_address(network, &mut db_tx, account, dindex).await?;
-    }
+    let dindex = get_account_dindex(&mut db_tx, account).await?;
+    let dindex = set_receiving_index(network, &mut db_tx, account, dindex + 1).await?;
+    store_receiving_transparent_address(network, &mut db_tx, account, dindex).await?;
     // The post-quantum address moves with the others, but by one key index:
     // it has no index to skip (#1751).
     advance_pq_address(network, &mut db_tx, account).await?;
