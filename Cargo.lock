@@ -6509,7 +6509,7 @@ dependencies = [
 [[package]]
 name = "nym-api-requests"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "celes",
@@ -6552,7 +6552,7 @@ dependencies = [
 [[package]]
 name = "nym-bandwidth-controller"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "async-trait",
  "log",
@@ -6574,7 +6574,7 @@ dependencies = [
 [[package]]
 name = "nym-bandwidth-fetcher"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6595,7 +6595,7 @@ dependencies = [
 [[package]]
 name = "nym-bin-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "const-str",
  "log",
@@ -6627,7 +6627,7 @@ dependencies = [
 [[package]]
 name = "nym-client-core"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -6689,7 +6689,7 @@ dependencies = [
 [[package]]
 name = "nym-client-core-config-types"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "humantime-serde",
  "nym-config",
@@ -6705,7 +6705,7 @@ dependencies = [
 [[package]]
 name = "nym-client-core-gateways-storage"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6725,7 +6725,7 @@ dependencies = [
 [[package]]
 name = "nym-client-core-surb-storage"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6743,7 +6743,7 @@ dependencies = [
 [[package]]
 name = "nym-coconut-dkg-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -6757,7 +6757,7 @@ dependencies = [
 [[package]]
 name = "nym-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "tracing",
  "tracing-test",
@@ -6766,7 +6766,7 @@ dependencies = [
 [[package]]
 name = "nym-compact-ecash"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bincode 1.3.3",
  "bs58",
@@ -6789,7 +6789,7 @@ dependencies = [
 [[package]]
 name = "nym-config"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "dirs",
  "handlebars",
@@ -6804,7 +6804,7 @@ dependencies = [
 [[package]]
 name = "nym-contracts-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "cosmwasm-schema",
@@ -6819,7 +6819,7 @@ dependencies = [
 [[package]]
 name = "nym-credential-storage"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6839,7 +6839,7 @@ dependencies = [
 [[package]]
 name = "nym-credentials"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bincode 1.3.3",
  "cosmrs",
@@ -6865,7 +6865,7 @@ dependencies = [
 [[package]]
 name = "nym-credentials-interface"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-bls12_381-fork",
  "nym-compact-ecash",
@@ -6884,7 +6884,7 @@ dependencies = [
 [[package]]
 name = "nym-crypto"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "aead 0.5.2",
  "aes 0.8.4",
@@ -6919,7 +6919,7 @@ dependencies = [
 [[package]]
 name = "nym-directory-attestation"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "async-trait",
  "blake3",
@@ -6937,7 +6937,7 @@ dependencies = [
 [[package]]
 name = "nym-directory-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -6952,7 +6952,7 @@ dependencies = [
 [[package]]
 name = "nym-ecash-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "cosmwasm-schema",
@@ -6966,7 +6966,7 @@ dependencies = [
 [[package]]
 name = "nym-ecash-signer-check-types"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-coconut-dkg-common",
  "nym-crypto",
@@ -6982,7 +6982,7 @@ dependencies = [
 [[package]]
 name = "nym-ecash-time"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-compact-ecash",
  "time",
@@ -6991,7 +6991,7 @@ dependencies = [
 [[package]]
 name = "nym-exit-policy"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "serde",
  "serde_json",
@@ -7003,7 +7003,7 @@ dependencies = [
 [[package]]
 name = "nym-gateway-client"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "futures",
  "getrandom 0.2.17",
@@ -7042,7 +7042,7 @@ dependencies = [
 [[package]]
 name = "nym-gateway-requests"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "futures",
@@ -7072,7 +7072,7 @@ dependencies = [
 [[package]]
 name = "nym-geolocation-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7086,7 +7086,7 @@ dependencies = [
 [[package]]
 name = "nym-group-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cw-controllers",
@@ -7098,7 +7098,7 @@ dependencies = [
 [[package]]
 name = "nym-http-api-client"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -7134,7 +7134,7 @@ dependencies = [
 [[package]]
 name = "nym-http-api-client-macro"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7146,7 +7146,7 @@ dependencies = [
 [[package]]
 name = "nym-http-api-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bincode 1.3.3",
  "serde",
@@ -7157,7 +7157,7 @@ dependencies = [
 [[package]]
 name = "nym-id"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-credential-storage",
  "nym-credentials",
@@ -7170,7 +7170,7 @@ dependencies = [
 [[package]]
 name = "nym-ip-packet-requests"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bincode 1.3.3",
  "bytes 1.12.1",
@@ -7190,7 +7190,7 @@ dependencies = [
 [[package]]
 name = "nym-kkt-ciphersuite"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "num_enum",
  "semver",
@@ -7202,7 +7202,7 @@ dependencies = [
 [[package]]
 name = "nym-lp-data"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bytes 1.12.1",
  "num_enum",
@@ -7215,7 +7215,7 @@ dependencies = [
 [[package]]
 name = "nym-lthash"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "blake3",
  "digest 0.10.7",
@@ -7226,7 +7226,7 @@ dependencies = [
 [[package]]
 name = "nym-metrics"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "dashmap",
  "lazy_static",
@@ -7237,7 +7237,7 @@ dependencies = [
 [[package]]
 name = "nym-mixnet-client"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "dashmap",
  "futures",
@@ -7255,7 +7255,7 @@ dependencies = [
 [[package]]
 name = "nym-mixnet-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "cosmwasm-schema",
@@ -7276,7 +7276,7 @@ dependencies = [
 [[package]]
 name = "nym-multisig-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7292,7 +7292,7 @@ dependencies = [
 [[package]]
 name = "nym-network-defaults"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cargo_metadata 0.19.2",
  "dotenvy",
@@ -7308,7 +7308,7 @@ dependencies = [
 [[package]]
 name = "nym-network-monitors-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7321,7 +7321,7 @@ dependencies = [
 [[package]]
 name = "nym-node-families-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7337,7 +7337,7 @@ dependencies = [
 [[package]]
 name = "nym-node-requests"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "celes",
  "humantime-serde",
@@ -7362,7 +7362,7 @@ dependencies = [
 [[package]]
 name = "nym-noise"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "arc-swap",
  "bytes 1.12.1",
@@ -7383,7 +7383,7 @@ dependencies = [
 [[package]]
 name = "nym-noise-keys"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "schemars 0.8.22",
@@ -7394,7 +7394,7 @@ dependencies = [
 [[package]]
 name = "nym-nonexhaustive-delayqueue"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "tokio 1.53.1",
  "tokio-stream",
@@ -7405,7 +7405,7 @@ dependencies = [
 [[package]]
 name = "nym-ordered-buffer"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "log",
  "thiserror 2.0.20",
@@ -7414,7 +7414,7 @@ dependencies = [
 [[package]]
 name = "nym-pemstore"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "pem 0.8.3",
  "tracing",
@@ -7424,7 +7424,7 @@ dependencies = [
 [[package]]
 name = "nym-performance-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7438,7 +7438,7 @@ dependencies = [
 [[package]]
 name = "nym-sdk"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7490,7 +7490,7 @@ dependencies = [
 [[package]]
 name = "nym-serde-helpers"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "serde",
  "serde_with",
@@ -7500,7 +7500,7 @@ dependencies = [
 [[package]]
 name = "nym-service-provider-requests-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -7509,7 +7509,7 @@ dependencies = [
 [[package]]
 name = "nym-service-providers-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "async-trait",
  "log",
@@ -7525,7 +7525,7 @@ dependencies = [
 [[package]]
 name = "nym-smol-core"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "futures",
  "hickory-proto",
@@ -7540,7 +7540,7 @@ dependencies = [
 [[package]]
 name = "nym-smolmix"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "futures",
  "nym-ip-packet-requests",
@@ -7554,7 +7554,7 @@ dependencies = [
 [[package]]
 name = "nym-socks5-client-core"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "anyhow",
  "dirs",
@@ -7587,7 +7587,7 @@ dependencies = [
 [[package]]
 name = "nym-socks5-proxy-helpers"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bytes 1.12.1",
  "futures",
@@ -7602,7 +7602,7 @@ dependencies = [
 [[package]]
 name = "nym-socks5-requests"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bincode 1.3.3",
  "log",
@@ -7618,7 +7618,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "nym-metrics",
@@ -7644,7 +7644,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-acknowledgements"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "nym-pemstore",
@@ -7662,7 +7662,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-addressing"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "nym-sphinx-types",
@@ -7673,7 +7673,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-anonymous-replies"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bs58",
  "nym-crypto",
@@ -7691,7 +7691,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-chunking"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "dashmap",
  "log",
@@ -7710,7 +7710,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-cover"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "nym-sphinx-acknowledgements",
@@ -7728,7 +7728,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-forwarding"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-sphinx-addressing",
  "nym-sphinx-anonymous-replies",
@@ -7740,7 +7740,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-framing"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "bytes 1.12.1",
  "cfg-if 1.0.4",
@@ -7757,7 +7757,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-params"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-crypto",
  "nym-sphinx-types",
@@ -7768,7 +7768,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-routing"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-sphinx-addressing",
  "nym-sphinx-types",
@@ -7778,7 +7778,7 @@ dependencies = [
 [[package]]
 name = "nym-sphinx-types"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "sphinx-packet",
  "thiserror 2.0.20",
@@ -7787,7 +7787,7 @@ dependencies = [
 [[package]]
 name = "nym-statistics-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "futures",
  "log",
@@ -7812,7 +7812,7 @@ dependencies = [
 [[package]]
 name = "nym-task"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cfg-if 1.0.4",
  "futures",
@@ -7829,7 +7829,7 @@ dependencies = [
 [[package]]
 name = "nym-ticketbooks-merkle"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "nym-credentials-interface",
  "nym-serde-helpers",
@@ -7844,7 +7844,7 @@ dependencies = [
 [[package]]
 name = "nym-topology"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "async-trait",
  "nym-api-requests",
@@ -7864,7 +7864,7 @@ dependencies = [
 [[package]]
 name = "nym-upgrade-mode-check"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "jwt-simple",
  "nym-crypto",
@@ -7881,7 +7881,7 @@ dependencies = [
 [[package]]
 name = "nym-validator-client"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7936,7 +7936,7 @@ dependencies = [
 [[package]]
 name = "nym-vesting-contract-common"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "cosmwasm-schema",
  "cosmwasm-std",
@@ -7949,7 +7949,7 @@ dependencies = [
 [[package]]
 name = "nym-wasm-utils"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "futures",
  "getrandom 0.2.17",
@@ -7964,7 +7964,7 @@ dependencies = [
 [[package]]
 name = "nym-wireguard-types"
 version = "1.22.0"
-source = "git+https://github.com/nymtech/nym.git?rev=88f21f017710f5e832b1489fcb273bd81e1e0786#88f21f017710f5e832b1489fcb273bd81e1e0786"
+source = "git+https://github.com/hhanh00/nym.git?rev=c536a41d52953df3ab4e2dd2c483248878bb91b5#c536a41d52953df3ab4e2dd2c483248878bb91b5"
 dependencies = [
  "base64 0.22.1",
  "nym-crypto",
