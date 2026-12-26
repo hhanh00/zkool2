@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [6.42.0-rc.6](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.5...zkool-v6.42.0-rc.6) (2026-12-26)
+
+
+### Features
+
+* **ui:** shorten the connection texts, and treat nym:// like .onion ([612b7b1](https://github.com/hhanh00/zkool2/commit/612b7b1f1ebebe89e8ff02954189f8f217b011eb))
+
+
+### Bug Fixes
+
+* **net:** keep Nym tunnels working, and replace them when they fail ([de061a8](https://github.com/hhanh00/zkool2/commit/de061a8a1969a6e15dcaff2d929934b015587d01))
+* **ui:** refresh the accounts after the account editor has closed ([8902b4a](https://github.com/hhanh00/zkool2/commit/8902b4ac28f3cab2e97b95cde2f93a26738ac243))
+
 ## [6.42.0-rc.5](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.4...zkool-v6.42.0-rc.5) (2026-12-25)
 
 
