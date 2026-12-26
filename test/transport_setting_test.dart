@@ -118,4 +118,33 @@ void main() {
       expect(props["transport"], "2");
     }
   });
+
+  test("a mismatch the user saved stays as it is, and is not turned into Nym", () async {
+    useInMemoryPrefs({});
+    final props = {"lwd": "nym://a.b@c"};
+    final (container, settings) = await _open(props);
+    expect(settings.transport, 2, reason: "a wallet from before the choice");
+    await container.read(appSettingsProvider.notifier).save(settings.copyWith(transport: 1));
+    expect((await _open(props)).$2.transport, 1);
+  });
+
+  test("the transports that reach a server", () {
+    const nym = "This address only works through Nym";
+    const tor = "This address only works through Tor";
+    for (final (lwd, errors) in [
+      ("https://zec.rocks", [null, null, null, null]),
+      ("https://a.onion.example", [null, null, null, null]),
+      ("nym://a.b@c", [nym, nym, null, nym]),
+      // A proxy may lead to Tor.
+      ("http://A.onion:9067", [tor, null, tor, null]),
+    ]) {
+      for (final (transport, error) in errors.indexed) {
+        expect(serverTransportError(lwd: lwd, transport: transport), error, reason: "$lwd over $transport");
+      }
+    }
+    expect(transportForServer(lwd: "nym://a.b@c", transport: 0), 2);
+    expect(transportForServer(lwd: "http://a.onion", transport: 0), 1);
+    expect(transportForServer(lwd: "http://a.onion", transport: 3), 3);
+    expect(transportForServer(lwd: "https://zec.rocks", transport: 2), 2);
+  });
 }

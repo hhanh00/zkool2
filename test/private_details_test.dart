@@ -515,11 +515,11 @@ void main() {
 
     testWidgets('applies with Nym, by transport or by server address (#1790)', (tester) async {
       const details = PrivateDetails(mode: PirMode.always, server: '');
-      for (final draft in [_draft(transport: 2, details: details), _draft(lwd: 'nym://a.b@c', details: details)]) {
+      for (final draft in [_draft(transport: 2, details: details), _draft(transport: 2, lwd: 'nym://a.b@c', details: details)]) {
         await open(tester, container(draft), '/settings');
         expect(modes(tester).onSelectionChanged, isNotNull);
         expect(modes(tester).selected, {PirMode.always});
-        expect(find.textContaining('until you fetch them yourself', skipOffstage: false), findsOneWidget);
+        expect(find.textContaining('Never falls back to a public lookup', skipOffstage: false), findsOneWidget);
         expect(find.textContaining('Not used with Nym', skipOffstage: false), findsNothing);
         await tester.pumpWidget(const SizedBox());
       }
@@ -614,7 +614,7 @@ void main() {
       expect(button(tester).selected, {PrivacyPreset.private}, reason: 'worked out again, not stored');
     });
 
-    testWidgets('warns about the performance of Nym while it is chosen', (tester) async {
+    testWidgets('warns that Nym is experimental while it is chosen', (tester) async {
       final warning = find.text(nymWarning, skipOffstage: false);
       await open(tester, container(_draft(transport: 1, details: off)), '/settings');
       expect(warning, findsNothing);
@@ -626,16 +626,93 @@ void main() {
         expect(warning, matcher, reason: label);
       }
       await tester.pumpWidget(const SizedBox());
-      await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
+      await open(tester, container(_draft(transport: 2, lwd: 'nym://a.b@c')), '/settings');
       expect(warning, findsOneWidget, reason: 'a Nym server');
     });
 
-    testWidgets('with a Nym server it is Custom and disabled', (tester) async {
-      await open(tester, container(_draft(lwd: 'nym://a.b@c')), '/settings');
-      expect(button(tester).selected, {null});
-      expect(button(tester).onSelectionChanged, isNull);
-      expect(find.textContaining('Transport selection is disabled'), findsOneWidget);
+    testWidgets('the proxy address shows with the proxy only, and is kept', (tester) async {
+      final proxy = field('proxy');
+      final c = container(_draft(transport: 3, details: off));
+      final router = await open(tester, c, '/account');
+      unawaited(router.push('/settings'));
+      await settle(tester);
+      Future<void> transport(String label) async {
+        final segment = find.descendant(of: find.byType(SegmentedButton<int>), matching: find.text(label));
+        await tester.ensureVisible(segment);
+        await tester.tap(segment);
+        await settle(tester);
+      }
+
+      await tester.ensureVisible(proxy);
+      await tester.enterText(proxy, 'socks5h://p:1');
+      await transport('Tor');
+      expect(proxy, findsNothing);
+      await transport('Proxy');
+      expect(find.descendant(of: proxy, matching: find.text('socks5h://p:1')), findsOneWidget);
+      await transport('Tor');
+      router.pop();
+      await settle(tester);
+      expect(c.read(appSettingsProvider).requireValue.proxy, 'socks5h://p:1');
     });
+
+    testWidgets('Learn more opens the rest of each explanation, on a small phone too', (tester) async {
+      await open(tester, container(_draft(transport: 1, details: off)), '/settings');
+      await tester.binding.setSurfaceSize(const Size(320, 480));
+      await settle(tester);
+      final buttons = find.text('Learn more', skipOffstage: false);
+      expect(buttons, findsNWidgets(2));
+      for (final (i, text) in ['Nym support is experimental and', 'Sapling and Orchard payment details'].indexed) {
+        expect(find.textContaining(text), findsNothing);
+        await tester.ensureVisible(buttons.at(i));
+        await tester.tap(buttons.at(i));
+        await settle(tester);
+        expect(find.textContaining(text), findsOneWidget);
+        await tester.ensureVisible(find.text('Got it'));
+        await settle(tester);
+        await tester.tap(find.text('Got it'));
+        await settle(tester);
+        expect(find.textContaining(text), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    // An onion service and a Nym address follow the same rules.
+    for (final (url, own, label, error) in [
+      ('nym://a.b@c', 2, 'Nym', 'This address only works through Nym'),
+      ('http://a.onion:9067', 1, 'Tor', 'This address only works through Tor'),
+    ]) {
+      testWidgets('typing $url selects its type, which stays free to change', (tester) async {
+        final c = container(_draft(transport: 0, details: whenPossible)); // no preset: the selector stays
+        final router = await open(tester, c, '/account');
+        unawaited(router.push('/settings'));
+        await settle(tester);
+        final lwd = field('lwd');
+        final types = find.byType(SegmentedButton<int>, skipOffstage: false);
+        await tester.ensureVisible(lwd);
+        await tester.enterText(lwd, url);
+        await settle(tester);
+        expect(tester.widget<SegmentedButton<int>>(types).selected, {own});
+        expect(find.text(error, skipOffstage: false), findsNothing);
+        expect(button(tester).onSelectionChanged, isNotNull);
+
+        Future<void> type(String label) async {
+          final segment = find.descendant(of: types, matching: find.text(label, skipOffstage: false), skipOffstage: false);
+          await tester.ensureVisible(segment);
+          await tester.tap(segment);
+          await settle(tester);
+        }
+
+        await type('Direct');
+        expect(find.text(error, skipOffstage: false), findsOneWidget);
+        await type(label);
+        expect(find.text(error, skipOffstage: false), findsNothing);
+        await type('Direct');
+        router.pop();
+        await settle(tester);
+        expect(api.props['transport'], '0', reason: 'saved as chosen; the wallet refuses to connect');
+        expect(api.props['transport_chosen'], 'true');
+      });
+    }
 
     testWidgets('an ordinary server entered after a Nym one stays on Nym, never Direct (#1803)', (tester) async {
       final c = container(_draft(transport: 1, details: off));

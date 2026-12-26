@@ -10,8 +10,7 @@ import 'package:zkool/store.dart';
 typedef ConnectionFact = ({IconData icon, String label, String explanation});
 
 /// Said wherever Nym is chosen or explained.
-const nymWarning = "Nym currently has low performance, which can cause many issues: "
-    "requests time out, and a sync can stop before it is done.";
+const nymWarning = "Nym support is experimental. Syncs can stop early.";
 
 /// How the wallet reaches its server.
 ConnectionFact connectionFact(AppSettings settings) {
@@ -22,7 +21,15 @@ ConnectionFact connectionFact(AppSettings settings) {
       explanation: "The wallet is in offline mode and makes no connections.",
     );
   }
-  return switch (transportInUse(lwd: settings.lwd, transport: settings.transport)) {
+  final error = serverTransportError(lwd: settings.lwd, transport: settings.transport);
+  if (error != null) {
+    return (
+      icon: Icons.link_off,
+      label: "Not connected",
+      explanation: "$error. Change the server or the connection type in Settings.",
+    );
+  }
+  return switch (settings.transport) {
     0 => (
         icon: Icons.link,
         label: "Direct",
@@ -48,9 +55,11 @@ ConnectionFact connectionFact(AppSettings settings) {
 }
 
 /// How the wallet looks its transactions up; null when the setting has no
-/// effect: offline, or on a network without a private details server.
+/// effect: offline, with a server the wallet can't reach, or on a network
+/// without a private details server.
 ConnectionFact? lookupFact(AppSettings settings) {
   if (settings.offline || settings.net != "mainnet") return null;
+  if (serverTransportError(lwd: settings.lwd, transport: settings.transport) != null) return null;
   return switch (settings.privateDetails.mode) {
     PirMode.always => (
         icon: Icons.visibility_off,

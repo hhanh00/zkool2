@@ -264,12 +264,14 @@ async fn main() -> Result<()> {
             rlz::api::db::create_db(&db_path, database_password.clone(), coin).await?;
         }
     }
+    // The daemon has no transport setting: it connects directly, but for a
+    // `nym://` server, which only Nym reaches.
+    let transport = if lwd_url.trim().starts_with("nym://") { 2 } else { 0 };
     let coin = Coin::new(coin)
         .open_database(db_path, database_password)
         .await?
         .set_lwd(server_type, lwd_url)?
-        // The daemon has no transport setting.
-        .set_transport(0)?;
+        .set_transport(transport)?;
 
     // Download Sapling proving parameters to the default location
     // (typically $HOME/.zcash-params/) if they are not already on disk.
