@@ -117,7 +117,7 @@ void main() {
     (1, 'https://zec.rocks', 'Tor'),
     (2, 'https://zec.rocks', 'Nym'),
     (3, 'https://zec.rocks', 'proxy'),
-    (0, 'nym://server', 'Nym'),
+    (2, 'nym://server', 'Nym'),
   ]) {
     testWidgets('transport $transport with $lwd asks first', (tester) async {
       await open(tester, transport, lwd: lwd);

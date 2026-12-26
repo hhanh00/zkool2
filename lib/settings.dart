@@ -14,7 +14,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:zkool/router.dart';
-import 'package:zkool/src/rust/api/network.dart' show isValidNymUrl;
 import 'package:zkool/src/rust/api/details.dart';
 import 'package:zkool/src/rust/api/init.dart';
 import 'package:zkool/src/rust/api/sapling.dart';
@@ -24,6 +23,7 @@ import 'package:zkool/store.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/attention_banner.dart';
 import 'package:zkool/widgets/connection_line.dart';
+import 'package:zkool/widgets/learn_more.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/vault_account_picker.dart';
@@ -196,7 +196,11 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                       Expanded(
                         child: FormBuilderTextField(
                           name: "lwd",
-                          decoration: InputDecoration(labelText: "${settings.isLightNode ? 'Light' : 'Full'} Node Server"),
+                          decoration: InputDecoration(
+                            labelText: "${settings.isLightNode ? 'Light' : 'Full'} Node Server",
+                            errorText: serverTransportError(lwd: settings.lwd, transport: settings.transport),
+                            errorMaxLines: 3,
+                          ),
                           initialValue: settings.lwd,
                           onChanged: onChangedLWD,
                         ),
@@ -449,17 +453,12 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     });
   }
 
-  /// Mixnet-native server address (nym:// URL): the mixnet is the
-  /// transport, so the transport selector is held on Nym.
-  bool get isNymServer => isValidNymUrl(url: settings.lwd);
-
   void onChangedLWD(String? value) async {
     if (value == null) return;
     setState(() {
       settings = settings.copyWith(
         lwd: value,
-        // Stays Nym when an ordinary server is entered later (#1803).
-        transport: transportInUse(lwd: value, transport: settings.transport),
+        transport: transportForServer(lwd: value, transport: settings.transport),
       );
       widget.onChanged(settings);
     });
@@ -511,8 +510,8 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   }
 
   /// The preset the settings amount to; null for Custom. Worked out, never
-  /// stored. Over a Nym server the mixnet is the transport: always Custom.
-  PrivacyPreset? get _preset => isNymServer ? null : PrivacyPreset.of(settings);
+  /// stored.
+  PrivacyPreset? get _preset => PrivacyPreset.of(settings);
 
   /// Custom was picked, or the page opened on it or on one of its controls:
   /// they stay on screen, whatever they are set to, until a preset is picked.
@@ -554,12 +553,13 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                   const ButtonSegment(value: null, label: Text("Custom")),
                 ],
                 selected: {preset},
-                onSelectionChanged: isNymServer ? null : onChangedPreset,
+                onSelectionChanged: onChangedPreset,
               ),
             ),
             if (preset != null) ...[
               const Gap(8),
-              Text(preset.explanation(mainnet: settings.net == "mainnet"), style: Theme.of(context).textTheme.bodySmall),
+              Text(preset.explanation(mainnet: settings.net == "mainnet")),
+              PrivacyPreset.learnMore(mainnet: settings.net == "mainnet"),
             ],
           ],
         ),
@@ -569,60 +569,85 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
 
   /// What the presets set, one by one.
   List<Widget> _connection(BuildContext context, {required bool locked}) => [
-    Tooltip(
-      message: "Network transport: connect directly, through the embedded "
-          "Tor (Arti) client, through the Nym mixnet, or via an external proxy",
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 0, label: Text("Direct")),
-              ButtonSegment(value: 1, label: Text("Tor")),
-              ButtonSegment(value: 2, label: Text("Nym")),
-              ButtonSegment(value: 3, label: Text("Proxy")),
-            ],
-            selected: {transportInUse(lwd: settings.lwd, transport: settings.transport)},
-            onSelectionChanged: isNymServer ? null : onChangedTransport,
-          ),
-        ),
-      ),
-    ),
-    if (transportInUse(lwd: settings.lwd, transport: settings.transport) == nymTransport) const AttentionBanner(nymWarning),
-    if (isNymServer)
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          children: [
-            Icon(Icons.info_outline, size: 16, color: Theme.of(context).colorScheme.tertiary),
-            const Gap(8),
-            Expanded(
-              child: Text(
-                "Nym service address: the server is reached natively through the "
-                "Nym mixnet, and the wallet's other requests go through the mixnet too. "
-                "Transport selection is disabled.",
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+    Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text("Connection type"),
+          const Gap(8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text("Direct")),
+                ButtonSegment(value: 1, label: Text("Tor")),
+                ButtonSegment(value: 2, label: Text("Nym")),
+                ButtonSegment(value: 3, label: Text("Proxy")),
+              ],
+              selected: {settings.transport},
+              onSelectionChanged: onChangedTransport,
             ),
-          ],
-        ),
-      ),
-    Tooltip(
-      message: "Route connections through an external proxy. "
-          "Supports socks5://, socks5h://, http:// and https://. "
-          "Used when the Proxy transport is selected.",
-      child: FormBuilderTextField(
-        name: "proxy",
-        decoration: const InputDecoration(
-          labelText: "HTTP / SOCKS5 Proxy",
-          hintText: "socks5h://127.0.0.1:9050",
-        ),
-        initialValue: settings.proxy,
-        enabled: !isNymServer && settings.transport == 3 && !locked,
-        obscureText: locked,
-        onChanged: onChangedProxy,
+          ),
+          const Gap(8),
+          Text(
+            switch (settings.transport) {
+              0 => "The server sees your IP address.",
+              1 => "Hides your IP address from the server. Slower.",
+              nymTransport => "Hides your IP address from the server. Slowest.",
+              3 => "The server sees the proxy's address. The proxy sees yours.",
+              final other => throw StateError("unknown transport $other"),
+            },
+          ),
+          if (settings.transport == nymTransport) const AttentionBanner(nymWarning),
+          if (settings.transport == 3)
+            FormBuilderTextField(
+              // It comes and goes, like the private details server.
+              key: const ValueKey("proxy"),
+              name: "proxy",
+              decoration: const InputDecoration(
+                labelText: "HTTP / SOCKS5 Proxy",
+                hintText: "socks5h://127.0.0.1:9050",
+                helperText: "socks5://, socks5h://, http:// or https://",
+              ),
+              initialValue: settings.proxy,
+              enabled: !locked,
+              obscureText: locked,
+              onChanged: onChangedProxy,
+            ),
+          const LearnMore(
+            title: "Connection type",
+            sections: [
+              (title: "Direct", points: ["Connects straight to the server. It can see your IP address."]),
+              (
+                title: "Tor",
+                points: [
+                  "Connects through the Tor client built into the wallet. The server can't see your IP address. "
+                      "Connecting takes longer, especially the first time.",
+                ],
+              ),
+              (
+                title: "Nym",
+                points: [
+                  "Connects through the Nym mixnet. The server can't see your IP address. Nym support is experimental "
+                      "and currently has low performance: requests time out, and a sync can stop before it is done.",
+                ],
+              ),
+              (
+                title: "Proxy",
+                points: ["Connects through your own proxy. The server sees the proxy's address, and the proxy sees yours."],
+              ),
+              (
+                title: "Server addresses",
+                points: [
+                  "An .onion address only works through Tor, and a nym:// address only through Nym. Traffic to them "
+                      "never leaves that network. The wallet does not connect to them any other way.",
+                ],
+              ),
+            ],
+          ),
+        ],
       ),
     ),
     // Only Mainnet has a private details server.
@@ -632,17 +657,9 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
     final explanation = switch (details.mode) {
-      PirMode.off => "The server is asked for each transaction by its id, and for the history of each "
-          "transparent address, so it can tell which ones are yours.",
-      PirMode.whenPossible => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
-          "up without revealing which ones are yours. What can't be, such as the details of Sapling and Orchard "
-          "payments, is requested from the server by id. When the private lookup of the addresses fails, the sync "
-          "stops and the wallet asks you before a public one. A transparent payment whose private lookup can't name every recipient, such as "
-          "one to more than two addresses, waits for you to fetch it yourself.",
-      PirMode.always => "Memos, recipients and fees, and the history of your transparent addresses, are looked "
-          "up without revealing which ones are yours. Transactions that can't be, such as Sapling and Orchard "
-          "payments, stay without details until you fetch them yourself, and a sync whose transparent lookup "
-          "fails stops with an error.",
+      PirMode.off => "The server can tell which transactions and addresses are yours.",
+      PirMode.whenPossible => "Looked up privately when it can be. The server can tell the rest are yours.",
+      PirMode.always => "Looked up privately. Never falls back to a public lookup.",
     };
     return [
       Tooltip(
@@ -669,7 +686,40 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                 ),
               ),
               const Gap(8),
-              Text(explanation, style: Theme.of(context).textTheme.bodySmall),
+              Text(explanation),
+              const LearnMore(
+                title: "Private transaction details",
+                sections: [
+                  (
+                    title: "What is looked up",
+                    points: ["The memo, recipient and fee of your transactions, and the history of your transparent addresses."],
+                  ),
+                  (
+                    title: "Off",
+                    points: [
+                      "The server is asked for each transaction by its id and for each address's history, "
+                          "so it can tell which ones are yours.",
+                    ],
+                  ),
+                  (
+                    title: "When possible",
+                    points: [
+                      "Lookups don't reveal which ones are yours.",
+                      "Sapling and Orchard payment details can't be looked up privately, so they are requested by id.",
+                      "If the private lookup of your addresses fails, the sync stops and asks you before a public one.",
+                      "A transparent payment whose recipients can't all be looked up waits for you to fetch it.",
+                    ],
+                  ),
+                  (
+                    title: "Always",
+                    points: [
+                      "Lookups don't reveal which ones are yours.",
+                      "Sapling and Orchard payments stay without details until you fetch them yourself.",
+                      "If the private lookup of your addresses fails, the sync stops with an error.",
+                    ],
+                  ),
+                ],
+              ),
             ],
           ),
         ),

@@ -7,6 +7,7 @@ import 'package:zkool/src/rust/api/db.dart';
 import 'package:zkool/src/rust/api/details.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/learn_more.dart';
 
 /// Set to "true" in a wallet whose owner answered the question. The answer
 /// itself is not stored: the transport and the private details hold it.
@@ -25,18 +26,38 @@ enum PrivacyPreset {
   /// Mainnet only: no other network has a private details server.
   final PirMode privateDetails;
 
+  /// One line; [learnMore] has the rest.
   String explanation({required bool mainnet}) => switch (this) {
-        private => [
-            "Connects through Tor, so the server can't see your IP address.",
-            if (mainnet)
-              "Looks up your transactions and transparent addresses without revealing which ones are yours. "
-                  "Some transactions stay without details until you fetch them yourself, and a sync stops with an "
-                  "error if it can't look up your addresses privately.",
-            "Connecting takes longer, especially the first time.",
-          ].join(" "),
-        direct => "Connects straight to the server. Faster, but the server sees your IP address and which "
-            "transactions and transparent addresses you ask about.",
+        private => mainnet
+            ? "Hides your IP address and which transactions are yours. Slower."
+            : "Hides your IP address. Slower.",
+        direct => "Faster, but the server sees your IP address and what you ask about.",
       };
+
+  static LearnMore learnMore({required bool mainnet}) => LearnMore(
+        title: "Private or Direct",
+        sections: [
+          (
+            title: private.label,
+            points: [
+              "Connects through Tor, so the server can't see your IP address.",
+              if (mainnet) ...[
+                "Looks up your transactions and transparent addresses without revealing which ones are yours.",
+                "Some transactions stay without details until you fetch them yourself.",
+                "A sync stops with an error if it can't look up your addresses privately.",
+              ],
+              "Connecting takes longer, especially the first time.",
+            ],
+          ),
+          (
+            title: direct.label,
+            points: [
+              "Connects straight to the server.",
+              "The server sees your IP address, and which transactions and transparent addresses you ask about.",
+            ],
+          ),
+        ],
+      );
 
   /// The preset the settings match exactly, or null.
   static PrivacyPreset? of(AppSettings settings) {
@@ -129,6 +150,7 @@ class _PrivacyDialogState extends State<PrivacyDialog> {
                 ],
               ),
             ),
+            PrivacyPreset.learnMore(mainnet: widget.mainnet),
             const Gap(8),
             Text(
               "You can change this later in Settings, which also has Nym and proxy.",
