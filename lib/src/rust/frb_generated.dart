@@ -448,7 +448,7 @@ abstract class RustLibApi extends BaseApi {
   Future<bool> crateApiAccountHasTransparentPubKey(
       {required int account, required Coin c});
 
-  Future<void> crateApiAccountImportAccount(
+  Future<bool> crateApiAccountImportAccount(
       {required String passphrase, required List<int> data, required Coin c});
 
   Future<List<Contact>> crateApiContactsImportContactsVcard(
@@ -3871,7 +3871,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiAccountImportAccount(
+  Future<bool> crateApiAccountImportAccount(
       {required String passphrase, required List<int> data, required Coin c}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
@@ -3884,7 +3884,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             funcId: 105, port: port_);
       },
       codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
+        decodeSuccessData: sse_decode_bool,
         decodeErrorData: sse_decode_AnyhowException,
       ),
       constMeta: kCrateApiAccountImportAccountConstMeta,

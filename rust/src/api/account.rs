@@ -606,14 +606,18 @@ pub async fn export_account(id: u32, passphrase: &str, c: &Coin) -> Result<Vec<u
     .await
 }
 
+/// Import an account backup. Returns whether the account's current address
+/// had to be changed to the next valid one (#1810).
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn import_account(passphrase: &str, data: &[u8], c: &Coin) -> Result<()> {
+pub async fn import_account(passphrase: &str, data: &[u8], c: &Coin) -> Result<bool> {
     with_context("Cannot import the account", async {
         // Decrypted here; only the write goes through the sync driver.
         let decrypted = decrypt(passphrase, data)?;
+        let (moved, has_moved) = tokio::sync::oneshot::channel();
         c.driver()?
-            .apply(c, crate::sync::driver::Apply::ImportAccount { data: decrypted })
-            .await
+            .apply(c, crate::sync::driver::Apply::ImportAccount { data: decrypted, moved })
+            .await?;
+        Ok(has_moved.await?)
     })
     .await
 }

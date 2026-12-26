@@ -720,8 +720,11 @@ class NewAccountPageState extends ConsumerState<NewAccountPage> with BusyGate {
         message: "File Password",
       );
       if (password != null) {
-        await importAccount(passphrase: password, data: data, c: c);
+        final moved = await importAccount(passphrase: password, data: data, c: c);
         if (mounted) await showMessage(context, "Account imported successfully");
+        if (moved) {
+          showSnackbar("The account's current address was changed to the next valid one. Earlier addresses still work.");
+        }
         ref.invalidate(getAccountsProvider);
       }
     } on AnyhowException catch (e) {

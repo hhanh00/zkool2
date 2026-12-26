@@ -8,9 +8,11 @@ use sqlx::SqliteConnection;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::account::{get_birth_height, get_sapling_vk, is_receiving_index};
+use crate::account::{get_birth_height, is_receiving_index, set_receiving_index};
 use crate::api::coin::{Coin, Network};
-use crate::db::{get_account_dindex, store_account_transparent_addr};
+use crate::db::{
+    begin_immediate, get_account_dindex, sapling_viewing_keys, store_account_transparent_addr,
+};
 use crate::net::pir::PirMode;
 use crate::transparent_keys::{
     ensure_pq_addresses_of, ensure_transparent_address, post_quantum_start, DerivedTransparentAddr,
@@ -435,20 +437,23 @@ async fn finish(
     // index, never backwards. The scan above stores a used address with its
     // counterpart, and address generation keeps accounts.dindex at the
     // newest row, so the table's max external dindex is the receiving
-    // frontier.
-    sqlx::query(
-        "UPDATE accounts
-        SET dindex = max(
+    // frontier. An index with no valid Sapling address is no receiving
+    // index: the account then moves to the next one that is (#1810).
+    let mut db_tx = begin_immediate(connection).await?;
+    let frontier: u32 = sqlx::query_scalar(
+        "SELECT max(
             dindex,
             COALESCE(
                 (SELECT max(dindex) FROM transparent_address_accounts
                  WHERE account = accounts.id_account AND scope = 0),
                 0))
-        WHERE id_account = ?",
+        FROM accounts WHERE id_account = ?",
     )
     .bind(account)
-    .execute(&mut *connection)
+    .fetch_one(&mut *db_tx)
     .await?;
+    set_receiving_index(network, &mut db_tx, account, frontier).await?;
+    db_tx.commit().await?;
     // The post-quantum index moves up to the highest used one too, and
     // the unused addresses below it are stored: the wallet that used it
     // handed those out first, and they may be paid later (#1751).
@@ -478,9 +483,9 @@ async fn store_handed_out_addresses(
     use_internal: bool,
 ) -> Result<usize> {
     let dindex = get_account_dindex(connection, account).await?;
-    let svk = get_sapling_vk(connection, account).await?;
+    let skeys = sapling_viewing_keys(connection, account).await?;
     let mut added = 0;
-    for index in (0..=dindex).filter(|index| is_receiving_index(svk.as_ref(), *index)) {
+    for index in (0..=dindex).filter(|index| is_receiving_index(skeys.as_ref(), *index)) {
         for (scope, wanted) in [(0, true), (1, use_internal)] {
             if wanted
                 && ensure_transparent_address(connection, network, source, account, scope, index)
@@ -501,6 +506,7 @@ mod tests {
     use crate::net::LwdServer;
     use crate::transparent_keys::tests::software_keys;
     use sqlx::Connection;
+    use zcash_keys::encoding::AddressCodec as _;
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1428,16 +1434,29 @@ mod tests {
     /// follow the receiving ones for an account with internal change.
     #[tokio::test]
     async fn the_search_stores_the_addresses_the_wallet_can_have_handed_out() -> Result<()> {
-        const USED: u32 = 12;
-        for use_internal in [false, true] {
-            let (mut db, given) = sapling_db(use_internal, USED).await?;
+        // The used index has a valid Sapling address, or none.
+        for (use_internal, valid) in [(false, true), (false, false), (true, true), (true, false)] {
+            let (mut db, given) = sapling_db(use_internal, 40).await?;
+            let used = (10..).find(|index| given[*index as usize] == valid).unwrap();
             // The seed has indexes of both kinds below the used one.
-            assert!(given[..USED as usize].contains(&true));
-            assert!(given[..USED as usize].contains(&false));
-            run(&mut db, &[(0, USED)], 20, use_internal).await?;
+            assert!(given[..used as usize].contains(&true));
+            assert!(given[..used as usize].contains(&false));
+            run(&mut db, &[(0, used)], 20, use_internal).await?;
 
-            let receiving = (0..=USED)
-                .filter(|index| given[*index as usize] || *index == USED)
+            // The account ends at a receiving index, with its Sapling
+            // address: the used one, or the next when it is not one (#1810).
+            let last = (used..).find(|index| given[*index as usize]).unwrap();
+            assert_eq!(last == used, valid);
+            assert_eq!(get_account_dindex(&mut db, 1).await?, last);
+            let address: String = sqlx::query_scalar("SELECT address FROM sapling_accounts")
+                .fetch_one(&mut db)
+                .await?;
+            let keys = sapling_viewing_keys(&mut db, 1).await?.unwrap();
+            let expected = keys.find_address(last).unwrap().1.encode(&Network::Main);
+            assert_eq!(address, expected);
+
+            let receiving = (0..=last)
+                .filter(|index| given[*index as usize] || *index == used)
                 .collect::<Vec<_>>();
             let rows = stored(&mut db).await?;
             let of = |scope| {
@@ -1447,7 +1466,7 @@ mod tests {
             assert_eq!(of(1), if use_internal { receiving } else { vec![] });
 
             // A second search finds them all there.
-            let (added, _) = run(&mut db, &[(0, USED)], 20, use_internal).await?;
+            let (added, _) = run(&mut db, &[(0, used)], 20, use_internal).await?;
             assert_eq!(added, 0);
         }
         Ok(())
