@@ -8,7 +8,7 @@ on:
   workflow_call:
   push:
     branches:
-      - main
+      - rc
 
 concurrency:
   group: release-please-${{ github.repository }}
@@ -30,12 +30,13 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          target-branch: rc
       - name: Check out release PR
         if: steps.release.outputs.pr
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         run: |
-          BRANCH="release-please--branches--main--components--zkool"
+          BRANCH="release-please--branches--rc--components--zkool"
           git fetch origin "$BRANCH"
           git checkout -B "$BRANCH" FETCH_HEAD
           echo "RELEASE_PR_BASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
@@ -44,7 +45,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         run: |
-          BRANCH="release-please--branches--main--components--zkool"
+          BRANCH="release-please--branches--rc--components--zkool"
           git config user.name "$(git log -1 --format='%an')"
           git config user.email "$(git log -1 --format='%ae')"
           BUILD=$(cat build_number.txt)
