@@ -137,7 +137,10 @@ void main() {
       (_settings(transport: 1), ['Tor', 'Private lookups']),
       (_settings(transport: 2, details: PirMode.whenPossible), ['Nym', 'Private lookups when possible']),
       (_settings(transport: 3), ['Proxy', 'Private lookups']),
-      (_settings(transport: 0, lwd: 'nym://a.b@c'), ['Nym', 'Private lookups']),
+      (_settings(transport: 2, lwd: 'nym://a.b@c'), ['Nym', 'Private lookups']),
+      (_settings(transport: 0, lwd: 'nym://a.b@c'), ['Not connected']),
+      (_settings(transport: 0, lwd: 'http://a.onion:9067'), ['Not connected']),
+      (_settings(transport: 1, lwd: 'http://a.onion:9067'), ['Tor', 'Private lookups']),
       (_settings(net: 'testnet'), ['Tor']),
       (_settings(offline: true), ['Offline']),
     ];
@@ -216,7 +219,7 @@ void main() {
     expect(find.byType(ConnectionDialog), findsOneWidget, reason: 'it opens again');
   });
 
-  testWidgets('the dialog warns about the performance of Nym only', (tester) async {
+  testWidgets('the dialog warns that Nym is experimental, and of nothing else', (tester) async {
     final c = await pump(tester);
     for (final (transport, matcher) in [(1, findsNothing), (2, findsOneWidget)]) {
       await apply(tester, c, _settings(transport: transport));

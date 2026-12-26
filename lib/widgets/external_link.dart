@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:zkool/src/rust/api/db.dart';
-import 'package:zkool/src/rust/api/network.dart';
 import 'package:zkool/store.dart';
 
 /// A link the wallet shows, opened in the browser. Each kind is accepted on
@@ -20,14 +19,12 @@ enum ExternalLink {
 }
 
 /// What the wallet connects through, or null when it connects directly.
-String? relayName(AppSettings settings) => isValidNymUrl(url: settings.lwd)
-    ? "Nym"
-    : switch (settings.transport) {
-        1 => "Tor",
-        2 => "Nym",
-        3 => "proxy",
-        _ => null,
-      };
+String? relayName(AppSettings settings) => switch (settings.transport) {
+      1 => "Tor",
+      nymTransport => "Nym",
+      3 => "proxy",
+      _ => null,
+    };
 
 /// Opens [url] in the browser. The browser has its own
 /// connection, so when the wallet uses Tor, Nym or a proxy the user is asked

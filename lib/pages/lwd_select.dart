@@ -4,7 +4,6 @@ import 'package:data_table_2/data_table_2.dart';
 import 'package:zkool/src/rust/api/network.dart';
 import 'package:gap/gap.dart';
 import 'package:zkool/store.dart';
-import 'package:zkool/widgets/connection_line.dart';
 
 import '../main.dart';
 
@@ -34,76 +33,9 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
     Navigator.of(context).pop(ServerChoice.forServer(server));
   }
 
-  /// A mixnet-native (nym://) endpoint: the choice carries the Nym
-  /// transport.
-  void _onSelectNym(String url) {
-    Navigator.of(context).pop(ServerChoice.nym(url));
-  }
-
-  Future<void> _onPasteNym() async {
-    final controller = TextEditingController();
-    String? errorText;
-    final url = await showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text("Nym service address"),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: "nym://identity.encryption@gateway",
-              errorText: errorText,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text("Cancel"),
-            ),
-            TextButton(
-              onPressed: () {
-                var input = controller.text.trim();
-                if (!input.startsWith("nym://")) input = "nym://$input";
-                if (isValidNymUrl(url: input)) {
-                  Navigator.of(context).pop(input);
-                } else {
-                  setState(() => errorText = "Not a valid Nym address");
-                }
-              },
-              child: const Text("OK"),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (url != null && mounted) _onSelectNym(url);
-  }
-
-  Widget _nymSection(BuildContext context) {
-    final tt = Theme.of(context).textTheme;
-    final shortAddr = "${defaultNymUrl.substring(0, 14)}…${defaultNymUrl.substring(defaultNymUrl.length - 8)}";
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: ListTile(
-        leading: const Icon(Icons.hub, color: Colors.teal),
-        title: const Text("Zcash over Nym mixnet (nym-rpc)"),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(shortAddr, style: tt.bodySmall, overflow: TextOverflow.ellipsis),
-            Text(nymWarning, style: tt.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error)),
-          ],
-        ),
-        trailing: IconButton(
-          tooltip: "Paste a Nym service address",
-          icon: const Icon(Icons.edit),
-          onPressed: _onPasteNym,
-        ),
-        onTap: () => _onSelectNym(defaultNymUrl),
-      ),
-    );
-  }
+  /// The Nym endpoint is on Mainnet. The public list doesn't have it, so its
+  /// row is there whatever becomes of the list.
+  bool get _hasNym => ref.watch(appSettingsProvider).value?.net == "mainnet";
 
   @override
   void initState() {
@@ -138,38 +70,30 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
       appBar: AppBar(
         title: const Text("Select Lightwalletd Server"),
       ),
-      body: Column(
-        children: [
-          _nymSection(context),
-          Expanded(child: _serverList(context, tt)),
-        ],
-      ),
+      body: _serverList(context, tt),
     );
   }
 
   Widget _serverList(BuildContext context, TextTheme tt) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
+    final servers = _servers ?? const <LWDInfo>[];
+    final message = _error != null
+        ? "Failed to load server list: $_error"
+        : !_loading && servers.isEmpty
+            ? "No servers available"
+            : null;
+    if (!_hasNym && (_loading || message != null)) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            "Failed to load server list: $_error",
-            style: tt.bodyLarge,
-            textAlign: TextAlign.center,
-          ),
-        ),
+        child: _loading
+            ? const CircularProgressIndicator()
+            : Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(message!, style: tt.bodyLarge, textAlign: TextAlign.center),
+              ),
       );
     }
 
-    final servers = _servers!;
-    if (servers.isEmpty) {
-      return Center(
-        child: Text("No servers available", style: tt.bodyLarge),
-      );
-    }
+    // Its state is not known: it is not among the offline ones.
+    final showNym = _hasNym && _onlineFilter != false;
 
     // Filter
     final filtered = servers.where((s) {
@@ -198,10 +122,16 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
 
     return Column(
       children: [
+        if (_loading) const LinearProgressIndicator(),
+        if (message != null) Padding(padding: const EdgeInsets.all(16), child: Text(message, textAlign: TextAlign.center)),
         // Online/offline filter
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               SegmentedButton<bool?>(
                 segments: const [
@@ -229,8 +159,7 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
-              const Spacer(),
-              Text("${filtered.length} servers", style: tt.bodySmall),
+              Text("${filtered.length + (showNym ? 1 : 0)} servers", style: tt.bodySmall),
             ],
           ),
         ),
@@ -275,7 +204,7 @@ class _LWDSelectPageState extends ConsumerState<LWDSelectPage> {
                 size: ColumnSize.S,
               ),
             ],
-            source: _LwdDataSource(filtered, context, _onSelectServer),
+            source: _LwdDataSource(filtered, context, _onSelectServer, nymUrl: showNym ? defaultNymUrl : null),
           ),
         ),
       ],
@@ -300,10 +229,54 @@ class _LwdDataSource extends DataTableSource {
   final BuildContext context;
   final void Function(LWDInfo) onSelect;
 
-  _LwdDataSource(this.servers, this.context, this.onSelect);
+  /// The Nym endpoint, the first row; null without one.
+  final String? nymUrl;
+
+  _LwdDataSource(this.servers, this.context, this.onSelect, {this.nymUrl});
+
+  DataRow _nymRow(String url) {
+    final t = Theme.of(context);
+    return DataRow2(
+      cells: [
+        DataCell(
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => Navigator.of(context).pop(ServerChoice.nym(url)),
+            child: Row(
+              children: [
+                const Icon(Icons.shuffle, size: 16, color: Colors.teal),
+                const Gap(8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(url, overflow: TextOverflow.ellipsis),
+                      Text(
+                        "Nym, experimental",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.error),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // The public list has no figures for it.
+        for (var i = 0; i < 3; i++) const DataCell(Text("-")),
+      ],
+    );
+  }
 
   @override
   DataRow? getRow(int index) {
+    if (nymUrl != null) {
+      if (index == 0) return _nymRow(nymUrl!);
+      index--;
+    }
     if (index >= servers.length) return null;
     final server = servers[index];
     final isOnline = server.status == "online";
@@ -350,7 +323,7 @@ class _LwdDataSource extends DataTableSource {
   bool get isRowCountApproximate => false;
 
   @override
-  int get rowCount => servers.length;
+  int get rowCount => servers.length + (nymUrl == null ? 0 : 1);
 
   @override
   int get selectedRowCount => 0;

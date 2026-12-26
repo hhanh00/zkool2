@@ -284,8 +284,8 @@ impl Coin {
     }
 
     /// The transport the wallet's owner chose; an error offline, and until it
-    /// is applied, and for a proxy without an address. Every connection, to the server or over HTTP, asks for it
-    /// first.
+    /// is applied, for a server it can't reach, and for a proxy without an
+    /// address. Every connection, to the server or over HTTP, asks for it first.
     fn transport(&self) -> Result<u8> {
         if self.offline {
             anyhow::bail!("offline mode is on");
@@ -293,8 +293,9 @@ impl Coin {
         let transport = self
             .transport
             .ok_or_else(|| anyhow::anyhow!("the wallet's connection is not set up yet"))?;
-        // Refused rather than sent directly. A `nym://` server needs no proxy.
-        if transport == 3 && self.proxy.is_empty() && !self.is_mixnet() {
+        check_server_transport(&self.url, transport)?;
+        // Refused rather than sent directly.
+        if transport == 3 && self.proxy.is_empty() {
             anyhow::bail!("External proxy is not configured");
         }
         Ok(transport)
@@ -304,8 +305,8 @@ impl Coin {
         let transport = self.transport()?;
         #[cfg(feature = "nym")]
         {
-            // Mixnet-native endpoint (nym:// URL, a nym-rpc service): bypasses
-            // the transport enum entirely — the mixnet IS the transport.
+            // Mixnet-native endpoint (nym:// URL, a nym-rpc service), only
+            // over Nym: `transport` refused any other.
             if let Some(recipient) = crate::net::nym_service::parse_nym_url(&self.url) {
                 if self.server_type != 0 {
                     anyhow::bail!("Nym service addresses only support lightwalletd (gRPC) servers");
@@ -348,6 +349,32 @@ impl Coin {
             _ => unreachable!(),
         }
     }
+}
+
+/// Refuses a server that `transport` can't reach, instead of using another
+/// one: an onion service needs Tor, its own or behind the proxy, and would
+/// have its name looked up in the public DNS otherwise; a `nym://` one needs
+/// Nym.
+fn check_server_transport(url: &str, transport: u8) -> Result<()> {
+    let url = url.trim();
+    if url.to_ascii_lowercase().starts_with("nym://") {
+        #[cfg(feature = "nym")]
+        if crate::net::nym_service::parse_nym_url(url).is_none() {
+            anyhow::bail!("the server is not a valid Nym address");
+        }
+        if transport != 2 {
+            anyhow::bail!("the server's address only works through Nym");
+        }
+        return Ok(());
+    }
+    let onion = url.parse::<Uri>().is_ok_and(|uri| {
+        uri.host()
+            .is_some_and(|host| host.trim_end_matches('.').to_ascii_lowercase().ends_with(".onion"))
+    });
+    if onion && !matches!(transport, 1 | 3) {
+        anyhow::bail!("the server's address only works through Tor");
+    }
+    Ok(())
 }
 
 pub(crate) async fn try_open(
@@ -837,17 +864,15 @@ mod proxy_tests {
 
 impl Coin {
     /// The HTTP route for the selected transport, `timeout` per request.
-    /// While the server is reached over the mixnet, a `nym://` server
-    /// included, HTTP goes over Nym too and never leaves directly (#1790).
+    /// A `nym://` server is only reached over Nym, so HTTP goes over Nym too
+    /// and never leaves directly (#1790).
     pub(crate) fn route(&self, timeout: std::time::Duration) -> Result<crate::net::http::Route> {
         crate::net::http::Route::new(self.http_transport()?, &self.proxy, timeout)
     }
 
-    /// The transport selector HTTP requests use: Nym while the server is
-    /// reached over the mixnet, the selected transport otherwise.
+    /// The transport selector HTTP requests use: the server's.
     pub(crate) fn http_transport(&self) -> Result<u8> {
-        let transport = self.transport()?;
-        Ok(if self.is_mixnet() { 2 } else { transport })
+        self.transport()
     }
 
     #[cfg_attr(feature = "flutter", frb(sync))]
@@ -943,20 +968,58 @@ mod route_tests {
         assert!(matches!(route(2, "https://zec.rocks"), Route::Nym { .. }));
     }
 
-    /// With a `nym://` server the transport selector is disabled and stays
-    /// on Direct, but HTTP goes over Nym.
+    /// HTTP goes over Nym with a `nym://` server.
     #[cfg(feature = "nym")]
     #[test]
     fn a_nym_server_sends_http_over_nym() {
         assert!(crate::net::nym_service::parse_nym_url(NYM_SERVER).is_some());
-        assert!(matches!(route(0, NYM_SERVER), Route::Nym { .. }));
+        assert!(matches!(route(2, NYM_SERVER), Route::Nym { .. }));
         // Voting, which takes the selector, follows it too.
         let coin = Coin::new(None)
-            .set_transport(0)
+            .set_transport(2)
             .unwrap()
             .set_lwd(0, NYM_SERVER.to_owned())
             .unwrap();
         assert_eq!(coin.http_transport().unwrap(), 2);
+    }
+
+    /// An address the transport can't reach is refused, for the server and
+    /// for HTTP, rather than reached another way.
+    #[tokio::test]
+    async fn a_server_the_transport_cannot_reach_is_refused() {
+        const TOR: &str = "the server's address only works through Tor";
+        const NYM: &str = "the server's address only works through Nym";
+        let mut cases = vec![
+            ("http://abc.onion:9067", 0, Some(TOR)),
+            ("http://ABC.ONION:9067", 0, Some(TOR)),
+            ("abc.onion:9067", 0, Some(TOR)),
+            ("http://abc.onion:9067", 1, None),
+            ("http://abc.onion:9067", 2, Some(TOR)),
+            ("http://abc.onion:9067", 3, None),
+            ("https://abc.onion.example", 0, None),
+            ("", 0, None),
+        ];
+        #[cfg(feature = "nym")]
+        cases.extend([
+            (NYM_SERVER, 0, Some(NYM)),
+            (NYM_SERVER, 1, Some(NYM)),
+            (NYM_SERVER, 2, None),
+            (NYM_SERVER, 3, Some(NYM)),
+            ("nym://a.b@c", 0, Some("the server is not a valid Nym address")),
+        ]);
+        for (url, transport, refused) in cases {
+            let coin = Coin::new(None)
+                .set_lwd(0, url.to_owned())
+                .and_then(|c| c.set_transport(transport))
+                .and_then(|c| c.set_proxy("socks5h://127.0.0.1:9".to_owned()))
+                .unwrap();
+            let route = coin.route(Duration::from_secs(1)).err().map(|e| e.to_string());
+            assert_eq!(route.as_deref(), refused, "{url} over {transport}");
+            if refused.is_some() {
+                let client = coin.client().await.err().map(|e| e.to_string());
+                assert_eq!(client.as_deref(), refused, "{url} over {transport}");
+            }
+        }
     }
 
     /// A wallet just opened connects nowhere until its transport is applied,
@@ -983,7 +1046,7 @@ mod route_tests {
                 (unset, "the wallet's connection is not set up yet"),
                 (offline, "offline mode is on"),
             ];
-            // A `nym://` server is reached over the mixnet, without the proxy.
+            // A `nym://` server is refused over a proxy before that.
             if !no_proxy.is_mixnet() {
                 cases.push((no_proxy, "External proxy is not configured"));
             }

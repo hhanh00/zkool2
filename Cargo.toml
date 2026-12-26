@@ -19,9 +19,11 @@ debug = 0
 [patch.crates-io]
 # nym pins sqlx ^0.8.6, which cannot coexist with libsqlite3-sys 0.35.
 # nymtech/nym#7164 moves it to 0.9; drop when that merges and publishes.
-nym-smolmix = { git = "https://github.com/nymtech/nym.git", rev = "88f21f017710f5e832b1489fcb273bd81e1e0786" }
-nym-sdk = { git = "https://github.com/nymtech/nym.git", rev = "88f21f017710f5e832b1489fcb273bd81e1e0786" }
-nym-network-defaults = { git = "https://github.com/nymtech/nym.git", rev = "88f21f017710f5e832b1489fcb273bd81e1e0786" }
+# The fork is nymtech/nym 88f21f01 with nymtech/nym#7416: without it one lost
+# reply stalls the tunnel for good. In no release up to 4.0.0.
+nym-smolmix = { git = "https://github.com/hhanh00/nym.git", rev = "c536a41d52953df3ab4e2dd2c483248878bb91b5" }
+nym-sdk = { git = "https://github.com/hhanh00/nym.git", rev = "c536a41d52953df3ab4e2dd2c483248878bb91b5" }
+nym-network-defaults = { git = "https://github.com/hhanh00/nym.git", rev = "c536a41d52953df3ab4e2dd2c483248878bb91b5" }
 # -- Nym transport --
 # jwt-simple <=0.12.15 pins rand =0.8.5, which conflicts with the nym
 # crates (rand ^0.8.6); >=0.12.16 conflicts with the librustzcash fork's

@@ -798,7 +798,11 @@ class AccountEditPageState extends ConsumerState<AccountEditPage> with RouteAwar
   @override
   void didPop() {
     super.didPop();
-    ref.invalidate(getAccountsProvider);
+    // The route has an onExit, so go_router removes the page while the
+    // navigator rebuilds: the refresh has to wait for the end of the build,
+    // when this page and its ref may be gone.
+    final container = ProviderScope.containerOf(context, listen: false);
+    scheduleMicrotask(() => container.invalidate(getAccountsProvider));
   }
 
   @override
