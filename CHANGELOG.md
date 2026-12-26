@@ -1,6 +1,73 @@
 # Changelog
 
 
+## [6.42.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.41.0...zkool-v6.42.0) (2026-12-26)
+
+
+### Features
+
+* **account:** round the birth height down to a multiple of 1,000 ([#1787](https://github.com/hhanh00/zkool2/issues/1787)) ([#1798](https://github.com/hhanh00/zkool2/issues/1798)) ([76f5056](https://github.com/hhanh00/zkool2/commit/76f50568b5335f27efde30fd746c7224233020e3))
+* **api:** say which operation an error comes from ([cc28afb](https://github.com/hhanh00/zkool2/commit/cc28afb09bb3c34bb84902ca9bdce35901fbba82))
+* **details:** no by-id details for transactions found through Transparent PIR ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([f0ac8ad](https://github.com/hhanh00/zkool2/commit/f0ac8ad39ab1ede8b5dbfc4083b4dfbfab3f6fee))
+* **details:** the transaction list marks the transactions without details ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([7e1c417](https://github.com/hhanh00/zkool2/commit/7e1c41759f80c8cfc1c5928d903c303dbdc65e73))
+* **details:** transparent payments' recipients through txid display PIR ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([e3aa566](https://github.com/hhanh00/zkool2/commit/e3aa566aa9139ec45c9bfac2d81a953ba868a7f4))
+* **details:** use private details under Nym ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([ab60088](https://github.com/hhanh00/zkool2/commit/ab60088f622f54c02de0a924c4511f86a14fb282))
+* **net:** Route::request returns the response headers ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([b51bdc1](https://github.com/hhanh00/zkool2/commit/b51bdc1e0c045074f64670ad265a8e5399b62c20))
+* **net:** send HTTP requests over the Nym mixnet ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([e08dceb](https://github.com/hhanh00/zkool2/commit/e08dcebd538913118d5831c819859c6ce91afa82))
+* **openalias:** look names up over HTTPS on the wallet's connection ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([0d007a1](https://github.com/hhanh00/zkool2/commit/0d007a1aa28cc59667e18165238df0993c537dc6))
+* **openalias:** show a failed lookup, and let it be cancelled ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([ff19ca4](https://github.com/hhanh00/zkool2/commit/ff19ca41e64c802ce3d3fe6e7d4e5fc9b3e9ed37))
+* **pir:** encrypted Transparent PIR store ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([8e26048](https://github.com/hhanh00/zkool2/commit/8e260489db7e1cc303c6de740adc6bddaeae8449))
+* **pir:** the Transparent PIR store follows rewinds, resets and the wallet file ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([7c4a082](https://github.com/hhanh00/zkool2/commit/7c4a082e83bc6e233a5da6866c27d45d31204752))
+* **privacy:** ask before looking addresses up publicly ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([7b8d291](https://github.com/hhanh00/zkool2/commit/7b8d29191ed46456ef70e9e2e2358585489e9091))
+* **privacy:** ask before opening a block explorer link ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([ab95533](https://github.com/hhanh00/zkool2/commit/ab955338e05c0e25a6ead64805ba2d8c2113efff))
+* **privacy:** ask before opening a link in a memo ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([3431dd7](https://github.com/hhanh00/zkool2/commit/3431dd72fc698b37c607c52cfad8fbff46aea168))
+* **privacy:** Private never looks addresses up publicly ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([77a8191](https://github.com/hhanh00/zkool2/commit/77a8191a61fc6ddf1c38e66209cc42ba1efa1413))
+* **settings:** a Private / Direct / Custom toggle ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([6485d48](https://github.com/hhanh00/zkool2/commit/6485d481bdf74ff1ddbe094683a28b7155cd23c9))
+* **settings:** the transport belongs to the wallet ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([64790ef](https://github.com/hhanh00/zkool2/commit/64790efa1ee032808bdce07fb10287c3a8d17941))
+* **swaps:** send 1Click requests through the wallet's route ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([886263e](https://github.com/hhanh00/zkool2/commit/886263ee5a1d8a9a8206432f8cfa0ae5f6d48ee7))
+* **sweep:** search for used transparent addresses through Transparent PIR ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([2276de0](https://github.com/hhanh00/zkool2/commit/2276de07416f7d0160fdaf77568f2a26b77786f3))
+* **sync:** look up post-quantum addresses through Transparent PIR ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([a59f890](https://github.com/hhanh00/zkool2/commit/a59f890bbde93954b8475abe22c227a3032be3aa))
+* **sync:** look up transparent addresses through Transparent PIR ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([8e2827d](https://github.com/hhanh00/zkool2/commit/8e2827d2fd611f6a6db21f7eb3405a182b584a0f))
+* **sync:** retry a failed block check of a private lookup ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([46cc89f](https://github.com/hhanh00/zkool2/commit/46cc89fd682cfb1bde51db154328f02e8df90871))
+* **ui:** ask Private or Direct before a new wallet connects ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([0393a89](https://github.com/hhanh00/zkool2/commit/0393a895f60b4b1151db719b8dc254cf99dbe038))
+* **ui:** offer to erase voting data that does not open ([#1795](https://github.com/hhanh00/zkool2/issues/1795)) ([9949275](https://github.com/hhanh00/zkool2/commit/9949275b0500d866e5852da28dd1dafebaccb4ab))
+* **ui:** shorten the connection texts, and treat nym:// like .onion ([61658a2](https://github.com/hhanh00/zkool2/commit/61658a20e9e257e9b15f04b496c93615e62b70c9))
+* **ui:** show how the wallet connects under every page ([#1803](https://github.com/hhanh00/zkool2/issues/1803)) ([1148fff](https://github.com/hhanh00/zkool2/commit/1148fff0206558b31c62d47d33cd8a5755f577da))
+* **ui:** show the attempts of a sync and of its private lookup ([#1800](https://github.com/hhanh00/zkool2/issues/1800)) ([6bc944b](https://github.com/hhanh00/zkool2/commit/6bc944b3f984b62f3c4db0c1fc1a25d2705d23a4))
+* **ui:** show the locked notes a migration leaves behind ([#1779](https://github.com/hhanh00/zkool2/issues/1779)) ([e5ded2b](https://github.com/hhanh00/zkool2/commit/e5ded2b71967188fce287a3cdcb1e5a1c082ac71))
+* **ui:** show the news of every release since the last one read ([#1776](https://github.com/hhanh00/zkool2/issues/1776)) ([0387827](https://github.com/hhanh00/zkool2/commit/03878276aebf0ce135876ec4dd1856cd31535c8c))
+* **ui:** warn that Nym currently has low performance ([7f1edf8](https://github.com/hhanh00/zkool2/commit/7f1edf8b7eaa3ab0ac84b448f68efbec0938a60a))
+* **voting:** keep the voting data encrypted ([#1795](https://github.com/hhanh00/zkool2/issues/1795)) ([cd42073](https://github.com/hhanh00/zkool2/commit/cd42073a20a0b53bd6aae96218f49b9272bb7871))
+* **voting:** route voting requests over Nym ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([84bacae](https://github.com/hhanh00/zkool2/commit/84bacaec4d37b00ed902cc086656951e2e92311d))
+
+
+### Bug Fixes
+
+* **account:** move the Sapling address with the address index ([#1811](https://github.com/hhanh00/zkool2/issues/1811)) ([14e0000](https://github.com/hhanh00/zkool2/commit/14e0000021af6082e159354e2062bb8e6cee8b75)), refs [#1810](https://github.com/hhanh00/zkool2/issues/1810)
+* **api:** import anyhow::Context when the Sapling parameters are bundled ([25c827d](https://github.com/hhanh00/zkool2/commit/25c827d80c0ac4b8a9f1845f60e851cfc258e80b))
+* **api:** stop capturing Rust backtraces ([f279961](https://github.com/hhanh00/zkool2/commit/f279961d962be8f249c5d47ee997c791270eb9e4))
+* **ci:** strip the rc suffix from the iOS version ([3c8f84a](https://github.com/hhanh00/zkool2/commit/3c8f84a14dd0806ccd6b00bd1ec27fde59ef2dd3))
+* **db:** say which account is missing ([e09b797](https://github.com/hhanh00/zkool2/commit/e09b7978d0a7c856f49c6c7c238c68c71b5a5efa))
+* **details:** transparent payments found through Transparent PIR lack only their recipient ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([4b12a6f](https://github.com/hhanh00/zkool2/commit/4b12a6f6ef2dbca638a3c208abe3c9458b1d8b42))
+* **mempool:** one listener at a time, restarted when the connection changes ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([89248d6](https://github.com/hhanh00/zkool2/commit/89248d6f13d12a125ab8725d0aff0cd51531976f))
+* **net:** keep Nym tunnels working, and replace them when they fail ([86e0e5a](https://github.com/hhanh00/zkool2/commit/86e0e5ab2bdd8a5931d77420d1fb48b058560956))
+* **net:** no connection before the wallet's transport is applied, or in offline mode ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([45c44a5](https://github.com/hhanh00/zkool2/commit/45c44a51099fd8011cd97caf2bfb7d366485992a))
+* **net:** refuse the proxy transport without a proxy address ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([619049e](https://github.com/hhanh00/zkool2/commit/619049ec78a8b3bd7c3132a33178724066dd5b00))
+* **net:** trust the built-in roots for web requests over Tor and Nym ([21e01a8](https://github.com/hhanh00/zkool2/commit/21e01a8d88bbc7afea9b8340458d610d9c633b80))
+* **net:** use Nym for HTTP with a nym:// server ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([eb2741b](https://github.com/hhanh00/zkool2/commit/eb2741bd2fc49a33c8f435148047723e1f7f36cc))
+* **pay:** download the Sapling parameters over the wallet's transport ([#1786](https://github.com/hhanh00/zkool2/issues/1786)) ([6f2ff69](https://github.com/hhanh00/zkool2/commit/6f2ff6929a7d8ca9469d373623f23355fa0183ea))
+* **pay:** load the Sapling parameters only for a Sapling payment ([#1786](https://github.com/hhanh00/zkool2/issues/1786)) ([1b3d7d4](https://github.com/hhanh00/zkool2/commit/1b3d7d4a94d2cfacf3e6981e6770012af0621672))
+* **pay:** say why a payment cannot be built ([#1780](https://github.com/hhanh00/zkool2/issues/1780)) ([#1781](https://github.com/hhanh00/zkool2/issues/1781)) ([e568e4b](https://github.com/hhanh00/zkool2/commit/e568e4ba0e48cb7585e1af8c59d58766216dd3cc))
+* **price:** fetch the price once the wallet's connection is applied ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([4c3e332](https://github.com/hhanh00/zkool2/commit/4c3e332b30e45308cc4ed121322385452c72a80d))
+* **privacy:** keep Nym as the transport of a nym:// server ([#1803](https://github.com/hhanh00/zkool2/issues/1803)) ([2a0e179](https://github.com/hhanh00/zkool2/commit/2a0e1791f6c6c9f63917c60d5daf72185c60ee2f))
+* **privacy:** say whose IP address a link reveals ([#1801](https://github.com/hhanh00/zkool2/issues/1801)) ([198f670](https://github.com/hhanh00/zkool2/commit/198f670717f7bb0d00ffe62c11c78d187144b48e))
+* **sapling:** download the parameters in ranges, never over Nym ([#1790](https://github.com/hhanh00/zkool2/issues/1790)) ([787bb08](https://github.com/hhanh00/zkool2/commit/787bb08f02fef8ed8d89ba5136aa98151edea949))
+* **sync:** no height poll or mempool stream before the first account ([#1785](https://github.com/hhanh00/zkool2/issues/1785)) ([68859a9](https://github.com/hhanh00/zkool2/commit/68859a96c3ccf4bf8f81c2ad5420f5eab71e6f2f))
+* **sync:** Transparent PIR history from the birth, with block times and no request by height ([#1788](https://github.com/hhanh00/zkool2/issues/1788)) ([f64db77](https://github.com/hhanh00/zkool2/commit/f64db778e30058fc611a7fcda7f8655ff54cda9d))
+* **ui:** refresh the accounts after the account editor has closed ([cdab74a](https://github.com/hhanh00/zkool2/commit/cdab74af198bde571eef75b0119fd90b0e19d42f))
+* **ui:** say transparent addresses in the private lookup texts ([758ab09](https://github.com/hhanh00/zkool2/commit/758ab094fc00a6c6afb1f7e01712d4ac97e8ff4d))
+* **ui:** show an error without details or stack traces ([f00384b](https://github.com/hhanh00/zkool2/commit/f00384b52f978bd92ec018c212d9aa29fc80eccd))
+
 ## [6.41.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.40.1...zkool-v6.41.0) (2026-12-22)
 
 
