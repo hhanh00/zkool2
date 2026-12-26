@@ -338,7 +338,7 @@
             nativeBuildInputs = [ rustToolchain pkgs.git pkgs.cacert ];
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-bDzHeY1Mt7Ytv1/WXsHnCotNjPs/FkMTao83BPFTGwY=";
+            outputHash = "sha256-htTLtFwp1O08vjbhSBxmWnO2788iPSUhX0lBNA5BgAI=";
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
             GIT_SSL_CAINFO = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
             buildCommand = ''
