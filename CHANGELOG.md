@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [6.42.0-rc.7](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.6...zkool-v6.42.0-rc.7) (2026-12-26)
+
+
+### Bug Fixes
+
+* **account:** move the Sapling address with the address index ([#1811](https://github.com/hhanh00/zkool2/issues/1811)) ([9c10eb9](https://github.com/hhanh00/zkool2/commit/9c10eb96bd8db1df6880cb26e77467a404b8bc3d)), refs [#1810](https://github.com/hhanh00/zkool2/issues/1810)
+* **ui:** say transparent addresses in the private lookup texts ([210577f](https://github.com/hhanh00/zkool2/commit/210577f6bcc492065e01a5ae6ecc17f818be3b02))
+
 ## [6.42.0-rc.6](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0-rc.5...zkool-v6.42.0-rc.6) (2026-12-26)
 
 
