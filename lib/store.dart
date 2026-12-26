@@ -90,10 +90,31 @@ final coinContext = CoinContext();
 /// The transport setting for the Nym mixnet.
 const nymTransport = 2;
 
-/// The transport in use with the server `lwd`: a `nym://` server is only
-/// reached over the mixnet, whatever `transport` says; any other one over
-/// `transport` (#1803).
-int transportInUse({required String lwd, required int transport}) => isValidNymUrl(url: lwd) ? nymTransport : transport;
+/// Whether `url` is an onion service.
+bool isOnionServer(String url) => (Uri.tryParse(url.trim())?.host ?? "").toLowerCase().endsWith(".onion");
+
+/// Why the server `lwd` can't be reached over `transport`, or null when it
+/// can: an onion service needs Tor, its own or behind the proxy, and a
+/// `nym://` one Nym. The wallet handle refuses these pairs too.
+String? serverTransportError({required String lwd, required int transport}) {
+  if (isValidNymUrl(url: lwd)) return transport == nymTransport ? null : "This address only works through Nym";
+  if (lwd.trim().toLowerCase().startsWith("nym://")) return "Not a valid Nym address";
+  if (isOnionServer(lwd) && transport != 1 && transport != 3) return "This address only works through Tor";
+  return null;
+}
+
+/// The transport once the server `lwd` is entered: the one its address needs
+/// when `transport` can't reach it, else `transport`. So an ordinary server
+/// entered after a Nym one stays on Nym, never Direct (#1803).
+int transportForServer({required String lwd, required int transport}) {
+  if (serverTransportError(lwd: lwd, transport: transport) == null) return transport;
+  if (isValidNymUrl(url: lwd)) return nymTransport;
+  return isOnionServer(lwd) ? 1 : transport;
+}
+
+/// Set to "true" in a wallet saved since the transport is the user's choice
+/// with any server.
+const transportChosenProp = "transport_chosen";
 
 /// `c` with the connection the settings choose. Until this is applied, the
 /// wallet handle refuses every connection, and it does so offline too: no
@@ -474,9 +495,10 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final net = (hasDb ? await getNetworkName(c: c) : null) ?? "mainnet";
     final isLightNode = (hasDb ? await getProp(key: "is_light_node", c: c) : null) ?? "true";
     final lwd = (hasDb ? await getProp(key: "lwd", c: c) : null) ?? defaultServerFor(net);
-    // Wallets used to store Direct with a nym:// server, and connected
-    // directly once they had another one (#1803). The next save stores Nym.
-    final transport = transportInUse(lwd: lwd, transport: savedTransport);
+    // Wallets used to reach a nym:// server over Nym whatever transport they
+    // stored (#1803): they stay on Nym. The next save stores it.
+    final transportChosen = (hasDb ? await getProp(key: transportChosenProp, c: c) : null) == "true";
+    final transport = !transportChosen && isValidNymUrl(url: lwd) ? nymTransport : savedTransport;
     final syncInterval = (hasDb ? await getProp(key: "sync_interval", c: c) : null) ?? "30";
     final votingConfigUrl =
         (hasDb ? await getProp(key: "voting_config_url", c: c) : null) ?? "";
@@ -620,6 +642,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await prefs.setBool("pin_lock", settings.needPin);
     await prefs.setBool("offline", settings.offline);
     await putProp(key: "transport", value: settings.transport.toString(), c: c);
+    await putProp(key: transportChosenProp, value: "true", c: c);
     await putProp(key: "proxy", value: settings.proxy, c: c);
     await prefs.setBool("get_fx", settings.getFx);
     await prefs.setString("coingecko", settings.coingecko);

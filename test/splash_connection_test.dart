@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zkool/main.dart' show appKey;
 import 'package:zkool/pages/splash.dart';
 import 'package:zkool/router.dart' show navigatorKey;
@@ -292,7 +291,12 @@ void main() {
 
     testWidgets('Private is preselected: Tor, private details always', (tester) async {
       final container = await ask(tester);
-      expect(find.textContaining('a sync stops with an error'), findsOneWidget);
+      expect(find.textContaining('which transactions are yours'), findsOneWidget);
+      await tester.tap(find.text('Learn more'));
+      await settle(tester);
+      expect(find.textContaining('A sync stops with an error'), findsOneWidget);
+      await tester.tap(find.text('Got it'));
+      await settle(tester);
       await answer(tester);
       expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
       expect(api.details['new']!.mode, PirMode.always);
@@ -318,8 +322,13 @@ void main() {
 
     testWidgets('off Mainnet, Private is Tor alone', (tester) async {
       final container = await ask(tester, network: 'testnet');
+      expect(find.text('Hides your IP address. Slower.'), findsOneWidget);
+      await tester.tap(find.text('Learn more'));
+      await settle(tester);
       expect(find.textContaining('through Tor'), findsOneWidget);
-      expect(find.textContaining('a sync stops with an error'), findsNothing);
+      expect(find.textContaining('A sync stops with an error'), findsNothing);
+      await tester.tap(find.text('Got it'));
+      await settle(tester);
       await answer(tester);
       expect(api.connection('new'), {'transport': '1', 'privacy_asked': 'true'});
       expect(api.details, isEmpty);

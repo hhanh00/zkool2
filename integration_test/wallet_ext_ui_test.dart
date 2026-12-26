@@ -203,10 +203,10 @@ void main() {
       await _waitForSettings(tester);
       expect(fieldValue(tester, "lwd"), original.lwd, reason: "leaving the picker keeps the server");
 
-      step("proxy transport enables the proxy field");
+      step("proxy transport shows the proxy field");
       await _showCustomConnection(tester);
-      expect(_proxyEnabled(tester), original.transport == 3);
-      await _selectTransport(tester, "Proxy", proxyEnabled: true);
+      expect(_proxyShown(), original.transport == 3);
+      await _selectTransport(tester, "Proxy", proxyShown: true);
       await _enterField(tester, "proxy", _proxy);
       await _enterField(tester, "voting_config_url", _votingUrl);
 
@@ -248,8 +248,9 @@ void main() {
       await openMenuItem(tester, "Settings");
       await _waitForSettings(tester);
       await _showCustomConnection(tester);
-      await _selectTransport(tester, _transportLabels[original.transport]!, proxyEnabled: original.transport == 3);
+      // While the field is there: only the proxy transport shows it.
       await _enterField(tester, "proxy", original.proxy);
+      await _selectTransport(tester, _transportLabels[original.transport]!, proxyShown: original.transport == 3);
       await _enterField(tester, "voting_config_url", original.votingConfigUrl);
       await _enterField(tester, "autosync", original.syncInterval);
       await _tapSwitch(tester, switchNamed("offline"));
@@ -948,16 +949,16 @@ Future<void> _showCustomConnection(WidgetTester tester) async {
   await tester.ensureVisible(custom);
   await tester.pump();
   await tester.tap(custom);
-  await pumpUntil(tester, () => fieldNamed("proxy").evaluate().isNotEmpty,
+  await pumpUntil(tester, () => find.text("Connection type").evaluate().isNotEmpty,
       timeout: shortTimeout, what: "the connection controls",);
 }
 
-bool _proxyEnabled(WidgetTester tester) => tester.widget<FormBuilderTextField>(fieldNamed("proxy")).enabled;
+bool _proxyShown() => fieldNamed("proxy").evaluate().isNotEmpty;
 
 /// Picks [label] on the transport selector and waits for the proxy field
 /// to follow, retrying the tap: an overlay (a tooltip, a transition) can
 /// take the first one. The texts on screen are logged when it does.
-Future<void> _selectTransport(WidgetTester tester, String label, {required bool proxyEnabled}) async {
+Future<void> _selectTransport(WidgetTester tester, String label, {required bool proxyShown}) async {
   for (var attempt = 1; attempt <= 5; attempt++) {
     // "Direct" is also a preset, above.
     final segment = find.descendant(of: find.byKey(const ValueKey("custom_connection")), matching: find.text(label));
@@ -965,7 +966,7 @@ Future<void> _selectTransport(WidgetTester tester, String label, {required bool 
     await tester.pump();
     await tester.tap(segment, warnIfMissed: false);
     await pumpFor(tester, const Duration(seconds: 1));
-    if (_proxyEnabled(tester) == proxyEnabled) return;
+    if (_proxyShown() == proxyShown) return;
     debugPrint("[wallet-ext] transport $label not taken, attempt $attempt; visible: ${visibleTexts().join(" | ")}");
   }
   fail("the transport $label was not selected");
