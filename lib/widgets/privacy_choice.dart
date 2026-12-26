@@ -44,7 +44,7 @@ enum PrivacyPreset {
               if (mainnet) ...[
                 "Looks up your transactions and transparent addresses without revealing which ones are yours.",
                 "Some transactions stay without details until you fetch them yourself.",
-                "A sync stops with an error if it can't look up your addresses privately.",
+                "A sync stops with an error if it can't look up your transparent addresses privately.",
               ],
               "Connecting takes longer, especially the first time.",
             ],
