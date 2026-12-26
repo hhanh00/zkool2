@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zkool/pages/account.dart';
-import 'package:zkool/router.dart' show navigatorKey;
+import 'package:zkool/router.dart' show navigatorKey, routeObserver;
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
@@ -112,11 +112,13 @@ const fixedInternalChangeTooltip =
 
 void main() {
   late _Api api;
+  var accountLoads = 0;
   setUpAll(() {
     api = _Api();
     RustLib.initMock(api: api);
   });
   setUp(() {
+    accountLoads = 0;
     api.updates.clear();
     api.resets.clear();
   });
@@ -124,8 +126,11 @@ void main() {
 
   Future<GoRouter> openEditor(WidgetTester tester, {List<Account>? accounts}) async {
     final key = GlobalKey<AccountEditPageState>();
-    final router = GoRouter(navigatorKey: navigatorKey, routes: [
-      GoRoute(path: '/', builder: (context, state) => const Scaffold(body: Text('Account list'))),
+    final router = GoRouter(navigatorKey: navigatorKey, observers: [routeObserver], routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => const Scaffold(body: Text('Account list')),
+      ),
       GoRoute(
         path: '/edit',
         builder: (context, state) => AccountEditPage(accounts ?? [_account()], key: key),
@@ -138,8 +143,22 @@ void main() {
         lifecycleProvider.overrideWith(_Unlocked.new),
         appSettingsProvider.overrideWith(_Settings.new),
         getFoldersProvider.overrideWith((ref) async => []),
+        getAccountsProvider.overrideWith((ref) async {
+          accountLoads++;
+          return [];
+        }),
       ],
-      child: MaterialApp.router(routerConfig: router),
+      child: MaterialApp.router(
+        routerConfig: router,
+        // As in the app, something outside the pages watches the accounts. A
+        // page below another one is paused and would not schedule a refresh.
+        builder: (context, child) => Consumer(
+          builder: (context, ref, _) {
+            ref.watch(getAccountsProvider);
+            return child!;
+          },
+        ),
+      ),
     ));
     unawaited(router.push<void>('/edit'));
     await tester.pumpAndSettle();
@@ -152,6 +171,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Account list'), findsOneWidget);
     expect(api.updates, isEmpty);
+  });
+
+  // The page is removed while the navigator rebuilds, when no provider may
+  // schedule a refresh.
+  testWidgets('leaving reloads the account list without an exception', (tester) async {
+    final router = await openEditor(tester);
+    expect(accountLoads, 1);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Account list'), findsOneWidget);
+    expect(accountLoads, 2);
   });
 
   testWidgets('edits stay local; stay blocks exit and discard leaves without saving', (tester) async {
