@@ -416,7 +416,7 @@ pub struct TipWait {
 
 pub const TIP_WAIT: TipWait = TipWait {
     poll: Duration::from_secs(5),
-    limit: Duration::from_secs(90),
+    limit: Duration::from_secs(30),
 };
 
 /// Passes until every script is covered to `target`, waiting for the server
