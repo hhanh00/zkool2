@@ -1,6 +1,19 @@
 # Changelog
 
 
+## [6.43.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0...zkool-v6.43.0-rc) (2026-12-27)
+
+
+### Features
+
+* **details:** fetch transaction details only on request ([22f6253](https://github.com/hhanh00/zkool2/commit/22f625343324119165cc70fc2751a189a2ed7cb1))
+
+
+### Bug Fixes
+
+* **sync:** wait at most 30 s for a PIR server that is stuck ([2bad6c8](https://github.com/hhanh00/zkool2/commit/2bad6c8ab1f5795df55cc6e6adec0885586bf2e2))
+* **sync:** wait for the PIR server to publish the tip ([173c6c9](https://github.com/hhanh00/zkool2/commit/173c6c961e2f1d03e61251e558b1f00ed0705068))
+
 ## [6.42.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.41.0...zkool-v6.42.0) (2026-12-26)
 
 
