@@ -1645,6 +1645,7 @@ mixin _$AppSettings {
   String get currency;
   String get votingConfigUrl;
   PrivateDetails get privateDetails;
+  bool get manualDetails;
   String get marketInterval;
   String get marketStyle;
 
@@ -1711,6 +1712,8 @@ mixin _$AppSettings {
                 other.votingConfigUrl == _this.votingConfigUrl) &&
             (identical(other.privateDetails, _this.privateDetails) ||
                 other.privateDetails == _this.privateDetails) &&
+            (identical(other.manualDetails, _this.manualDetails) ||
+                other.manualDetails == _this.manualDetails) &&
             (identical(other.marketInterval, _this.marketInterval) ||
                 other.marketInterval == _this.marketInterval) &&
             (identical(other.marketStyle, _this.marketStyle) ||
@@ -1747,6 +1750,7 @@ mixin _$AppSettings {
       _this.currency,
       _this.votingConfigUrl,
       _this.privateDetails,
+      _this.manualDetails,
       _this.marketInterval,
       _this.marketStyle
     ]);
@@ -1755,7 +1759,7 @@ mixin _$AppSettings {
   @override
   String toString() {
     final _this = this as AppSettings;
-    return 'AppSettings(dbName: ${_this.dbName}, net: ${_this.net}, isLightNode: ${_this.isLightNode}, lwd: ${_this.lwd}, blockExplorer: ${_this.blockExplorer}, syncInterval: ${_this.syncInterval}, feePerAction: ${_this.feePerAction}, transport: ${_this.transport}, proxy: ${_this.proxy}, coingecko: ${_this.coingecko}, recovery: ${_this.recovery}, needPin: ${_this.needPin}, pinUnlockedAt: ${_this.pinUnlockedAt}, offline: ${_this.offline}, getFx: ${_this.getFx}, qrSettings: ${_this.qrSettings}, vault: ${_this.vault}, expertMode: ${_this.expertMode}, paletteName: ${_this.paletteName}, darkMode: ${_this.darkMode}, transactionTableMode: ${_this.transactionTableMode}, collapsePoolBalances: ${_this.collapsePoolBalances}, currency: ${_this.currency}, votingConfigUrl: ${_this.votingConfigUrl}, privateDetails: ${_this.privateDetails}, marketInterval: ${_this.marketInterval}, marketStyle: ${_this.marketStyle})';
+    return 'AppSettings(dbName: ${_this.dbName}, net: ${_this.net}, isLightNode: ${_this.isLightNode}, lwd: ${_this.lwd}, blockExplorer: ${_this.blockExplorer}, syncInterval: ${_this.syncInterval}, feePerAction: ${_this.feePerAction}, transport: ${_this.transport}, proxy: ${_this.proxy}, coingecko: ${_this.coingecko}, recovery: ${_this.recovery}, needPin: ${_this.needPin}, pinUnlockedAt: ${_this.pinUnlockedAt}, offline: ${_this.offline}, getFx: ${_this.getFx}, qrSettings: ${_this.qrSettings}, vault: ${_this.vault}, expertMode: ${_this.expertMode}, paletteName: ${_this.paletteName}, darkMode: ${_this.darkMode}, transactionTableMode: ${_this.transactionTableMode}, collapsePoolBalances: ${_this.collapsePoolBalances}, currency: ${_this.currency}, votingConfigUrl: ${_this.votingConfigUrl}, privateDetails: ${_this.privateDetails}, manualDetails: ${_this.manualDetails}, marketInterval: ${_this.marketInterval}, marketStyle: ${_this.marketStyle})';
   }
 }
 
@@ -1791,6 +1795,7 @@ abstract mixin class $AppSettingsCopyWith<$Res> {
       String currency,
       String votingConfigUrl,
       PrivateDetails privateDetails,
+      bool manualDetails,
       String marketInterval,
       String marketStyle});
 
@@ -1834,6 +1839,7 @@ class _$AppSettingsCopyWithImpl<$Res> implements $AppSettingsCopyWith<$Res> {
     Object? currency = null,
     Object? votingConfigUrl = null,
     Object? privateDetails = null,
+    Object? manualDetails = null,
     Object? marketInterval = null,
     Object? marketStyle = null,
   }) {
@@ -1938,6 +1944,10 @@ class _$AppSettingsCopyWithImpl<$Res> implements $AppSettingsCopyWith<$Res> {
           ? _self.privateDetails
           : privateDetails // ignore: cast_nullable_to_non_nullable
               as PrivateDetails,
+      manualDetails: null == manualDetails
+          ? _self.manualDetails
+          : manualDetails // ignore: cast_nullable_to_non_nullable
+              as bool,
       marketInterval: null == marketInterval
           ? _self.marketInterval
           : marketInterval // ignore: cast_nullable_to_non_nullable
@@ -2077,6 +2087,7 @@ extension AppSettingsPatterns on AppSettings {
             String currency,
             String votingConfigUrl,
             PrivateDetails privateDetails,
+            bool manualDetails,
             String marketInterval,
             String marketStyle)?
         $default, {
@@ -2111,6 +2122,7 @@ extension AppSettingsPatterns on AppSettings {
             _that.currency,
             _that.votingConfigUrl,
             _that.privateDetails,
+            _that.manualDetails,
             _that.marketInterval,
             _that.marketStyle);
       case _:
@@ -2159,6 +2171,7 @@ extension AppSettingsPatterns on AppSettings {
             String currency,
             String votingConfigUrl,
             PrivateDetails privateDetails,
+            bool manualDetails,
             String marketInterval,
             String marketStyle)
         $default,
@@ -2192,6 +2205,7 @@ extension AppSettingsPatterns on AppSettings {
             _that.currency,
             _that.votingConfigUrl,
             _that.privateDetails,
+            _that.manualDetails,
             _that.marketInterval,
             _that.marketStyle);
     }
@@ -2237,6 +2251,7 @@ extension AppSettingsPatterns on AppSettings {
             String currency,
             String votingConfigUrl,
             PrivateDetails privateDetails,
+            bool manualDetails,
             String marketInterval,
             String marketStyle)?
         $default,
@@ -2270,6 +2285,7 @@ extension AppSettingsPatterns on AppSettings {
             _that.currency,
             _that.votingConfigUrl,
             _that.privateDetails,
+            _that.manualDetails,
             _that.marketInterval,
             _that.marketStyle);
       case _:
@@ -2307,6 +2323,7 @@ class _AppSettings implements AppSettings {
       required this.currency,
       required this.votingConfigUrl,
       this.privateDetails = const PrivateDetails(mode: PirMode.off, server: ""),
+      this.manualDetails = false,
       required this.marketInterval,
       required this.marketStyle});
 
@@ -2361,6 +2378,9 @@ class _AppSettings implements AppSettings {
   @override
   @JsonKey()
   final PrivateDetails privateDetails;
+  @override
+  @JsonKey()
+  final bool manualDetails;
   @override
   final String marketInterval;
   @override
@@ -2421,6 +2441,8 @@ class _AppSettings implements AppSettings {
                 other.votingConfigUrl == votingConfigUrl) &&
             (identical(other.privateDetails, privateDetails) ||
                 other.privateDetails == privateDetails) &&
+            (identical(other.manualDetails, manualDetails) ||
+                other.manualDetails == manualDetails) &&
             (identical(other.marketInterval, marketInterval) ||
                 other.marketInterval == marketInterval) &&
             (identical(other.marketStyle, marketStyle) ||
@@ -2456,6 +2478,7 @@ class _AppSettings implements AppSettings {
       currency,
       votingConfigUrl,
       privateDetails,
+      manualDetails,
       marketInterval,
       marketStyle
     ]);
@@ -2463,7 +2486,7 @@ class _AppSettings implements AppSettings {
 
   @override
   String toString() {
-    return 'AppSettings(dbName: $dbName, net: $net, isLightNode: $isLightNode, lwd: $lwd, blockExplorer: $blockExplorer, syncInterval: $syncInterval, feePerAction: $feePerAction, transport: $transport, proxy: $proxy, coingecko: $coingecko, recovery: $recovery, needPin: $needPin, pinUnlockedAt: $pinUnlockedAt, offline: $offline, getFx: $getFx, qrSettings: $qrSettings, vault: $vault, expertMode: $expertMode, paletteName: $paletteName, darkMode: $darkMode, transactionTableMode: $transactionTableMode, collapsePoolBalances: $collapsePoolBalances, currency: $currency, votingConfigUrl: $votingConfigUrl, privateDetails: $privateDetails, marketInterval: $marketInterval, marketStyle: $marketStyle)';
+    return 'AppSettings(dbName: $dbName, net: $net, isLightNode: $isLightNode, lwd: $lwd, blockExplorer: $blockExplorer, syncInterval: $syncInterval, feePerAction: $feePerAction, transport: $transport, proxy: $proxy, coingecko: $coingecko, recovery: $recovery, needPin: $needPin, pinUnlockedAt: $pinUnlockedAt, offline: $offline, getFx: $getFx, qrSettings: $qrSettings, vault: $vault, expertMode: $expertMode, paletteName: $paletteName, darkMode: $darkMode, transactionTableMode: $transactionTableMode, collapsePoolBalances: $collapsePoolBalances, currency: $currency, votingConfigUrl: $votingConfigUrl, privateDetails: $privateDetails, manualDetails: $manualDetails, marketInterval: $marketInterval, marketStyle: $marketStyle)';
   }
 }
 
@@ -2501,6 +2524,7 @@ abstract mixin class _$AppSettingsCopyWith<$Res>
       String currency,
       String votingConfigUrl,
       PrivateDetails privateDetails,
+      bool manualDetails,
       String marketInterval,
       String marketStyle});
 
@@ -2545,6 +2569,7 @@ class __$AppSettingsCopyWithImpl<$Res> implements _$AppSettingsCopyWith<$Res> {
     Object? currency = null,
     Object? votingConfigUrl = null,
     Object? privateDetails = null,
+    Object? manualDetails = null,
     Object? marketInterval = null,
     Object? marketStyle = null,
   }) {
@@ -2649,6 +2674,10 @@ class __$AppSettingsCopyWithImpl<$Res> implements _$AppSettingsCopyWith<$Res> {
           ? _self.privateDetails
           : privateDetails // ignore: cast_nullable_to_non_nullable
               as PrivateDetails,
+      manualDetails: null == manualDetails
+          ? _self.manualDetails
+          : manualDetails // ignore: cast_nullable_to_non_nullable
+              as bool,
       marketInterval: null == marketInterval
           ? _self.marketInterval
           : marketInterval // ignore: cast_nullable_to_non_nullable

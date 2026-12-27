@@ -728,7 +728,7 @@ final class AppSettingsNotifierProvider
 }
 
 String _$appSettingsNotifierHash() =>
-    r'875a5cacb91ba38f01f684afc8ac254fcc08802c';
+    r'ea58c4e01a78e0f552491623978e2be640278f4b';
 
 abstract class _$AppSettingsNotifier extends $AsyncNotifier<AppSettings> {
   FutureOr<AppSettings> build();
@@ -1236,7 +1236,7 @@ abstract class _$GetTxDetails extends $AsyncNotifier<TxAccount> {
   }
 }
 
-/// Why transactions of [account] have no details, by transaction id.
+/// The transactions of [account] without details and why, by transaction id.
 ///
 /// Read again when a details pass or a public fetch ends and when the
 /// setting changes. Not when a sync brings transactions: the pass that
@@ -1246,7 +1246,7 @@ abstract class _$GetTxDetails extends $AsyncNotifier<TxAccount> {
 @ProviderFor(missingDetails)
 final missingDetailsProvider = MissingDetailsFamily._();
 
-/// Why transactions of [account] have no details, by transaction id.
+/// The transactions of [account] without details and why, by transaction id.
 ///
 /// Read again when a details pass or a public fetch ends and when the
 /// setting changes. Not when a sync brings transactions: the pass that
@@ -1254,13 +1254,13 @@ final missingDetailsProvider = MissingDetailsFamily._();
 /// every payment would soon be ignored.
 
 final class MissingDetailsProvider extends $FunctionalProvider<
-        AsyncValue<Map<int, MissingReason>>,
-        Map<int, MissingReason>,
-        FutureOr<Map<int, MissingReason>>>
+        AsyncValue<Map<int, MissingDetails>>,
+        Map<int, MissingDetails>,
+        FutureOr<Map<int, MissingDetails>>>
     with
-        $FutureModifier<Map<int, MissingReason>>,
-        $FutureProvider<Map<int, MissingReason>> {
-  /// Why transactions of [account] have no details, by transaction id.
+        $FutureModifier<Map<int, MissingDetails>>,
+        $FutureProvider<Map<int, MissingDetails>> {
+  /// The transactions of [account] without details and why, by transaction id.
   ///
   /// Read again when a details pass or a public fetch ends and when the
   /// setting changes. Not when a sync brings transactions: the pass that
@@ -1288,12 +1288,12 @@ final class MissingDetailsProvider extends $FunctionalProvider<
 
   @$internal
   @override
-  $FutureProviderElement<Map<int, MissingReason>> $createElement(
+  $FutureProviderElement<Map<int, MissingDetails>> $createElement(
           $ProviderPointer pointer) =>
       $FutureProviderElement(pointer);
 
   @override
-  FutureOr<Map<int, MissingReason>> create(Ref ref) {
+  FutureOr<Map<int, MissingDetails>> create(Ref ref) {
     final argument = this.argument as int;
     return missingDetails(
       ref,
@@ -1312,9 +1312,9 @@ final class MissingDetailsProvider extends $FunctionalProvider<
   }
 }
 
-String _$missingDetailsHash() => r'ac5f5b49dc2d7534dd9ffcfed1d9a108e306c6e1';
+String _$missingDetailsHash() => r'9afd57424cca21ecae1075e673715be95872dc1c';
 
-/// Why transactions of [account] have no details, by transaction id.
+/// The transactions of [account] without details and why, by transaction id.
 ///
 /// Read again when a details pass or a public fetch ends and when the
 /// setting changes. Not when a sync brings transactions: the pass that
@@ -1322,7 +1322,7 @@ String _$missingDetailsHash() => r'ac5f5b49dc2d7534dd9ffcfed1d9a108e306c6e1';
 /// every payment would soon be ignored.
 
 final class MissingDetailsFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<Map<int, MissingReason>>, int> {
+    with $FunctionalFamilyOverride<FutureOr<Map<int, MissingDetails>>, int> {
   MissingDetailsFamily._()
       : super(
           retry: null,
@@ -1332,7 +1332,7 @@ final class MissingDetailsFamily extends $Family
           isAutoDispose: false,
         );
 
-  /// Why transactions of [account] have no details, by transaction id.
+  /// The transactions of [account] without details and why, by transaction id.
   ///
   /// Read again when a details pass or a public fetch ends and when the
   /// setting changes. Not when a sync brings transactions: the pass that
@@ -1348,45 +1348,43 @@ final class MissingDetailsFamily extends $Family
   String toString() => r'missingDetailsProvider';
 }
 
-/// The public fetch of details the user asked for; the state is whether one
-/// is running. Kept alive so that it finishes, and is not started twice, when
+/// The fetch of details the user asked for; the state is whether one is
+/// running. Kept alive so that it finishes, and is not started twice, when
 /// the page that asked is left.
 
-@ProviderFor(PublicDetailsFetch)
-final publicDetailsFetchProvider = PublicDetailsFetchFamily._();
+@ProviderFor(DetailsFetch)
+final detailsFetchProvider = DetailsFetchFamily._();
 
-/// The public fetch of details the user asked for; the state is whether one
-/// is running. Kept alive so that it finishes, and is not started twice, when
+/// The fetch of details the user asked for; the state is whether one is
+/// running. Kept alive so that it finishes, and is not started twice, when
 /// the page that asked is left.
-final class PublicDetailsFetchProvider
-    extends $NotifierProvider<PublicDetailsFetch, bool> {
-  /// The public fetch of details the user asked for; the state is whether one
-  /// is running. Kept alive so that it finishes, and is not started twice, when
+final class DetailsFetchProvider extends $NotifierProvider<DetailsFetch, bool> {
+  /// The fetch of details the user asked for; the state is whether one is
+  /// running. Kept alive so that it finishes, and is not started twice, when
   /// the page that asked is left.
-  PublicDetailsFetchProvider._(
-      {required PublicDetailsFetchFamily super.from,
-      required int super.argument})
+  DetailsFetchProvider._(
+      {required DetailsFetchFamily super.from, required int super.argument})
       : super(
           retry: null,
-          name: r'publicDetailsFetchProvider',
+          name: r'detailsFetchProvider',
           isAutoDispose: false,
           dependencies: null,
           $allTransitiveDependencies: null,
         );
 
   @override
-  String debugGetCreateSourceHash() => _$publicDetailsFetchHash();
+  String debugGetCreateSourceHash() => _$detailsFetchHash();
 
   @override
   String toString() {
-    return r'publicDetailsFetchProvider'
+    return r'detailsFetchProvider'
         ''
         '($argument)';
   }
 
   @$internal
   @override
-  PublicDetailsFetch create() => PublicDetailsFetch();
+  DetailsFetch create() => DetailsFetch();
 
   /// {@macro riverpod.override_with_value}
   Override overrideWithValue(bool value) {
@@ -1398,7 +1396,7 @@ final class PublicDetailsFetchProvider
 
   @override
   bool operator ==(Object other) {
-    return other is PublicDetailsFetchProvider && other.argument == argument;
+    return other is DetailsFetchProvider && other.argument == argument;
   }
 
   @override
@@ -1407,42 +1405,41 @@ final class PublicDetailsFetchProvider
   }
 }
 
-String _$publicDetailsFetchHash() =>
-    r'980b306e85d6cb676f40df9a4d7037708442b6e0';
+String _$detailsFetchHash() => r'30b70d2df9c04541b5b7f29dd3b1c032fc172cfc';
 
-/// The public fetch of details the user asked for; the state is whether one
-/// is running. Kept alive so that it finishes, and is not started twice, when
+/// The fetch of details the user asked for; the state is whether one is
+/// running. Kept alive so that it finishes, and is not started twice, when
 /// the page that asked is left.
 
-final class PublicDetailsFetchFamily extends $Family
-    with $ClassFamilyOverride<PublicDetailsFetch, bool, bool, bool, int> {
-  PublicDetailsFetchFamily._()
+final class DetailsFetchFamily extends $Family
+    with $ClassFamilyOverride<DetailsFetch, bool, bool, bool, int> {
+  DetailsFetchFamily._()
       : super(
           retry: null,
-          name: r'publicDetailsFetchProvider',
+          name: r'detailsFetchProvider',
           dependencies: null,
           $allTransitiveDependencies: null,
           isAutoDispose: false,
         );
 
-  /// The public fetch of details the user asked for; the state is whether one
-  /// is running. Kept alive so that it finishes, and is not started twice, when
+  /// The fetch of details the user asked for; the state is whether one is
+  /// running. Kept alive so that it finishes, and is not started twice, when
   /// the page that asked is left.
 
-  PublicDetailsFetchProvider call(
+  DetailsFetchProvider call(
     int account,
   ) =>
-      PublicDetailsFetchProvider._(argument: account, from: this);
+      DetailsFetchProvider._(argument: account, from: this);
 
   @override
-  String toString() => r'publicDetailsFetchProvider';
+  String toString() => r'detailsFetchProvider';
 }
 
-/// The public fetch of details the user asked for; the state is whether one
-/// is running. Kept alive so that it finishes, and is not started twice, when
+/// The fetch of details the user asked for; the state is whether one is
+/// running. Kept alive so that it finishes, and is not started twice, when
 /// the page that asked is left.
 
-abstract class _$PublicDetailsFetch extends $Notifier<bool> {
+abstract class _$DetailsFetch extends $Notifier<bool> {
   late final _$args = ref.$arg as int;
   int get account => _$args;
 

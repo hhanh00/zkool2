@@ -27,7 +27,6 @@ import 'package:zkool/src/rust/api/sweep.dart';
 import 'package:zkool/src/rust/api/sync.dart';
 import 'package:zkool/src/rust/api/voting_drive.dart';
 import 'package:zkool/src/rust/api/zsa.dart';
-import 'package:zkool/src/rust/details.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/error_display.dart';
@@ -503,6 +502,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     final votingConfigUrl =
         (hasDb ? await getProp(key: "voting_config_url", c: c) : null) ?? "";
     final privateDetails = hasDb ? await getPrivateDetails(c: c) : const PrivateDetails(mode: PirMode.off, server: "");
+    final manualDetails = (hasDb ? await getProp(key: manualDetailsProp, c: c) : null) == "true";
     // Fee per logical action, in zatoshis. Empty means automatic (ZIP 2009).
     final feePerAction = (hasDb ? await getProp(key: "fee_per_action", c: c) : null) ?? "";
     final blockExplorer = (hasDb ? await getProp(key: "block_explorer", c: c) : null) ?? defaultBlockExplorerFor(net);
@@ -553,6 +553,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
       darkMode: darkMode,
       votingConfigUrl: votingConfigUrl,
       privateDetails: privateDetails,
+      manualDetails: manualDetails,
       transactionTableMode: txTableMode,
       collapsePoolBalances: collapsePoolBalances,
       currency: currency,
@@ -660,6 +661,7 @@ class AppSettingsNotifier extends _$AppSettingsNotifier {
     await putProp(key: "currency", value: settings.currency, c: c);
     await putProp(key: "collapse_pool_balances", value: settings.collapsePoolBalances.toString(), c: c);
     await putProp(key: "voting_config_url", value: settings.votingConfigUrl, c: c);
+    await putProp(key: manualDetailsProp, value: settings.manualDetails.toString(), c: c);
     final refused = await _savePrivateDetails(settings.privateDetails, c);
     if (refused != null) settings = settings.copyWith(privateDetails: refused);
     ref.read(connectionInUseProvider.notifier).apply(c, settings);
@@ -747,6 +749,10 @@ class SupportedCurrenciesNotifier extends _$SupportedCurrenciesNotifier {
   }
 }
 
+/// The wallet's property that leaves the details to the user. The Rust side
+/// reads it.
+const manualDetailsProp = "manual_details";
+
 @freezed
 sealed class AppSettings with _$AppSettings {
   factory AppSettings({
@@ -775,6 +781,7 @@ sealed class AppSettings with _$AppSettings {
     required String currency,
     required String votingConfigUrl,
     @Default(PrivateDetails(mode: PirMode.off, server: "")) PrivateDetails privateDetails,
+    @Default(false) bool manualDetails, // details are fetched only when the user asks
     required String marketInterval,
     required String marketStyle,
   }) = _AppSettings;
@@ -1654,35 +1661,44 @@ class GetTxDetails extends _$GetTxDetails {
   }
 }
 
-/// Why transactions of [account] have no details, by transaction id.
+/// The transactions of [account] without details and why, by transaction id.
 ///
 /// Read again when a details pass or a public fetch ends and when the
 /// setting changes. Not when a sync brings transactions: the pass that
 /// follows is about to fetch theirs, and a warning that comes and goes with
 /// every payment would soon be ignored.
 @Riverpod(keepAlive: true)
-Future<Map<int, MissingReason>> missingDetails(Ref ref, int account) async {
+Future<Map<int, MissingDetails>> missingDetails(Ref ref, int account) async {
   final missing = await missingTxDetails(account: account, c: coinContext.coin);
-  return {for (final m in missing) m.idTx: m.reason};
+  return {for (final m in missing) m.idTx: m};
 }
 
-/// The public fetch of details the user asked for; the state is whether one
-/// is running. Kept alive so that it finishes, and is not started twice, when
+/// The fetch of details the user asked for; the state is whether one is
+/// running. Kept alive so that it finishes, and is not started twice, when
 /// the page that asked is left.
 @Riverpod(keepAlive: true)
-class PublicDetailsFetch extends _$PublicDetailsFetch {
+class DetailsFetch extends _$DetailsFetch {
   @override
   bool build(int account) => false;
 
-  /// Fetch the details of one transaction, or of every one that has none.
-  /// Returns how many it got; throws when it got none.
-  Future<int> run({int? idTx}) async {
+  /// Ask the wallet's server for the details of one transaction, or of every
+  /// one that has none; with [skipPrivate], but those a private lookup may
+  /// give. Returns how many it got; throws when it got none.
+  Future<int> publicly({int? idTx, bool skipPrivate = false}) =>
+      _run((account, c) => fetchTxDetailsPublicly(account: account, idTx: idTx, skipPrivate: skipPrivate, c: c));
+
+  /// Look the details of one transaction up privately, or of every one that
+  /// can be. Never followed by a public request. Returns how many it got;
+  /// throws when the lookups failed.
+  Future<int> privately({int? idTx}) => _run((account, c) => fetchTxDetailsPrivately(account: account, idTx: idTx, c: c));
+
+  Future<int> _run(Future<int> Function(int account, Coin c) fetch) async {
     if (state) return 0;
     // Not the bare name: that is the account provider's function.
     final account = this.account;
     state = true;
     try {
-      return await fetchTxDetailsPublicly(account: account, idTx: idTx, c: coinContext.coin);
+      return await fetch(account, coinContext.coin);
     } finally {
       state = false;
       ref.invalidate(missingDetailsProvider(account));
