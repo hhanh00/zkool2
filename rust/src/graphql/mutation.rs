@@ -150,6 +150,21 @@ async fn synchronize(
     Ok(outcome)
 }
 
+/// The id of the account's transaction `txid`, as explorers show it; none
+/// when it is left out.
+async fn find_id_tx(context: &Context, account: u32, txid: Option<String>) -> GqlResult<Option<u32>> {
+    let Some(txid) = txid else {
+        return Ok(None);
+    };
+    let mut txid = hex::decode(&txid)?;
+    txid.reverse();
+    let mut conn = context.coin.get_connection().await?;
+    let tx = crate::sync::chain_log::find_transaction(&mut conn, account, &txid)
+        .await?
+        .ok_or("Unknown txid")?;
+    Ok(Some(tx.0))
+}
+
 /// Whether `error` is a failed private lookup that a public one may replace.
 fn can_go_public(error: &anyhow::Error) -> bool {
     error
@@ -292,6 +307,32 @@ impl Mutation {
         Ok(true)
     }
 
+    /// Sets whether the details of transactions are fetched only on request,
+    /// by fetchDetails and fetchDetailsPublicly, instead of by each sync.
+    /// Setting it back to false has the next sync fetch all that is missing.
+    async fn set_manual_details(manual: bool, context: &Context) -> GqlResult<bool> {
+        check_admin_auth(context)?;
+        crate::details::set_manual(&context.coin, manual).await?;
+        Ok(true)
+    }
+
+    /// Looks up privately the missing details of one transaction, or of all
+    /// of the account's when `txid` is left out. Never followed by a public
+    /// request: what it can't give is left for fetchDetailsPublicly. An
+    /// error when private details are OFF. Returns how many got their
+    /// details.
+    async fn fetch_details(
+        id_account: i32,
+        txid: Option<String>,
+        context: &Context,
+    ) -> GqlResult<i32> {
+        check_auth(context, id_account, true)?;
+        let account = id_account as u32;
+        let id_tx = find_id_tx(context, account, txid).await?;
+        let fetched = crate::details::fetch_privately(&context.coin, account, id_tx).await?;
+        Ok(fetched as i32)
+    }
+
     /// Fetches the missing details of one transaction, or of all of the
     /// account's when `txid` is left out, from the wallet's server whatever
     /// the setting: the server learns which transactions they are, and can
@@ -303,19 +344,8 @@ impl Mutation {
     ) -> GqlResult<i32> {
         check_auth(context, id_account, true)?;
         let account = id_account as u32;
-        let id_tx = match txid {
-            Some(txid) => {
-                let mut txid = hex::decode(&txid)?;
-                txid.reverse();
-                let mut conn = context.coin.get_connection().await?;
-                let tx = crate::sync::chain_log::find_transaction(&mut conn, account, &txid)
-                    .await?
-                    .ok_or("Unknown txid")?;
-                Some(tx.0)
-            }
-            None => None,
-        };
-        let fetched = crate::details::fetch_publicly(&context.coin, account, id_tx).await?;
+        let id_tx = find_id_tx(context, account, txid).await?;
+        let fetched = crate::details::fetch_publicly(&context.coin, account, id_tx, false).await?;
         Ok(fetched as i32)
     }
 
@@ -858,6 +888,16 @@ mod input_tests {
         assert_eq!(err.unwrap_err(), "Unknown txid");
         let none = mutate(&context, "fetchDetailsPublicly(idAccount: 1)").await.unwrap();
         assert_eq!(none["fetchDetailsPublicly"], 0);
+
+        let err = mutate(&context, "fetchDetails(idAccount: 1, txid: \"00\")").await;
+        assert_eq!(err.unwrap_err(), "Unknown txid");
+        let err = mutate(&context, "fetchDetails(idAccount: 1)").await.unwrap_err();
+        assert!(err.contains("private lookups are off"), "{err}");
+        for manual in [true, false] {
+            mutate(&context, &format!("setManualDetails(manual: {manual})")).await.unwrap();
+            let mut conn = context.coin.get_connection().await.unwrap();
+            assert_eq!(crate::details::is_manual(&mut conn).await.unwrap(), manual);
+        }
     }
 
     async fn accounts(context: &Context) -> Vec<(u32, u32)> {

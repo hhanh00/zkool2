@@ -12,18 +12,31 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Fetch the memos, recipients and fees the transactions of `accounts` miss,
-/// as the setting says. Meant for after a sync. Private lookups that fail
+/// as the setting says; none when they are left to the user (the property
+/// "manual_details"). Meant for after a sync. Private lookups that fail
 /// are reported by [`missing_tx_details`] only.
 Future<void> fetchTxDetails({required List<int> accounts, required Coin c}) =>
     RustLib.instance.api
         .crateApiDetailsFetchTxDetails(accounts: accounts, c: c);
 
 /// Fetch what one transaction misses, or all of the account's when `id_tx`
-/// is none, from the wallet's server: it learns which ones they are. Returns
+/// is none, from the wallet's server: it learns which ones they are. With
+/// `skip_private`, all leaves out those a private lookup may give. Returns
 /// how many got their details.
 Future<int> fetchTxDetailsPublicly(
-        {required int account, int? idTx, required Coin c}) =>
+        {required int account,
+        int? idTx,
+        required bool skipPrivate,
+        required Coin c}) =>
     RustLib.instance.api.crateApiDetailsFetchTxDetailsPublicly(
+        account: account, idTx: idTx, skipPrivate: skipPrivate, c: c);
+
+/// Look up privately what one transaction misses, or all of the account's
+/// when `id_tx` is none. Never followed by a public request. Returns how
+/// many got their details.
+Future<int> fetchTxDetailsPrivately(
+        {required int account, int? idTx, required Coin c}) =>
+    RustLib.instance.api.crateApiDetailsFetchTxDetailsPrivately(
         account: account, idTx: idTx, c: c);
 
 /// The account's transactions without details.
@@ -52,13 +65,17 @@ class MissingDetails {
   final int idTx;
   final MissingReason reason;
 
+  /// Whether a private lookup may give them, as the setting is.
+  final bool private;
+
   const MissingDetails({
     required this.idTx,
     required this.reason,
+    required this.private,
   });
 
   @override
-  int get hashCode => idTx.hashCode ^ reason.hashCode;
+  int get hashCode => idTx.hashCode ^ reason.hashCode ^ private.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -66,7 +83,8 @@ class MissingDetails {
       other is MissingDetails &&
           runtimeType == other.runtimeType &&
           idTx == other.idTx &&
-          reason == other.reason;
+          reason == other.reason &&
+          private == other.private;
 }
 
 /// How the wallet fetches the details of its transactions.

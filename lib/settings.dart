@@ -218,6 +218,10 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
                 ),
                 // The choices Private and Direct stand for.
                 if (_isCustom) Column(key: const ValueKey("custom_connection"), children: _connection(context, locked: locked)),
+                _fetchDetails(context),
+                // Only Mainnet has a private details server.
+                if (_isCustom && settings.net == "mainnet")
+                  Column(key: const ValueKey("custom_private_details"), children: _privateDetails(context)),
                 Tooltip(
                   message: "URL of the voting config source. The wallet fetches "
                       "and authenticates the static config, then the dynamic "
@@ -650,9 +654,49 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
         ],
       ),
     ),
-    // Only Mainnet has a private details server.
-    if (settings.net == "mainnet") ..._privateDetails(context),
       ];
+
+  /// When the details are fetched; [_privateDetails] is how.
+  Widget _fetchDetails(BuildContext context) => Tooltip(
+        key: _detailsKey,
+        message: "When the wallet fetches the memo, recipient and fee of your transactions",
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text("Fetch transaction details"),
+              const Gap(8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<bool>(
+                  key: const ValueKey("manual_details"),
+                  segments: const [
+                    ButtonSegment(value: false, label: Text("Automatic")),
+                    ButtonSegment(value: true, label: Text("Manual")),
+                  ],
+                  selected: {settings.manualDetails},
+                  onSelectionChanged: onChangedManualDetails,
+                ),
+              ),
+              const Gap(8),
+              Text(
+                settings.manualDetails
+                    ? "Memos, recipients and fees stay missing until you fetch them."
+                    : "Fetched after each sync, including any still missing.",
+              ),
+            ],
+          ),
+        ),
+      );
+
+  void onChangedManualDetails(Set<bool> selection) {
+    setState(() {
+      settings = settings.copyWith(manualDetails: selection.first);
+      widget.onChanged(settings);
+    });
+  }
 
   List<Widget> _privateDetails(BuildContext context) {
     final details = settings.privateDetails;
@@ -663,7 +707,6 @@ class SettingsFormState extends ConsumerState<SettingsForm> {
     };
     return [
       Tooltip(
-        key: _detailsKey,
         message: "How the wallet fetches the memo, recipient and fee of your transactions, and the history of your transparent addresses",
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),

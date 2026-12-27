@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use sqlx::{Connection as _, SqliteConnection};
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -30,8 +30,8 @@ use crate::account::get_birth_height;
 use crate::api::coin::{Coin, Network};
 use crate::net::pir::{server_url, PirMode};
 use crate::net::transparent_pir::{
-    display_hash, existing_store_key, open_store, pass, remove_store, rollback_store, store_key,
-    Exchange, OnAttempt, Pass, WalletChain,
+    cover, display_hash, existing_store_key, open_store, remove_store, rollback_store, store_key,
+    Exchange, OnAttempt, WalletChain, TIP_WAIT,
 };
 use crate::pay::plan::get_transparent_receiver;
 use crate::transparent_keys::post_quantum_start;
@@ -264,7 +264,8 @@ impl Lookup {
     }
 }
 
-/// Passes until the engine has covered every script, on a blocking thread;
+/// Passes until the engine has covered every script, on a blocking thread,
+/// waiting for a server that is some blocks behind the wallet's own;
 /// returns every event its store holds.
 #[allow(clippy::too_many_arguments)]
 async fn retrieve(
@@ -309,7 +310,7 @@ async fn retrieve(
         handle.clone(),
         cancel.clone(),
     );
-    let exchange = Exchange::new(c.route(REQUEST_TIMEOUT)?, &server, handle, cancel.clone());
+    let exchange = Exchange::new(c.route(REQUEST_TIMEOUT)?, &server, handle.clone(), cancel.clone());
     let target = Anchor {
         height: u64::from(range_end.height),
         hash: display_hash(&range_end.hash),
@@ -318,18 +319,10 @@ async fn retrieve(
     let entries = entries.to_vec();
     tokio::task::spawn_blocking(move || {
         let mut store = open_store(&db_path, &key)?;
-        loop {
-            if cancel.is_cancelled() {
-                bail!("Sync canceled");
-            }
-            match pass(&mut store, &exchange, &chain, entries.clone(), &target) {
-                Ok(Pass::Complete) => break,
-                Ok(Pass::More) => {}
-                // A block that could not be checked is the cause of
-                // whatever the pass ended with.
-                Err(e) => return Err(chain.failure().map_or(e, |failure| anyhow!(failure))),
-            }
-        }
+        // A block that could not be checked is the cause of whatever the
+        // lookup ended with.
+        cover(&mut store, &exchange, &chain, &entries, &target, &TIP_WAIT, &handle, &cancel)
+            .map_err(|e| chain.failure().map_or(e, |failure| anyhow!(failure)))?;
         Ok(store.events()?)
     })
     .await?

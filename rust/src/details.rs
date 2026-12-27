@@ -10,6 +10,10 @@
 //! private lookup that fails is never followed by a public one: the details
 //! stay missing and the next pass tries again.
 //!
+//! With the details left to the user ([`MANUAL_PROP`]), no pass asks for
+//! anything: [`fetch_privately`] and [`fetch_publicly`] do, when the user
+//! asks them to.
+//!
 //! The public requests and the private ones are separate halves of a pass.
 //! A sync does the first half itself when it is asked for the details
 //! ([`fetch_within`]); the private lookups take seconds each and always run
@@ -51,6 +55,33 @@ use crate::{
 
 /// How long one request to the private details server may take.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Property of the wallet: "true" when details are fetched only when the
+/// user asks. The settings page of the app stores it.
+pub const MANUAL_PROP: &str = "manual_details";
+
+/// Whether the wallet leaves the details to the user.
+pub async fn is_manual(connection: &mut SqliteConnection) -> Result<bool> {
+    let manual = crate::db::get_prop(connection, MANUAL_PROP).await?;
+    Ok(manual.as_deref() == Some("true"))
+}
+
+/// Leave the details to the user, or fetch them after each sync.
+pub async fn set_manual(c: &Coin, manual: bool) -> Result<()> {
+    let mut connection = c.get_connection().await?;
+    crate::db::put_prop(&mut connection, MANUAL_PROP, &manual.to_string()).await
+}
+
+/// Whether the scan keeps what a private lookup needs of the outputs that
+/// are not the account's. A wallet that fetches its details publicly has no
+/// use for it, unless they wait for the user: the setting may be on by the
+/// time they are asked for.
+pub async fn keeps_pending(network: &Network, connection: &mut SqliteConnection) -> Result<bool> {
+    if PirMode::load(network, connection).await? != PirMode::Off {
+        return Ok(true);
+    }
+    Ok(matches!(network, Network::Main) && is_manual(connection).await?)
+}
 
 /// What the passes of one wallet share.
 #[derive(Default)]
@@ -117,6 +148,15 @@ impl std::fmt::Display for MissingReason {
     }
 }
 
+/// A transaction without details.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    pub id_tx: u32,
+    pub reason: MissingReason,
+    /// Whether a private lookup may give them, as the setting is.
+    pub private: bool,
+}
+
 /// How the details of a transaction are fetched.
 #[derive(Debug, PartialEq)]
 enum Plan {
@@ -127,6 +167,12 @@ enum Plan {
     Display,
     /// Not without the user's consent.
     AskUser,
+}
+
+impl Plan {
+    fn is_private(&self) -> bool {
+        matches!(self, Self::Private(_) | Self::Display)
+    }
 }
 
 /// A note the transaction gave the account.
@@ -343,14 +389,27 @@ impl MissingTx {
             && self.pending.iter().all(|(pool, _, _)| *pool == 0)
     }
 
-    fn reason(&self, c: &Coin, mode: PirMode, keys: &Keys, account: u32) -> MissingReason {
-        match self.plan(mode, keys) {
+    /// Why they are missing, `plan` being the transaction's. With `manual`,
+    /// no pass makes the public request the setting allows: it is the
+    /// user's, as when the setting does not allow it.
+    fn reason(
+        &self,
+        c: &Coin,
+        mode: PirMode,
+        manual: bool,
+        plan: &Plan,
+        account: u32,
+    ) -> MissingReason {
+        match plan {
             Plan::AskUser if mode != PirMode::Off && self.transparent_spend() => {
                 MissingReason::RecipientPublicOnly
             }
             Plan::AskUser => MissingReason::PublicOnly,
             _ => match c.details.failure(account, &self.txid) {
                 Some(error) => MissingReason::Failed { error },
+                None if manual && mode != PirMode::Off && *plan == Plan::Public => {
+                    MissingReason::PublicOnly
+                }
                 None => MissingReason::NotFetchedYet,
             },
         }
@@ -547,14 +606,20 @@ async fn missing_after(
 }
 
 /// The account's transactions without details, and why.
-pub async fn missing(c: &Coin, account: u32) -> Result<Vec<(u32, MissingReason)>> {
+pub async fn missing(c: &Coin, account: u32) -> Result<Vec<Missing>> {
     let mut connection = c.get_connection().await?;
     let mode = mode(c, &mut connection).await?;
+    let manual = is_manual(&mut connection).await?;
     let keys = Keys::load(&mut connection, account).await?;
     let mut missing = vec![];
     for (id_tx, _) in missing_after(&mut connection, account, 0, u32::MAX as usize).await? {
         if let Some(tx) = MissingTx::load(&mut connection, account, id_tx).await? {
-            missing.push((id_tx, tx.reason(c, mode, &keys, account)));
+            let plan = tx.plan(mode, &keys);
+            missing.push(Missing {
+                id_tx,
+                reason: tx.reason(c, mode, manual, &plan, account),
+                private: plan.is_private(),
+            });
         }
     }
     Ok(missing)
@@ -567,25 +632,30 @@ pub async fn missing_reason(c: &Coin, account: u32, id_tx: u32) -> Result<Option
         return Ok(None);
     };
     let mode = mode(c, &mut connection).await?;
+    let manual = is_manual(&mut connection).await?;
     let keys = Keys::load(&mut connection, account).await?;
-    Ok(Some(tx.reason(c, mode, &keys, account)))
+    let plan = tx.plan(mode, &keys);
+    Ok(Some(tx.reason(c, mode, manual, &plan, account)))
 }
 
 // ---------------------------------------------------------------------------
 // The public half
 
-/// The transactions a public pass asks for.
+/// The transactions a pass asks for.
 #[derive(Clone, Copy, PartialEq)]
 enum Ask {
-    /// Those the setting allows.
+    /// Those the setting allows, unless they are left to the user.
     Planned,
     /// Every one without details: the user asked.
     All,
+    /// Every one that a private lookup can't give: the user asked.
+    NotPrivate,
     /// This one, if it has none: the user asked.
     One(u32),
 }
 
 impl Ask {
+    /// Whether a public pass asks for this one.
     async fn includes(
         self,
         connection: &mut SqliteConnection,
@@ -597,6 +667,9 @@ impl Ask {
         Ok(match self {
             Ask::All => true,
             Ask::One(id) => id == id_tx,
+            Ask::NotPrivate => MissingTx::load(connection, account, id_tx)
+                .await?
+                .is_some_and(|tx| !tx.plan(mode, keys).is_private()),
             Ask::Planned if mode == PirMode::Off => true,
             Ask::Planned => MissingTx::load(connection, account, id_tx)
                 .await?
@@ -634,6 +707,9 @@ pub async fn fetch_within(
     account: u32,
 ) -> Result<()> {
     apply_summaries(connection, account).await?;
+    if is_manual(connection).await? {
+        return Ok(());
+    }
     let network = c.network();
     let mode = mode(c, connection).await?;
     let keys = Keys::load(connection, account).await?;
@@ -689,6 +765,10 @@ async fn fetch_public(c: &Coin, account: u32, ask: Ask) -> Result<Tally> {
             break;
         };
         after = *last;
+        // Read again: a long pass does not outlive the setting.
+        if ask == Ask::Planned && is_manual(&mut connection).await? {
+            break;
+        }
         let mut txs = Vec::with_capacity(batch.len());
         for (id_tx, txid) in &batch {
             if !ask
@@ -756,9 +836,19 @@ async fn untimed_block(
 
 /// Fetch the missing details of the account publicly, of one transaction or
 /// of all, whatever the setting: the user asked for it, knowing that the
-/// server learns which transactions they are. Returns how many it got.
-pub async fn fetch_publicly(c: &Coin, account: u32, id_tx: Option<u32>) -> Result<u32> {
-    let ask = id_tx.map_or(Ask::All, Ask::One);
+/// server learns which transactions they are. With `skip_private`, all are
+/// those that a private lookup can't give. Returns how many it got.
+pub async fn fetch_publicly(
+    c: &Coin,
+    account: u32,
+    id_tx: Option<u32>,
+    skip_private: bool,
+) -> Result<u32> {
+    let ask = match id_tx {
+        Some(id_tx) => Ask::One(id_tx),
+        None if skip_private => Ask::NotPrivate,
+        None => Ask::All,
+    };
     fetch_public(c, account, ask).await?.finish()
 }
 
@@ -870,15 +960,31 @@ fn stops_the_pass(error: &PirError) -> bool {
     )
 }
 
-/// Look up everything that is planned to be, one transaction at a time, each
-/// stored before the next one is asked for.
-async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
+/// Fetch the missing details of the account privately, of one transaction or
+/// of all: the user asked for it. Never followed by a public request, even
+/// where the setting allows one: what the lookups can't give is left for
+/// [`fetch_publicly`]. Returns how many it got.
+pub async fn fetch_privately(c: &Coin, account: u32, id_tx: Option<u32>) -> Result<u32> {
+    let mut connection = c.get_connection().await?;
+    anyhow::ensure!(
+        mode(c, &mut connection).await? != PirMode::Off,
+        "private lookups are off"
+    );
+    drop(connection);
+    let ask = id_tx.map_or(Ask::All, Ask::One);
+    fetch_private(c, &[account], ask).await?.finish()
+}
+
+/// Look up everything that is planned to be and that `ask` wants, one
+/// transaction at a time, each stored before the next one is asked for.
+async fn fetch_private(c: &Coin, accounts: &[u32], ask: Ask) -> Result<Tally> {
     let _one_at_a_time = c.details.private.lock().await;
     let network = c.network();
     let mut connection = c.get_connection().await?;
     let setting = mode(c, &mut connection).await?;
+    let mut tally = Tally::default();
     if setting == PirMode::Off {
-        return Ok(());
+        return Ok(tally);
     }
 
     let mut wanted = vec![];
@@ -887,6 +993,9 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
         let keys = Keys::load(&mut connection, account).await?;
         let mut waiting = 0;
         for (id_tx, txid) in missing_after(&mut connection, account, 0, u32::MAX as usize).await? {
+            if matches!(ask, Ask::One(id) if id != id_tx) {
+                continue;
+            }
             let tx = MissingTx::load(&mut connection, account, id_tx).await?;
             match tx.map(|tx| tx.plan(setting, &keys)) {
                 Some(Plan::Private(_)) => wanted.push((account, id_tx, txid)),
@@ -914,16 +1023,19 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
         }
         .await;
         match server {
-            Ok(mut server) => fetch_displays(c, &mut connection, &mut server, &displays).await?,
+            Ok(mut server) => {
+                fetch_displays(c, &mut connection, &mut server, &displays, ask, &mut tally).await?
+            }
             Err(e) => {
                 for (account, _, txid) in &displays {
                     c.details.failed(*account, txid, format!("{e:#}"));
                 }
+                tally.failed = Some(e);
             }
         }
     }
     if wanted.is_empty() {
-        return Ok(());
+        return Ok(tally);
     }
 
     let fail = |wanted: &[(u32, u32, Vec<u8>)], error: String| {
@@ -943,7 +1055,8 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
         Ok(opened) => opened,
         Err(e) => {
             fail(&wanted, format!("{e:#}"));
-            return Ok(());
+            tally.failed = Some(e);
+            return Ok(tally);
         }
     };
     let mut server = Server {
@@ -953,6 +1066,9 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
 
     for (i, (account, id_tx, txid)) in wanted.iter().enumerate() {
         // Read again: a long pass does not outlive the setting.
+        if ask == Ask::Planned && is_manual(&mut connection).await? {
+            break;
+        }
         let mode = mode(c, &mut connection).await?;
         let found = look_up(
             &network,
@@ -968,14 +1084,21 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
             Some(Ok(tx)) => tx,
             Some(Err(e)) if stops_the_pass(&e) => {
                 fail(&wanted[i..], e.to_string());
+                tally.failed = Some(e.into());
                 break;
             }
             Some(Err(e)) => {
                 c.details.failed(*account, txid, e.to_string());
+                tally.failed = Some(e.into());
                 continue;
             }
         };
-        if mode == PirMode::WhenPossible && tx.incomplete == Some(PirData::PublicOnly) {
+        // The lookup is done: an earlier failure is no longer the reason.
+        c.details.succeeded(*account, txid);
+        if ask == Ask::Planned
+            && mode == PirMode::WhenPossible
+            && tx.incomplete == Some(PirData::PublicOnly)
+        {
             // It pays a transparent address as well.
             match decrypt_tx(&network, &mut connection, server.lwd, *account, txid).await {
                 Ok(public) => tx = public,
@@ -990,10 +1113,10 @@ async fn fetch_private(c: &Coin, accounts: &[u32]) -> Result<()> {
         };
         c.driver()?.apply(c, details).await?;
         if complete {
-            c.details.succeeded(*account, txid);
+            tally.succeeded += 1;
         }
     }
-    Ok(())
+    Ok(tally)
 }
 
 /// Look up the display entries of `wanted`, one at a time, each stored
@@ -1004,9 +1127,15 @@ async fn fetch_displays(
     connection: &mut SqliteConnection,
     displays: &mut impl Displays,
     wanted: &[(u32, u32, Vec<u8>)],
+    ask: Ask,
+    tally: &mut Tally,
 ) -> Result<()> {
     let network = c.network();
     for (i, (account, id_tx, txid)) in wanted.iter().enumerate() {
+        // Read again: a long pass does not outlive the setting.
+        if ask == Ask::Planned && is_manual(connection).await? {
+            break;
+        }
         let mode = mode(c, connection).await?;
         let found =
             look_up_display(&network, connection, displays, mode, *account, *id_tx).await?;
@@ -1017,30 +1146,43 @@ async fn fetch_displays(
                 for (account, _, txid) in &wanted[i..] {
                     c.details.failed(*account, txid, e.to_string());
                 }
+                tally.failed = Some(e.into());
                 break;
             }
             Some(Err(e)) => {
                 c.details.failed(*account, txid, e.to_string());
+                tally.failed = Some(e.into());
                 continue;
             }
         };
+        let complete = tx.incomplete.is_none();
         let details = Apply::TxDetails {
             account: *account,
             txs: vec![tx],
         };
         c.driver()?.apply(c, details).await?;
         c.details.succeeded(*account, txid);
+        if complete {
+            tally.succeeded += 1;
+        }
     }
     Ok(())
 }
 
 /// Fetch the missing details of the accounts' transactions as the setting
-/// says. A private lookup that fails is not an error of the pass: see
-/// [`missing`].
+/// says; with the details left to the user, only sum the transactions up,
+/// which asks nothing of any server. A private lookup that fails is not an
+/// error of the pass: see [`missing`].
 pub async fn fetch(c: &Coin, accounts: &[u32]) -> Result<()> {
+    let mut connection = c.get_connection().await?;
+    let manual = is_manual(&mut connection).await?;
+    drop(connection);
     let mut tally = Tally::default();
     for &account in accounts {
         c.driver()?.apply(c, Apply::Summaries { account }).await?;
+        if manual {
+            continue;
+        }
         // An account's failure is the pass's only if no other had a success.
         match fetch_public(c, account, Ask::Planned).await {
             Ok(one) => {
@@ -1050,7 +1192,10 @@ pub async fn fetch(c: &Coin, accounts: &[u32]) -> Result<()> {
             Err(e) => tally.failed = Some(e),
         }
     }
-    fetch_private(c, accounts)
+    if manual {
+        return Ok(());
+    }
+    fetch_private(c, accounts, Ask::Planned)
         .await
         .context("looking details up privately")?;
     tally.finish()?;
@@ -1611,10 +1756,11 @@ mod tests {
         let (public, _) = scanned(&mut db, 2, &[(3, 80_000)], &[]).await;
         assert_eq!(
             missing(&coin, ACCOUNT).await.unwrap(),
-            [
-                (private, MissingReason::NotFetchedYet),
-                (public, MissingReason::NotFetchedYet)
-            ]
+            [private, public].map(|id_tx| Missing {
+                id_tx,
+                reason: MissingReason::NotFetchedYet,
+                private: false
+            })
         );
 
         set_private_details(&coin, PirMode::Always, "")
@@ -1626,8 +1772,8 @@ mod tests {
             matches!(
                 &reasons[..],
                 [
-                    (_, MissingReason::Failed { .. }),
-                    (_, MissingReason::PublicOnly)
+                    Missing { reason: MissingReason::Failed { .. }, private: true, .. },
+                    Missing { reason: MissingReason::PublicOnly, private: false, .. }
                 ]
             ),
             "{reasons:?}"
@@ -1637,8 +1783,80 @@ mod tests {
         // The same server being down is an error of the public half.
         set_private_details(&coin, PirMode::Off, "").await.unwrap();
         assert!(fetch(&coin, &[ACCOUNT]).await.is_err());
-        assert!(fetch_publicly(&coin, ACCOUNT, Some(private)).await.is_err());
+        assert!(fetch_publicly(&coin, ACCOUNT, Some(private), false).await.is_err());
         assert_eq!(missing(&coin, ACCOUNT).await.unwrap().len(), 2);
+    }
+
+    /// With the details left to the user, a pass asks nothing of any server
+    /// but still sums the transactions up. The user's own requests are made,
+    /// the private ones never followed by a public one, and a failure is
+    /// kept. Back to automatic, the pass asks again.
+    #[tokio::test]
+    async fn manual_details_wait_for_the_user() {
+        let (coin, ours) = wallet().await;
+        let mut db = coin.get_connection().await.unwrap();
+        let note = seal(1, &ours, 70_000, None, "", Shape::default());
+        let (private, _) = scanned(&mut db, 1, &[], &[(&note, true)]).await;
+        let (public, _) = scanned(&mut db, 2, &[(3, 80_000)], &[]).await;
+        let state = async || -> Vec<_> {
+            let missing = missing(&coin, ACCOUNT).await.unwrap();
+            missing.into_iter().map(|m| (m.id_tx, m.reason, m.private)).collect()
+        };
+        set_manual(&coin, true).await.unwrap();
+
+        // The server is down: a pass that asked for anything would fail, or
+        // leave the failure as the reason.
+        fetch(&coin, &[ACCOUNT]).await.unwrap();
+        let not_yet = MissingReason::NotFetchedYet;
+        assert_eq!(
+            state().await,
+            [(private, not_yet.clone(), false), (public, not_yet.clone(), false)]
+        );
+        assert_eq!(summary(&mut db, private).await, (0, Some(1), 70_000, false));
+        assert!(fetch_privately(&coin, ACCOUNT, None).await.is_err(), "the setting is off");
+
+        set_private_details(&coin, PirMode::WhenPossible, "").await.unwrap();
+        let asked = std::sync::Arc::new(Mutex::new(vec![]));
+        let mut client: Client = Box::new(NoTransactions(asked.clone()));
+        {
+            let run = coin.sync.try_begin().unwrap();
+            fetch_within(&coin, &mut run.held(&mut db), &mut client, ACCOUNT).await.unwrap();
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        fetch(&coin, &[ACCOUNT]).await.unwrap();
+        let waiting = [
+            (private, not_yet, true),
+            (public, MissingReason::PublicOnly, false),
+        ];
+        assert_eq!(state().await, waiting);
+
+        // Nothing to look up privately of this one; all of them leaves it out.
+        assert_eq!(fetch_privately(&coin, ACCOUNT, Some(public)).await.unwrap(), 0);
+        assert_eq!(state().await, waiting);
+        assert!(fetch_publicly(&coin, ACCOUNT, None, true).await.is_err());
+        assert_eq!(state().await, waiting, "the caller has the error");
+        {
+            // What each public request of all would ask for.
+            let keys = Keys::load(&mut db, ACCOUNT).await.unwrap();
+            let mode = PirMode::WhenPossible;
+            for (ask, id_tx, expected) in [
+                (Ask::NotPrivate, private, false),
+                (Ask::NotPrivate, public, true),
+                (Ask::All, private, true),
+            ] {
+                let included = ask.includes(&mut db, mode, &keys, ACCOUNT, id_tx).await.unwrap();
+                assert_eq!(included, expected);
+            }
+        }
+
+        assert!(fetch_privately(&coin, ACCOUNT, None).await.is_err());
+        let failed = state().await;
+        assert!(matches!(failed[0], (_, MissingReason::Failed { .. }, true)));
+        fetch(&coin, &[ACCOUNT]).await.unwrap();
+        assert_eq!(state().await, failed, "not tried again");
+
+        set_manual(&coin, false).await.unwrap();
+        assert!(fetch(&coin, &[ACCOUNT]).await.is_err(), "the public half asks again");
     }
 
     #[tokio::test]
@@ -1846,7 +2064,7 @@ mod tests {
         println!("{reasons:?}");
         assert!(reasons
             .iter()
-            .all(|(_, r)| matches!(r, MissingReason::Failed { .. })));
+            .all(|m| matches!(m.reason, MissingReason::Failed { .. })));
 
         set_private_details(&coin, PirMode::WhenPossible, "")
             .await
@@ -1859,7 +2077,8 @@ mod tests {
             (2_000, Some(0), -2_000, true)
         );
         let reasons = missing(&coin, ACCOUNT).await.unwrap();
-        assert_eq!(reasons, [(ids[1], MissingReason::PublicOnly)]);
+        assert_eq!(reasons.len(), 1);
+        assert_eq!((reasons[0].id_tx, &reasons[0].reason), (ids[1], &MissingReason::PublicOnly));
     }
 
     /// With the setting on, a transparent payment is looked up by its
@@ -1878,8 +2097,16 @@ mod tests {
             assert_eq!(
                 missing(&coin, ACCOUNT).await.unwrap(),
                 [
-                    (transparent, MissingReason::NotFetchedYet),
-                    (mixed, MissingReason::PublicOnly)
+                    Missing {
+                        id_tx: transparent,
+                        reason: MissingReason::NotFetchedYet,
+                        private: true
+                    },
+                    Missing {
+                        id_tx: mixed,
+                        reason: MissingReason::PublicOnly,
+                        private: false
+                    }
                 ],
                 "{mode:?}"
             );
@@ -1959,7 +2186,9 @@ mod tests {
                 .unwrap();
             wanted.push((ACCOUNT, id_tx, txid));
         }
-        fetch_displays(coin, &mut db, entries, &wanted).await.unwrap();
+        fetch_displays(coin, &mut db, entries, &wanted, Ask::Planned, &mut Tally::default())
+            .await
+            .unwrap();
     }
 
     /// Pool, index, value, address and mark of an output.
@@ -2057,7 +2286,11 @@ mod tests {
             assert_eq!(outputs(&mut db, id_tx).await, expected, "{case}");
             assert_eq!(
                 missing(&coin, ACCOUNT).await.unwrap(),
-                [(id_tx, MissingReason::RecipientPublicOnly)],
+                [Missing {
+                    id_tx,
+                    reason: MissingReason::RecipientPublicOnly,
+                    private: false
+                }],
                 "{case}"
             );
             display_pass(&coin, &mut entries, &[id_tx]).await;

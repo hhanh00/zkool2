@@ -51,16 +51,18 @@ String missingDetailsText(Iterable<MissingReason> reasons) {
 }
 
 /// Ask the wallet's server for what is missing, of the transaction [idTx] or
-/// of all [count], once the user agreed to what the server learns.
+/// of all [count], once the user agreed to what the server learns. With
+/// [skipPrivate], all are those a private lookup can't give.
 Future<void> fetchDetailsPublicly(
   BuildContext context,
   WidgetRef ref, {
   required int account,
   required int count,
   int? idTx,
+  bool skipPrivate = false,
 }) async {
   // Outlives the page: the fetch goes on when it is left.
-  final fetch = ref.read(publicDetailsFetchProvider(account).notifier);
+  final fetch = ref.read(detailsFetchProvider(account).notifier);
   final server = ref.read(appSettingsProvider).requireValue.lwd;
   final learns = count == 1
       ? "It will see the transaction's id and can tell that it is yours."
@@ -71,9 +73,25 @@ Future<void> fetchDetailsPublicly(
     message: "Ask $server for the details of ${_transactions(count)}? $learns",
     btnOkText: "Fetch",
   );
-  if (!confirmed) return;
+  if (!confirmed || !context.mounted) return;
+  await _report(context, count, fetch.publicly(idTx: idTx, skipPrivate: skipPrivate));
+}
+
+/// Look up privately what is missing, of the transaction [idTx] or of all
+/// [count] that can be. The server learns nothing, so nothing is asked.
+Future<void> fetchDetailsPrivately(
+  BuildContext context,
+  WidgetRef ref, {
+  required int account,
+  required int count,
+  int? idTx,
+}) =>
+    _report(context, count, ref.read(detailsFetchProvider(account).notifier).privately(idTx: idTx));
+
+/// Tell how the [fetch] of [count] transactions ended.
+Future<void> _report(BuildContext context, int count, Future<int> fetch) async {
   try {
-    final n = await fetch.run(idTx: idTx);
+    final n = await fetch;
     showSnackbar(n < count ? "Fetched the details of $n of $count transactions" : "Fetched the details of ${_transactions(n)}");
   } on AnyhowException catch (e) {
     if (context.mounted) {
@@ -110,22 +128,31 @@ class _MissingDetailsBannerState extends ConsumerState<MissingDetailsBanner> {
   Widget build(BuildContext context) {
     final account = widget.account;
     final missing = ref.watch(missingDetailsProvider(account)).value ?? const {};
-    final reasons = widget.listed.map((id) => missing[id]).nonNulls.toList();
+    final listed = widget.listed.map((id) => missing[id]).nonNulls.toList();
+    final reasons = listed.map((m) => m.reason).toList();
     if (reasons.isEmpty) return const SizedBox.shrink();
     if (!_expanded) return AttentionBanner(missingDetailsSummary(reasons.length), onToggle: _toggle);
     final settings = ref.watch(appSettingsProvider).value;
-    // The setting is only there on Mainnet.
-    final hasSetting = settings?.net == "mainnet";
+    final offline = settings?.offline ?? true;
+    // Left to the user, each way gets what it is for. Otherwise the passes
+    // make the private lookups, and the user is left the public request.
+    final manual = settings?.manualDetails ?? false;
+    final private = manual ? listed.where((m) => m.private).length : 0;
+    final public = listed.length - private;
+    void fetchPublicly() => fetchDetailsPublicly(context, ref, account: account, count: public, skipPrivate: manual);
+    void fetchPrivately() => fetchDetailsPrivately(context, ref, account: account, count: private);
     return AttentionBanner(
       missingDetailsText(reasons),
       expanded: true,
       onToggle: _toggle,
-      secondary: hasSetting ? "Change setting" : null,
+      secondary: "Change setting",
       onSecondary: () => GoRouter.of(context).push("/settings?show=details"),
-      action: settings?.offline ?? true ? null : "Fetch all publicly",
+      alternative: !offline && private > 0 && public > 0 ? "Fetch all publicly" : null,
+      onAlternative: fetchPublicly,
+      action: offline ? null : (private > 0 ? "Fetch all privately" : "Fetch all publicly"),
       actionBelow: true,
-      busy: ref.watch(publicDetailsFetchProvider(account)),
-      onPressed: () => fetchDetailsPublicly(context, ref, account: account, count: reasons.length),
+      busy: ref.watch(detailsFetchProvider(account)),
+      onPressed: private > 0 ? fetchPrivately : fetchPublicly,
     );
   }
 }
@@ -139,15 +166,18 @@ class MissingDetailsNotice extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final reason = ref.watch(missingDetailsProvider(account)).value?[idTx];
-    if (reason == null) return const SizedBox.shrink();
+    final missing = ref.watch(missingDetailsProvider(account)).value?[idTx];
+    if (missing == null) return const SizedBox.shrink();
     final settings = ref.watch(appSettingsProvider).value;
+    final private = missing.private && (settings?.manualDetails ?? false);
     return AttentionBanner(
-      missingDetailsNoticeText(reason),
-      action: settings?.offline ?? true ? null : "Fetch publicly",
+      missingDetailsNoticeText(missing.reason),
+      action: settings?.offline ?? true ? null : (private ? "Fetch privately" : "Fetch publicly"),
       actionBelow: true,
-      busy: ref.watch(publicDetailsFetchProvider(account)),
-      onPressed: () => fetchDetailsPublicly(context, ref, account: account, count: 1, idTx: idTx),
+      busy: ref.watch(detailsFetchProvider(account)),
+      onPressed: () => private
+          ? fetchDetailsPrivately(context, ref, account: account, count: 1, idTx: idTx)
+          : fetchDetailsPublicly(context, ref, account: account, count: 1, idTx: idTx),
     );
   }
 }
@@ -162,7 +192,7 @@ class MissingDetailsMarker extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final reason = ref.watch(missingDetailsProvider(account)).value?[idTx];
+    final reason = ref.watch(missingDetailsProvider(account)).value?[idTx]?.reason;
     if (reason == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(left: 4),

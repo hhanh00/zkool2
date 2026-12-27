@@ -52,6 +52,13 @@ class _Api implements RustLibApi {
   final props = <String, String>{};
   final publicFetches = <(int, int?)>[];
 
+  /// The transactions a private lookup may give, and the lookups asked for.
+  Set<int> private = {};
+  final privateFetches = <(int, int?)>[];
+
+  /// Whether each public fetch left out what a private lookup may give.
+  final skips = <bool>[];
+
   /// Holds the public fetch until completed; its error is the fetch's.
   Completer<void>? gate;
   final passes = <List<int>>[];
@@ -89,14 +96,30 @@ class _Api implements RustLibApi {
 
   @override
   Future<List<MissingDetails>> crateApiDetailsMissingTxDetails({required int account, required Coin c}) async =>
-      [for (final MapEntry(key: id, value: reason) in missing.entries) MissingDetails(idTx: id, reason: reason)];
+      [for (final MapEntry(key: id, value: reason) in missing.entries) MissingDetails(idTx: id, reason: reason, private: private.contains(id))];
 
   @override
-  Future<int> crateApiDetailsFetchTxDetailsPublicly({required int account, int? idTx, required Coin c}) async {
+  Future<int> crateApiDetailsFetchTxDetailsPublicly({
+    required int account,
+    int? idTx,
+    required bool skipPrivate,
+    required Coin c,
+  }) async {
     publicFetches.add((account, idTx));
+    skips.add(skipPrivate);
+    return _fetch((id) => idTx == null ? !skipPrivate || !private.contains(id) : id == idTx);
+  }
+
+  @override
+  Future<int> crateApiDetailsFetchTxDetailsPrivately({required int account, int? idTx, required Coin c}) async {
+    privateFetches.add((account, idTx));
+    return _fetch((id) => private.contains(id) && (idTx == null || id == idTx));
+  }
+
+  Future<int> _fetch(bool Function(int) wanted) async {
     await gate?.future;
     final before = missing.length;
-    missing = idTx == null ? {} : ({...missing}..remove(idTx));
+    missing = {...missing}..removeWhere((id, _) => wanted(id));
     return before - missing.length;
   }
 
@@ -134,6 +157,7 @@ AppSettings _draft({
   String lwd = 'https://zec.rocks',
   PrivateDetails details = const PrivateDetails(mode: PirMode.off, server: ''),
   bool tableMode = false,
+  bool manual = false,
 }) =>
     AppSettings(
       dbName: 'zkool',
@@ -161,6 +185,7 @@ AppSettings _draft({
       currency: 'usd',
       votingConfigUrl: '',
       privateDetails: details,
+      manualDetails: manual,
       marketInterval: '1d',
       marketStyle: 'candles',
     );
@@ -234,11 +259,14 @@ void main() {
     useInMemoryPrefs({});
     api
       ..missing = {}
+      ..private = {}
       ..stored = const PrivateDetails(mode: PirMode.off, server: '')
       ..gate = null
       ..passError = null;
     api.props.clear();
     api.publicFetches.clear();
+    api.privateFetches.clear();
+    api.skips.clear();
     api.passes.clear();
   });
 
@@ -437,13 +465,113 @@ void main() {
       expect(find.text('Private transaction details').hitTestable(), findsOneWidget, reason: 'scrolled into view');
     });
 
-    testWidgets('it does not away from Mainnet, where there is no setting', (tester) async {
+    testWidgets('away from Mainnet too, where only when they are fetched can be set', (tester) async {
       api.missing = {1: _notYet};
       await open(tester, container(_draft(net: 'testnet')), '/account');
       await unfold(tester);
       expect(find.text('Fetch all publicly'), findsOneWidget);
-      expect(find.text('Change setting'), findsNothing);
+      await tester.tap(find.text('Change setting'));
+      await settle(tester);
+      expect(find.text('Fetch transaction details').hitTestable(), findsOneWidget);
     });
+  });
+
+  group('with the details left to the user', () {
+    final all = find.text('Fetch all privately');
+    final allPublicly = find.text('Fetch all publicly');
+
+    testWidgets('each button fetches what it says, and only the public one asks', (tester) async {
+      api
+        ..missing = {1: _notYet, 2: _publicOnly, 3: _notYet}
+        ..private = {1, 3};
+      await open(tester, container(_draft(manual: true)), '/account');
+      await unfold(tester);
+      expect(allPublicly, findsOneWidget);
+      await tester.tap(all);
+      await settle(tester);
+      expect(api.privateFetches, [(1, null)], reason: 'no confirmation');
+      expect(find.text('Fetched the details of 2 transactions'), findsOneWidget);
+      expect(api.missing.keys, [2]);
+      expect(all, findsNothing, reason: 'nothing left to look up');
+
+      await tester.tap(allPublicly);
+      await settle(tester);
+      expect(find.textContaining('for the details of 1 transaction?'), findsOneWidget);
+      await tester.tap(find.text('Fetch'));
+      await settle(tester);
+      expect(api.publicFetches, [(1, null)]);
+      expect(api.missing, isEmpty);
+    });
+
+    testWidgets('the public fetch leaves out what can be looked up privately', (tester) async {
+      api
+        ..missing = {1: _notYet, 2: _publicOnly}
+        ..private = {1};
+      await open(tester, container(_draft(manual: true)), '/account');
+      await unfold(tester);
+      await tester.tap(allPublicly);
+      await settle(tester);
+      expect(find.textContaining('for the details of 1 transaction?'), findsOneWidget);
+      await tester.tap(find.text('Fetch'));
+      await settle(tester);
+      expect(api.skips, [true]);
+      expect(api.missing.keys, [1]);
+    });
+
+    testWidgets('only the public button shows when no private lookup can give them', (tester) async {
+      api.missing = {1: _notYet};
+      await open(tester, container(_draft(manual: true)), '/account');
+      await unfold(tester);
+      expect(all, findsNothing);
+      expect(allPublicly, findsOneWidget);
+    });
+
+    testWidgets('offline, there is no button', (tester) async {
+      api
+        ..missing = {1: _notYet, 2: _publicOnly}
+        ..private = {1};
+      await open(tester, container(_draft(manual: true, offline: true)), '/account');
+      await unfold(tester);
+      expect(all, findsNothing);
+      expect(allPublicly, findsNothing);
+    });
+
+    testWidgets('the transaction page looks that one up, and not before it is asked to', (tester) async {
+      api
+        ..missing = {1: _notYet, 2: _notYet}
+        ..private = {1, 2};
+      await open(tester, container(_draft(manual: true)), '/tx');
+      expect(api.privateFetches, isEmpty, reason: 'opening the page asks for nothing');
+      expect(find.text('Fetch publicly'), findsNothing);
+      await tester.tap(find.text('Fetch privately'));
+      await settle(tester);
+      expect(api.privateFetches, [(1, 2)]);
+      expect(api.publicFetches, isEmpty);
+      expect(find.textContaining('Details not fetched'), findsNothing);
+    });
+
+    testWidgets('a lookup that fails says so and keeps its button', (tester) async {
+      api
+        ..missing = {2: _notYet}
+        ..private = {2}
+        ..gate = Completer();
+      await open(tester, container(_draft(manual: true)), '/tx');
+      await tester.tap(find.text('Fetch privately'));
+      await settle(tester);
+      api.gate!.completeError(AnyhowException('server busy'));
+      await settle(tester);
+      expect(find.textContaining('server busy'), findsOneWidget);
+      expect(find.text('Fetch privately'), findsOneWidget);
+    });
+  });
+
+  testWidgets('left to the passes, what a private lookup may give still offers the public request', (tester) async {
+    api
+      ..missing = {2: _failed('busy')}
+      ..private = {2};
+    await open(tester, container(_draft()), '/tx');
+    expect(find.text('Fetch publicly'), findsOneWidget);
+    expect(find.text('Fetch privately'), findsNothing);
   });
 
   testWidgets('the transaction page gives the reason and fetches that one', (tester) async {
@@ -524,6 +652,25 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       }
     });
+
+    for (final net in ['mainnet', 'testnet']) {
+      testWidgets('when to fetch is there on $net with a preset, and is saved on leaving', (tester) async {
+        final c = container(_draft(net: net));
+        final router = await open(tester, c, '/account');
+        unawaited(router.push('/settings'));
+        await settle(tester);
+        final manual = find.text('Manual', skipOffstage: false);
+        await tester.ensureVisible(manual);
+        await settle(tester);
+        await tester.tap(manual);
+        await settle(tester);
+        expect(find.textContaining('stay missing until you fetch them'), findsOneWidget);
+        router.pop();
+        await settle(tester);
+        expect(api.props['manual_details'], 'true');
+        expect(c.read(appSettingsProvider).requireValue.manualDetails, isTrue);
+      });
+    }
 
     testWidgets('is only there on Mainnet', (tester) async {
       await open(tester, container(_draft(net: 'testnet')), '/settings');
@@ -770,7 +917,8 @@ void main() {
 
     api.gate!.complete();
     await Future<void>.delayed(Duration.zero);
-    expect(await c.read(missingDetailsProvider(1).future), api.missing);
+    final missing = await c.read(missingDetailsProvider(1).future);
+    expect(missing.map((id, m) => MapEntry(id, m.reason)), api.missing);
   });
 }
 

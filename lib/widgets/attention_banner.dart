@@ -10,6 +10,11 @@ class AttentionBanner extends StatelessWidget {
   final String? action;
   final VoidCallback? onPressed;
 
+  /// Another way to settle it, beside the first; for a banner with
+  /// [actionBelow]. It waits while either runs.
+  final String? alternative;
+  final VoidCallback? onAlternative;
+
   /// A lesser action beside it, for a banner with [actionBelow].
   final String? secondary;
   final VoidCallback? onSecondary;
@@ -29,6 +34,8 @@ class AttentionBanner extends StatelessWidget {
     this.text, {
     this.action,
     this.onPressed,
+    this.alternative,
+    this.onAlternative,
     this.secondary,
     this.onSecondary,
     this.expanded = false,
@@ -62,7 +69,7 @@ class AttentionBanner extends StatelessWidget {
     );
     Widget content = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: actionBelow && (button != null || secondary != null)
+      child: actionBelow && (button != null || alternative != null || secondary != null)
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -78,6 +85,7 @@ class AttentionBanner extends StatelessWidget {
                         style: TextButton.styleFrom(foregroundColor: color),
                         child: Text(secondary!),
                       ),
+                    if (alternative != null) FilledButton.tonal(onPressed: busy ? null : onAlternative, child: Text(alternative!)),
                     if (button != null) button,
                   ],
                 ),

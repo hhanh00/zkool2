@@ -22,10 +22,13 @@ pub struct PrivateDetails {
 pub struct MissingDetails {
     pub id_tx: u32,
     pub reason: MissingReason,
+    /// Whether a private lookup may give them, as the setting is.
+    pub private: bool,
 }
 
 /// Fetch the memos, recipients and fees the transactions of `accounts` miss,
-/// as the setting says. Meant for after a sync. Private lookups that fail
+/// as the setting says; none when they are left to the user (the property
+/// "manual_details"). Meant for after a sync. Private lookups that fail
 /// are reported by [`missing_tx_details`] only.
 #[cfg_attr(feature = "flutter", frb)]
 pub async fn fetch_tx_details(accounts: Vec<u32>, c: &Coin) -> Result<()> {
@@ -33,11 +36,25 @@ pub async fn fetch_tx_details(accounts: Vec<u32>, c: &Coin) -> Result<()> {
 }
 
 /// Fetch what one transaction misses, or all of the account's when `id_tx`
-/// is none, from the wallet's server: it learns which ones they are. Returns
+/// is none, from the wallet's server: it learns which ones they are. With
+/// `skip_private`, all leaves out those a private lookup may give. Returns
 /// how many got their details.
 #[cfg_attr(feature = "flutter", frb)]
-pub async fn fetch_tx_details_publicly(account: u32, id_tx: Option<u32>, c: &Coin) -> Result<u32> {
-    crate::details::fetch_publicly(c, account, id_tx).await.context("Cannot fetch the transaction details")
+pub async fn fetch_tx_details_publicly(
+    account: u32,
+    id_tx: Option<u32>,
+    skip_private: bool,
+    c: &Coin,
+) -> Result<u32> {
+    crate::details::fetch_publicly(c, account, id_tx, skip_private).await.context("Cannot fetch the transaction details")
+}
+
+/// Look up privately what one transaction misses, or all of the account's
+/// when `id_tx` is none. Never followed by a public request. Returns how
+/// many got their details.
+#[cfg_attr(feature = "flutter", frb)]
+pub async fn fetch_tx_details_privately(account: u32, id_tx: Option<u32>, c: &Coin) -> Result<u32> {
+    crate::details::fetch_privately(c, account, id_tx).await.context("Cannot fetch the transaction details")
 }
 
 /// The account's transactions without details.
@@ -47,7 +64,7 @@ pub async fn missing_tx_details(account: u32, c: &Coin) -> Result<Vec<MissingDet
         let missing = crate::details::missing(c, account).await?;
         Ok(missing
             .into_iter()
-            .map(|(id_tx, reason)| MissingDetails { id_tx, reason })
+            .map(|m| MissingDetails { id_tx: m.id_tx, reason: m.reason, private: m.private })
             .collect())
     })
     .await

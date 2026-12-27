@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use futures::future::BoxFuture;
@@ -32,7 +32,7 @@ use sha2::{Digest as _, Sha256};
 use sqlx::SqliteConnection;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
+use tracing::{info, warn};
 use zakura_pir_client::transparent::engine::transport::{FilterSource, ShardTransport};
 use zakura_pir_client::transparent::engine::{
     parse_init, sync_into, Acceptance, Anchor, ChainView, Completion, IncompleteReason,
@@ -398,6 +398,72 @@ pub enum Pass {
     Complete,
     /// It stopped at its work limits; the next pass goes on.
     More,
+    /// The server has published the chain through `published` only, short
+    /// of the target; a pass made later may find it there.
+    Behind { target: u64, published: u64 },
+}
+
+/// How [`cover`] waits for a server that has not published the target yet.
+/// Shards follow the wallet's own server by some seconds, so a sync started
+/// by a new block often asks too early.
+pub struct TipWait {
+    /// Between two looks at what the server has published.
+    pub poll: Duration,
+    /// How long the server may go without publishing a new block before the
+    /// lookup fails.
+    pub limit: Duration,
+}
+
+pub const TIP_WAIT: TipWait = TipWait {
+    poll: Duration::from_secs(5),
+    limit: Duration::from_secs(30),
+};
+
+/// Passes until every script is covered to `target`, waiting for the server
+/// to publish it. Blocking, like [`pass`].
+#[allow(clippy::too_many_arguments)]
+pub fn cover<E: HttpExchange>(
+    store: &mut SqliteStore,
+    exchange: &E,
+    chain: &impl ChainView,
+    scripts: &[ScriptEntry],
+    target: &Anchor,
+    wait: &TipWait,
+    handle: &Handle,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    // The highest block seen published, and when it was first seen.
+    let mut progress: Option<(u64, Instant)> = None;
+    loop {
+        if cancel.is_cancelled() {
+            bail!("Sync canceled");
+        }
+        match pass(store, exchange, chain, scripts.to_vec(), target)? {
+            Pass::Complete => return Ok(()),
+            Pass::More => {}
+            Pass::Behind { target, published } => {
+                let since = match progress {
+                    Some((height, since)) if published <= height => since,
+                    _ => {
+                        let now = Instant::now();
+                        progress = Some((published, now));
+                        now
+                    }
+                };
+                if since.elapsed() >= wait.limit {
+                    bail!("the server has not reached height {target} yet");
+                }
+                info!("transparent PIR: waiting for height {target}, the server is at {published}");
+                // A cancel ends the wait; the loop then stops on it.
+                handle.block_on(async {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {}
+                        _ = tokio::time::sleep(wait.poll) => {}
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// One pass over the server behind `exchange`: its shard map and init, then
@@ -450,9 +516,10 @@ pub fn pass<E: HttpExchange>(
             IncompleteReason::ChainUnknown { height } => {
                 bail!("block {height} could not be checked with the wallet's server")
             }
-            IncompleteReason::PublicationBehind { height } => {
-                bail!("the server has not reached height {height} yet")
-            }
+            IncompleteReason::PublicationBehind { height } => Ok(Pass::Behind {
+                target: height,
+                published: map.shards.last().map_or(0, |shard| shard.end_height),
+            }),
             IncompleteReason::ContentFailed => bail!("the server's replies failed their checks"),
             IncompleteReason::DiscoveryUnbounded => bail!("there are no addresses to look up"),
         },
@@ -774,6 +841,115 @@ mod tests {
         let result = tokio::time::timeout(Duration::from_secs(10), check).await;
         assert_eq!(result.unwrap().unwrap(), (None, None));
         assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// A server that shows `before` until its shard map was asked for
+    /// `switch` times, and `after` from then on.
+    struct Growing {
+        before: Service,
+        after: Service,
+        switch: usize,
+        maps: Arc<AtomicUsize>,
+    }
+
+    impl HttpExchange for Growing {
+        fn send(&self, request: &HttpRequest) -> Result<HttpReply, HttpFailure> {
+            if request.path.ends_with("/filters/shards") {
+                self.maps.fetch_add(1, Ordering::SeqCst);
+            }
+            if self.maps.load(Ordering::SeqCst) <= self.switch {
+                self.before.send(request)
+            } else {
+                self.after.send(request)
+            }
+        }
+    }
+
+    /// Cover [`target`] from a server one block short of it for its first
+    /// `switch` shard maps: what was found, and the maps asked for.
+    fn cover_growing(
+        name: &str,
+        switch: usize,
+        wait: TipWait,
+        cancel: CancellationToken,
+        maps: Arc<AtomicUsize>,
+    ) -> tokio::task::JoinHandle<Result<usize>> {
+        let dir = temp_dir(name);
+        let handle = Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let (before, after) = (dir.join("before"), dir.join("after"));
+            let shard = |end| {
+                let events = vec![(LookupKey::legacy(script(1)), receive(START + 10, 1, 50_000))];
+                ShardSpec::first(START, end, false, events)
+            };
+            publish(&before, &[shard(END - 1)], SEAL, synthetic, vec![]);
+            let map = publish(&after, &[shard(END)], SEAL, synthetic, vec![]);
+            let chain = StaticChain::from_map(&map);
+            let exchange = Growing {
+                before: Service(InProcess::serve(&before)),
+                after: Service(InProcess::serve(&after)),
+                switch,
+                maps,
+            };
+            let mut store = open_store(&dir.join("wallet.db"), "key")?;
+            let scripts = [entry(script(1))];
+            cover(&mut store, &exchange, &chain, &scripts, &target(), &wait, &handle, &cancel)?;
+            Ok(store.events()?.len())
+        })
+    }
+
+    /// A server that has not published the target yet is waited for.
+    #[tokio::test]
+    async fn a_server_behind_the_target_is_waited_for() -> Result<()> {
+        let maps = Arc::new(AtomicUsize::new(0));
+        let wait = TipWait {
+            poll: Duration::from_millis(1),
+            limit: Duration::from_secs(3600),
+        };
+        let found = cover_growing("transparent_pir_behind", 2, wait, CancellationToken::new(), maps.clone());
+        assert_eq!(found.await??, 1);
+        assert!(maps.load(Ordering::SeqCst) >= 3);
+        Ok(())
+    }
+
+    /// One that publishes nothing new for the whole limit fails the lookup.
+    #[tokio::test]
+    async fn a_server_that_stays_behind_fails_the_lookup() -> Result<()> {
+        let maps = Arc::new(AtomicUsize::new(0));
+        let wait = TipWait {
+            poll: Duration::from_millis(5),
+            limit: Duration::from_millis(50),
+        };
+        let found =
+            cover_growing("transparent_pir_stuck", usize::MAX, wait, CancellationToken::new(), maps.clone());
+        assert_eq!(
+            found.await?.unwrap_err().to_string(),
+            format!("the server has not reached height {END} yet")
+        );
+        assert!(maps.load(Ordering::SeqCst) >= 2);
+        Ok(())
+    }
+
+    /// A cancel ends the wait for the server at once.
+    #[tokio::test]
+    async fn a_cancel_stops_the_wait_for_the_server() -> Result<()> {
+        let maps = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let wait = TipWait {
+            poll: Duration::from_secs(3600),
+            limit: Duration::from_secs(7200),
+        };
+        let found = cover_growing("transparent_pir_cancel", usize::MAX, wait, cancel.clone(), maps.clone());
+        while maps.load(Ordering::SeqCst) == 0 && !found.is_finished() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // Let the pass end, so the cancel comes during the wait.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cancel.cancel();
+        let found = tokio::time::timeout(Duration::from_secs(10), found).await??;
+        assert_eq!(found.unwrap_err().to_string(), "Sync canceled");
+        assert_eq!(maps.load(Ordering::SeqCst), 1);
+        Ok(())
     }
 
     /// Passes until the engine is done, as the sync does.

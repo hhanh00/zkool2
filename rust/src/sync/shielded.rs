@@ -11,7 +11,6 @@ use tokio::sync::mpsc::channel;
 use tracing::{debug, info};
 
 use crate::api::coin::Network;
-use crate::net::pir::PirMode;
 use crate::keys::{OrchardViewingKeys, SaplingViewingKeys};
 
 use crate::Client;
@@ -348,8 +347,7 @@ async fn shielded_sync_range(
             get_heights_without_time(&mut connection, &account_ids, start, end).await?;
         heights_without_time.extend(headers_for.keys());
 
-        // A wallet that fetches its details publicly has no use for them.
-        let keep_pending = PirMode::load(network, &mut connection).await? != PirMode::Off;
+        let keep_pending = crate::details::keeps_pending(network, &mut connection).await?;
 
         let mut writer_connection = pool.acquire().await?;
 
@@ -986,21 +984,26 @@ mod stream_tests {
     /// With private details on, the actions of a transaction the account
     /// spent in are kept for a later lookup, whichever pool it spent from,
     /// but nothing of the transactions it did not pay for.
-    /// With the setting off nothing is kept.
+    /// With the setting off nothing is kept, unless the details wait for the
+    /// user.
     #[tokio::test]
     async fn the_actions_to_look_up_privately_are_kept_when_the_setting_is_on() -> Result<()> {
         use orchard::keys::{FullViewingKey, SpendingKey};
         const START: u32 = 3_700_001;
 
-        for (name, mode) in [
-            ("pir_always", Some("always")),
-            ("pir_when_possible", Some("when_possible")),
-            ("pir_off", None),
+        for (name, mode, manual) in [
+            ("pir_always", Some("always"), false),
+            ("pir_when_possible", Some("when_possible"), false),
+            ("pir_off", None, false),
+            ("pir_off_manual", None, true),
         ] {
             let (pool, path) = wallet(name).await?;
             let mut db = pool.acquire().await?;
             if let Some(mode) = mode {
                 crate::db::put_prop(&mut db, MODE_PROP, mode).await?;
+            }
+            if manual {
+                crate::db::put_prop(&mut db, crate::details::MANUAL_PROP, "true").await?;
             }
             let (_, ours) = crate::db::orchard_receiving_keys(&mut db, 1, 0).await?.unwrap();
             let ours = ours.unwrap();
@@ -1086,7 +1089,7 @@ mod stream_tests {
                 let data = PirData::Action(action).to_bytes().unwrap();
                 (vec![txid; 32], height, 3, vout, 0, String::new(), data)
             };
-            if mode.is_some() {
+            if mode.is_some() || manual {
                 assert_eq!(
                     rows,
                     [
