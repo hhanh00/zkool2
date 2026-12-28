@@ -37,14 +37,14 @@ use crate::{
 };
 
 const CLA: u8 = 0xE0;
-const INS_PCZT_HEADER: u8 = 0x52;
-const INS_PCZT_TRANSPARENT_INPUT: u8 = 0x53;
-const INS_PCZT_TRANSPARENT_OUTPUT: u8 = 0x54;
+pub(super) const INS_PCZT_HEADER: u8 = 0x52;
+pub(super) const INS_PCZT_TRANSPARENT_INPUT: u8 = 0x53;
+pub(super) const INS_PCZT_TRANSPARENT_OUTPUT: u8 = 0x54;
 const INS_PCZT_SIGN_TRANSPARENT: u8 = 0x55;
-const INS_PCZT_ORCHARD_ACTION: u8 = 0x56;
+pub(super) const INS_PCZT_ORCHARD_ACTION: u8 = 0x56;
 const INS_PCZT_SIGN_ORCHARD: u8 = 0x57;
-const INS_PCZT_IRONWOOD_ACTION: u8 = 0x58;
-const INS_PCZT_SIGN_IRONWOOD: u8 = 0x59;
+pub(super) const INS_PCZT_IRONWOOD_ACTION: u8 = 0x58;
+pub(super) const INS_PCZT_SIGN_IRONWOOD: u8 = 0x59;
 
 const P1_FIRST: u8 = 0x00;
 const P1_NEXT: u8 = 0x80;
@@ -97,7 +97,7 @@ fn write_bip32_path(data: &mut Vec<u8>, path: &[u32]) -> Result<()> {
     Ok(())
 }
 
-async fn send_command<D: Device>(
+pub(super) async fn send_command<D: Device>(
     ledger: &D,
     ins: u8,
     packets: Vec<Vec<u8>>,
@@ -169,7 +169,7 @@ fn ledger_index(index: u32) -> Result<u8> {
         .map_err(|_| anyhow!("spend index {index} does not fit the Ledger protocol (at most 255)"))
 }
 
-async fn sign_one<D: Device>(ledger: &D, ins: u8, index: u32) -> Result<[u8; 64]> {
+pub(super) async fn sign_one<D: Device>(ledger: &D, ins: u8, index: u32) -> Result<[u8; 64]> {
     let p2 = ledger_index(index)?;
     let res = ledger
         .execute(APDUCommand {
@@ -337,27 +337,53 @@ fn frame_output_metadata<D: Domain>(action: &Action<D>, ironwood: bool) -> Resul
 }
 
 // Bundle trailer: flags, |value_sum|, negative flag, anchor — one packet.
-fn frame_trailer<D: Domain>(bundle: &orchard::pczt::Bundle<D>) -> Result<Vec<u8>> {
+fn frame_trailer<D: Domain>(
+    bundle: &orchard::pczt::Bundle<D>,
+    placeholder_anchor: Option<[u8; 32]>,
+) -> Result<Vec<u8>> {
     let (magnitude, sign) = bundle.value_sum().magnitude_sign();
     let mut data = vec![];
     data.write_u8(bundle.flag_byte())?;
     data.write_u64::<LE>(magnitude)?;
     data.write_u8(matches!(sign, orchard::value::Sign::Negative) as u8)?;
     // The device signs a finished bundle: an anchor deferred to proving
-    // time (ZIP 374) has to be installed before it gets here.
-    let anchor = bundle.anchor().ok_or_else(|| anyhow!("orchard bundle has no anchor"))?;
-    data.write_all(&anchor.to_bytes())?;
+    // time (ZIP 374) has to be installed before it gets here. The exception
+    // is a voting delegation, which is never proved and so never has one: its
+    // caller gives a placeholder, which the v6 sighash does not cover.
+    let anchor = bundle
+        .anchor()
+        .map(|anchor| anchor.to_bytes())
+        .or(placeholder_anchor)
+        .ok_or_else(|| anyhow!("orchard bundle has no anchor"))?;
+    data.write_all(&anchor)?;
+    Ok(data)
+}
+
+// Transaction header: PCZT magic and version, global fields — one packet.
+pub(super) fn frame_header(pczt: &pczt::Pczt, coin_type: u32) -> Result<Vec<u8>> {
+    let g = pczt.global();
+    let mut data = vec![];
+    data.write_all(b"PCZT")?;
+    data.write_u32::<LE>(PCZT_VERSION_V6)?;
+    data.write_u32::<LE>(*g.tx_version())?;
+    data.write_u32::<LE>(*g.version_group_id())?;
+    data.write_u32::<LE>(*g.consensus_branch_id())?;
+    data.write_u8(0x00)?; // fallback_lock_time: none (builder uses 0)
+    data.write_u32::<LE>(*g.expiry_height())?;
+    data.write_u32::<LE>(coin_type)?;
+    data.write_u8(0x00)?; // tx_modifiable: none
     Ok(data)
 }
 
 // ── Shielded bundle framing ───────────────────────────────────────────────
 
-fn frame_shielded_bundle<D: Domain>(
+pub(super) fn frame_shielded_bundle<D: Domain>(
     bundle: &orchard::pczt::Bundle<D>,
     coin_type: u32,
     aindex: u32,
     internal_change: Option<&[u8; 43]>,
     ironwood: bool,
+    placeholder_anchor: Option<[u8; 32]>,
 ) -> Result<(Vec<Vec<u8>>, usize)> {
     let mut displayed = 0usize;
     let mut packets = vec![];
@@ -382,7 +408,7 @@ fn frame_shielded_bundle<D: Domain>(
     }
 
     if !bundle.actions().is_empty() {
-        packets.push(frame_trailer(bundle)?);
+        packets.push(frame_trailer(bundle, placeholder_anchor)?);
     }
 
     Ok((packets, displayed))
@@ -577,7 +603,7 @@ where
     let updater = updater
         .update_orchard_with(|u| {
             orchard_framed =
-                frame_shielded_bundle(u.bundle(), coin_type, aindex, internal_change.as_ref(), false);
+                frame_shielded_bundle(u.bundle(), coin_type, aindex, internal_change.as_ref(), false, None);
             Ok(())
         })
         .map_err(|error| anyhow!("failed to read the orchard bundle: {error:?}"))?;
@@ -587,7 +613,7 @@ where
     let updater = updater
         .update_ironwood_with(|u| {
             ironwood_framed =
-                frame_shielded_bundle(u.bundle(), coin_type, aindex, internal_change.as_ref(), true);
+                frame_shielded_bundle(u.bundle(), coin_type, aindex, internal_change.as_ref(), true, None);
             Ok(())
         })
         .map_err(|error| anyhow!("failed to read the ironwood bundle: {error:?}"))?;
@@ -606,20 +632,7 @@ where
     // ── Send to the device ────────────────────────────────────────────────
     progress("Confirm on your Ledger".to_string()).await;
 
-    let header = {
-        let g = pczt.global();
-        let mut data = vec![];
-        data.write_all(b"PCZT")?;
-        data.write_u32::<LE>(PCZT_VERSION_V6)?;
-        data.write_u32::<LE>(*g.tx_version())?;
-        data.write_u32::<LE>(*g.version_group_id())?;
-        data.write_u32::<LE>(*g.consensus_branch_id())?;
-        data.write_u8(0x00)?; // fallback_lock_time: none (builder uses 0)
-        data.write_u32::<LE>(*g.expiry_height())?;
-        data.write_u32::<LE>(coin_type)?;
-        data.write_u8(0x00)?; // tx_modifiable: none
-        vec![data]
-    };
+    let header = vec![frame_header(&pczt, coin_type)?];
 
     let reviewed = async {
         send_command(ledger, INS_PCZT_HEADER, header, false).await?;

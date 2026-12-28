@@ -43,6 +43,8 @@ cfg_if::cfg_if! {
 
         #[cfg(test)]
         mod tests;
+        #[cfg(test)]
+        mod voting_tests;
     }
 }
 
