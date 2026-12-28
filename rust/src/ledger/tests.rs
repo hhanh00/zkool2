@@ -14,7 +14,7 @@ fn ui_port() -> u16 {
         .unwrap_or(5000)
 }
 
-fn ui_post(path: &str, body: &str) {
+pub(super) fn ui_post(path: &str, body: &str) {
     use std::io::{Read as _, Write as _};
 
     let req = format!(
@@ -30,15 +30,15 @@ fn ui_post(path: &str, body: &str) {
     }
 }
 
-fn press_right() {
+pub(super) fn press_right() {
     ui_post("/button/right", r#"{"action": "press-and-release"}"#);
 }
 
-fn press_both() {
+pub(super) fn press_both() {
     ui_post("/button/both", r#"{"action": "press-and-release"}"#);
 }
 
-fn screen_text() -> String {
+pub(super) fn screen_text() -> String {
     use std::io::{Read as _, Write as _};
 
     let req = format!(
@@ -75,7 +75,7 @@ fn screen_text() -> String {
 /// Block until the app is back on its home screen. A device operation is not
 /// really finished when the host gets its answer: the app needs a moment to
 /// return to ready, and APDUs sent in that window are dropped.
-fn wait_until_ready(timeout: std::time::Duration) -> bool {
+pub(super) fn wait_until_ready(timeout: std::time::Duration) -> bool {
     if mock_backend() {
         return true;
     }
@@ -117,6 +117,8 @@ fn spawn_approval_driver() {
                 ui_post("/button/left", r#"{"action": "press-and-release"}"#);
             } else if text.contains("Sign transaction")
                 || text.contains("Confirm")
+                // Accepts the warning on an address the app cannot check.
+                || text.trim() == "Continue"
                 || text.contains("verified")
             {
                 eprintln!("driver: both (screen: {text:?})");

@@ -13711,7 +13711,7 @@ checksum = "6a02e4885ed3bc0f2de90ea6dd45ebcbb66dacffe03547fadbb0eeae2770887d"
 [[package]]
 name = "vote-commitment-tree"
 version = "0.9.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=8ebb97b364e3f42ee52394085f8f4e7ded1a4541#8ebb97b364e3f42ee52394085f8f4e7ded1a4541"
 dependencies = [
  "imt-tree",
  "incrementalmerkletree 0.8.2",
@@ -13722,7 +13722,7 @@ dependencies = [
 [[package]]
 name = "vote-commitment-tree-client"
 version = "0.11.0"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=8ebb97b364e3f42ee52394085f8f4e7ded1a4541#8ebb97b364e3f42ee52394085f8f4e7ded1a4541"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -13735,8 +13735,8 @@ dependencies = [
 
 [[package]]
 name = "voting-circuits"
-version = "0.15.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb#c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb"
+version = "0.15.1"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=216c5861ddeb650099811f646fbdadadb7dc4fc0#216c5861ddeb650099811f646fbdadadb7dc4fc0"
 dependencies = [
  "blake2b_simd",
  "itertools 0.14.0",
@@ -13747,7 +13747,7 @@ dependencies = [
 [[package]]
 name = "voting-crypto-deps"
 version = "0.5.0"
-source = "git+https://github.com/hhanh00/voting-circuits.git?rev=c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb#c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb"
+source = "git+https://github.com/hhanh00/voting-circuits.git?rev=216c5861ddeb650099811f646fbdadadb7dc4fc0#216c5861ddeb650099811f646fbdadadb7dc4fc0"
 dependencies = [
  "halo2_gadgets",
  "halo2_poseidon",
@@ -15617,8 +15617,8 @@ dependencies = [
 
 [[package]]
 name = "zcash_voting"
-version = "5.4.1"
-source = "git+https://github.com/hhanh00/zcash_voting.git?rev=cab2ff7943c56b5370580a8e24126a274f48a1dd#cab2ff7943c56b5370580a8e24126a274f48a1dd"
+version = "5.4.2"
+source = "git+https://github.com/hhanh00/zcash_voting.git?rev=8ebb97b364e3f42ee52394085f8f4e7ded1a4541#8ebb97b364e3f42ee52394085f8f4e7ded1a4541"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

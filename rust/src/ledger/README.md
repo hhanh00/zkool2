@@ -68,8 +68,11 @@ enabled in Docker Desktop.
 misc/ledger/setup.sh
 ```
 
-Clones the app to `~/projects/ledger-dev/app-zcash` (override with `APP_DIR`)
-and pulls both images.
+Clones release 3.12.0 of the app, the first to sign under NU8, to
+`~/projects/ledger-dev/app-zcash` (override with `APP_TAG` and `APP_DIR`) and
+pulls both images. An existing checkout at another release is left alone, and
+the script stops. The app needs a current build image: an old one fails with
+`custom target specs are no longer supported`.
 
 ## 2. Build the app
 
@@ -110,11 +113,11 @@ curl -s -m 5 -X POST http://127.0.0.1:9999 \
 Expected:
 
 ```json
-{"data": "38300309030100039000", "error": null}
+{"data": "3830030c000100039000", "error": null}
 ```
 
 `e0c4000000` is `GET_FIRMWARE_VERSION` (CLA 0xE0, INS 0xC4); the answer is the
-legacy Zondax version format (`0x38 0x30`, version 3.9.3) plus SW `0x9000`.
+legacy Zondax version format (`0x38 0x30`, version 3.12.0) plus SW `0x9000`.
 
 ## 5. Run the zkool test
 
@@ -127,7 +130,7 @@ cargo test --features zemu -- --ignored --nocapture ledger_app_version
 Expected:
 
 ```
-app version response: 3830030903010003
+app version response: 3830030c00010003
 test ledger::tests::ledger_app_version ... ok
 ```
 
@@ -149,6 +152,10 @@ The test drives the NBGL review itself (right button pages, both buttons
 confirms) via the speculos REST API and compares the device UFVK against
 the key derived locally from the same seed. Failed runs can leave a pending
 review on the emulator; restart it before re-running.
+
+`ledger_voting_delegation` needs the same setup. It builds voting delegations
+with the voting crate, signs them, and checks what the device shows and how it
+refuses (`voting_tests.rs`). It takes about a minute.
 
 - `ZEMU_HOST` / `ZEMU_PORT` env vars override the endpoint (defaults
   `127.0.0.1:9999`), e.g. to point at an emulator on another machine.

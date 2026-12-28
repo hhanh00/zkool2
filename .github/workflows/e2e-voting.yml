@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      SVOTED_VERSION: v1.6.1-rc.6
+      SVOTED_VERSION: v1.8.0
       NF_SERVER_REPOSITORY: hhanh00/vote-nullifier-pir
       NF_SERVER_COMMIT: 8ce99cc667282c584c05df745a2b7b446e8665ec
     steps:

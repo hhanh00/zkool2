@@ -170,12 +170,19 @@ class TransactionTile extends StatelessWidget {
   }
 }
 
+/// How much of a disabled account's row shows through.
+const disabledAccountOpacity = 0.5;
+
 class AccountCard extends StatelessWidget {
   final Widget leading;
   final String name;
   final Widget balance;
   final Widget height;
   final Widget? fiat;
+
+  /// Dims the name and the amounts. [leading] and [height] are left to the
+  /// caller: a selected avatar and a running sync stay at full strength.
+  final bool disabled;
 
   const AccountCard({
     super.key,
@@ -184,11 +191,13 @@ class AccountCard extends StatelessWidget {
     required this.balance,
     required this.height,
     required this.fiat,
+    this.disabled = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
+    final opacity = disabled ? disabledAccountOpacity : 1.0;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
@@ -199,18 +208,24 @@ class AccountCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  name,
-                  style: tt.titleLarge,
+                Opacity(
+                  opacity: opacity,
+                  child: Text(
+                    name,
+                    style: tt.titleLarge,
+                  ),
                 ),
                 height,
               ],
             ),
           ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            balance,
-            if (fiat != null) fiat!,
-          ])
+          Opacity(
+            opacity: opacity,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              balance,
+              if (fiat != null) fiat!,
+            ]),
+          ),
         ],
       ),
     );
