@@ -1,6 +1,13 @@
 # Changelog
 
 
+## [6.43.0-rc.1](https://github.com/hhanh00/zkool2/compare/zkool-v6.43.0-rc...zkool-v6.43.0-rc.1) (2026-12-28)
+
+
+### Features
+
+* **accounts:** dim disabled accounts in the account list ([9e59487](https://github.com/hhanh00/zkool2/commit/9e59487beb8385d6d7b627d6580c0af742515501))
+
 ## [6.43.0-rc](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0...zkool-v6.43.0-rc) (2026-12-27)
 
 
