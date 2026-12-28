@@ -6,6 +6,7 @@ import 'package:easy_debounce/easy_debounce.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:gap/gap.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:toastification/toastification.dart';
@@ -228,12 +229,16 @@ class ProgressWidget extends ConsumerWidget {
   final Account account;
   final double? width;
   final TextStyle? style;
+
+  /// Whether the height turns red when the last sync is old.
+  final bool warnWhenOld;
   final Widget Function(BuildContext context, SyncProgressAccount status, TextStyle? style) builder;
   const ProgressWidget(
     this.account, {
     super.key,
     this.width,
     this.style,
+    this.warnWhenOld = true,
     required this.builder,
   });
 
@@ -263,7 +268,7 @@ class ProgressWidget extends ConsumerWidget {
     final syncAge = DateTime.now().difference(timestamp);
     final old = syncAge > Duration(minutes: 30);
     final s = style ?? TextStyle();
-    final s2 = old ? s.copyWith(color: Colors.red) : s;
+    final s2 = old && warnWhenOld ? s.copyWith(color: Colors.red) : s;
 
     return IntrinsicHeight(
         child: SizedBox(
@@ -288,20 +293,44 @@ class SmallProgressWidget extends StatelessWidget {
   final TextStyle? style;
   const SmallProgressWidget(this.account, {this.style, super.key});
   @override
-  Widget build(BuildContext context) => ProgressWidget(
-        account,
-        style: style,
-        // On one line, whatever it says: the rows of the list keep their
-        // height (#1636).
-        builder: (context, status, style) => Consumer(
-          builder: (context, ref, _) => Text(
-            ref.watch(synchronizerProvider.select((s) => shortSyncStatus(s, account.id))) ?? "${status.height}",
-            style: style,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) {
+    final progress = ProgressWidget(
+      account,
+      style: style,
+      // A disabled account is expected to fall behind.
+      warnWhenOld: account.enabled,
+      // On one line, whatever it says: the rows of the list keep their
+      // height (#1636).
+      builder: (context, status, style) => Consumer(
+        builder: (context, ref, _) => Text(
+          ref.watch(synchronizerProvider.select((s) => shortSyncStatus(s, account.id))) ?? "${status.height}",
+          style: style,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+    if (account.enabled) return progress;
+    return Row(
+      children: [
+        const Tooltip(
+          message: "Disabled: not included in global sync",
+          child: Icon(Icons.sync_disabled, size: 14),
+        ),
+        const Gap(4),
+        Flexible(
+          child: Consumer(
+            builder: (context, ref, child) {
+              // It can still be synced by selecting it.
+              final syncing = ref.watch(synchronizerProvider.select((s) => s.kind != null && s.accounts.any((a) => a.id == account.id)));
+              return Opacity(opacity: syncing ? 1.0 : disabledAccountOpacity, child: child);
+            },
+            child: progress,
           ),
         ),
-      );
+      ],
+    );
+  }
 }
 
 class HeroProgressWidget extends StatelessWidget {

@@ -90,7 +90,12 @@ class AccountListPageState extends ConsumerState<AccountListPage> {
               const PrivateLookupNotice(),
             ],
             builder: (context, index, account, {selected, onSelectChanged}) {
-              final avatar = account.avatar(selected: selected ?? false, onTap: onSelectChanged);
+              final isSelected = selected ?? false;
+              final avatar = Opacity(
+                // The selection check stays at full strength.
+                opacity: account.enabled || isSelected ? 1.0 : disabledAccountOpacity,
+                child: account.avatar(selected: isSelected, onTap: onSelectChanged),
+              );
               final currency = pageData.settings.currency;
               final fiat = pageData.price?.let((p) {
                 final f = account.balance.toDouble() * p / zatsPerZec.toDouble();
@@ -111,6 +116,7 @@ class AccountListPageState extends ConsumerState<AccountListPage> {
                       child: AccountCard(
                         leading: account.id == 1 ? Tooltip(message: "Tap to select for edit/delete", child: avatar) : avatar,
                         name: account.name,
+                        disabled: !account.enabled,
                         balance: zatToText(account.balance, selectable: false, style: tt.titleLarge!.copyWith(fontWeight: FontWeight.w700)),
                         fiat: fiat != null ? Text(fiat, style: tt.titleSmall!.copyWith(color: Colors.green)) : null,
                         height: SmallProgressWidget(account, style: tt.labelSmall),
