@@ -1,6 +1,21 @@
 # Changelog
 
 
+## [6.43.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.42.0...zkool-v6.43.0) (2026-12-28)
+
+
+### Features
+
+* **accounts:** dim disabled accounts in the account list ([9e59487](https://github.com/hhanh00/zkool2/commit/9e59487beb8385d6d7b627d6580c0af742515501))
+* **details:** fetch transaction details only on request ([22f6253](https://github.com/hhanh00/zkool2/commit/22f625343324119165cc70fc2751a189a2ed7cb1))
+* **frost:** warn to move funds out of FROST groups ([56c26ec](https://github.com/hhanh00/zkool2/commit/56c26ec3babcff5b9b6d7248e0baa3c7efb3fa0d))
+
+
+### Bug Fixes
+
+* **sync:** wait at most 30 s for a PIR server that is stuck ([2bad6c8](https://github.com/hhanh00/zkool2/commit/2bad6c8ab1f5795df55cc6e6adec0885586bf2e2))
+* **sync:** wait for the PIR server to publish the tip ([173c6c9](https://github.com/hhanh00/zkool2/commit/173c6c961e2f1d03e61251e558b1f00ed0705068))
+
 ## [6.42.0](https://github.com/hhanh00/zkool2/compare/zkool-v6.41.0...zkool-v6.42.0) (2026-12-26)
 
 
