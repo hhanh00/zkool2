@@ -9,6 +9,7 @@ import 'package:zkool/router.dart' show navigatorKey;
 import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 
 // The first two DKG pages run their setup in a detached future and show
 // Cancel and the back button while it is pending. A setup result that lands
@@ -85,6 +86,7 @@ void main() {
   testWidgets('a DKG-in-progress answer after leaving page 1 is dropped', (tester) async {
     final router = await open(tester, '/dkg1', const DKGPage1());
     expect(find.text('Distributed Key Generation'), findsOneWidget);
+    expect(find.byType(FrostNotice), findsOneWidget);
 
     router.go('/');
     await tester.pumpAndSettle();
@@ -101,6 +103,7 @@ void main() {
   testWidgets('an address list after leaving page 2 is dropped', (tester) async {
     final router = await open(tester, '/dkg2a', const DKGPage2());
     expect(find.text('DKG Addresses'), findsOneWidget);
+    expect(find.byType(FrostNotice), findsOneWidget);
 
     router.go('/');
     await tester.pumpAndSettle();

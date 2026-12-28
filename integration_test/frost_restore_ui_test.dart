@@ -6,12 +6,12 @@
 ///   and fund it; participant #3 exports its `zkfrost` string and goes away.
 ///   The app restores that member through the new-account page (the
 ///   generation selector defaults to Legacy), sees the snowflake and the
-///   "not quantum recoverable" banner, taps Upgrade (which creates the ZIP
-///   2005 sibling and plans the sweep), then signs the sweep participant #2
-///   coordinates. Once the funds sit in the sibling, neither account shows
-///   the banner.
+///   notice against FROST, upgrades from the account edit page (which creates
+///   the ZIP 2005 sibling and plans the sweep), then signs the sweep
+///   participant #2 coordinates. Once the funds sit in the sibling, both
+///   accounts read as quantum recoverable.
 /// - **ZIP 2005 (2).** The peers form a dkg-2 group. The app restores (the
-///   selector defaults to ZIP 2005), sees the snowflake and no banner, and
+///   selector defaults to ZIP 2005), sees the snowflake and the notice, and
 ///   signs an ordinary payment participant #2 coordinates.
 ///
 /// On a machine without biometrics it also opens the Viewing Keys page and
@@ -35,10 +35,9 @@ import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/api/pay.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/frost_generation_select.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 
 import 'support.dart';
-
-const _notRecoverable = "not quantum recoverable";
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -173,15 +172,23 @@ void main() {
         // ── Phase 2: the flag, once the legacy funds are seen ───────────────
         await _syncUntil(
           tester,
-          () => find.textContaining(_notRecoverable).evaluate().isNotEmpty,
-          what: "the not-recoverable banner",
+          () => _frostParams(container, frostAccountId)?.quantumRecoverable == false,
+          what: "the legacy funds to read as not recoverable",
         );
-        debugPrint("[dkg-ui] banner shown");
+        expect(find.byType(FrostNotice), findsOneWidget);
+        debugPrint("[dkg-ui] legacy funds seen");
 
         // ── Phase 3: Upgrade creates the sibling and plans the sweep ────────
-        final upgradeButton = find.widgetWithText(FilledButton, "Upgrade");
-        await tester.ensureVisible(upgradeButton);
-        await tester.pump();
+        // The account page no longer offers it; the edit page still does.
+        unawaited(appRouter.push("/account/edit", extra: [_accountData(container, frostAccountId)!.account]));
+        final upgradeButton = find.byTooltip("Upgrade the FROST group to ZIP 2005");
+        await pumpUntil(
+          tester,
+          () => upgradeButton.evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 30),
+          what: "the upgrade button of the account edit page",
+        );
+        await pumpFor(tester, const Duration(seconds: 1)); // the page transition
         await tester.tap(upgradeButton);
         // The confirmation dialog: its OK button is the reliable finder (the
         // dialog package does not render the title as a plain Text).
@@ -211,7 +218,7 @@ void main() {
         appRouter.go(accountRoute("/", frostAccountId));
         await pumpFor(tester, const Duration(seconds: 2));
       } else {
-        // ── Phase 2: a ZIP 2005 group has nothing to fix: funds, no banner ──
+        // ── Phase 2: a ZIP 2005 group has nothing to upgrade ──────────
         await _syncUntil(
           tester,
           () {
@@ -221,8 +228,8 @@ void main() {
           what: "the restored account to see the group's funds",
         );
         expect(_frostParams(container, frostAccountId)?.quantumRecoverable, isTrue);
-        expect(find.textContaining(_notRecoverable), findsNothing);
-        debugPrint("[dkg-ui] funds seen, no banner");
+        expect(find.byType(FrostNotice), findsOneWidget);
+        debugPrint("[dkg-ui] funds seen");
       }
 
       // ── Phase 4: sign what the coordinator prepared (the sweep, or a payment)
@@ -273,7 +280,7 @@ void main() {
       );
       rendezvous.publish("signing_status", completed);
 
-      // ── Phase 5: once mined, the accounts read right and show no banner ───
+      // ── Phase 5: once mined, the accounts read right ──────────────────────
       await pumpUntil(
         tester,
         () => rendezvous.readOrchestrator()?["mined"] == true,
@@ -287,7 +294,7 @@ void main() {
         () => _frostParams(container, frostAccountId)?.quantumRecoverable == true,
         what: "the account to read as recoverable",
       );
-      expect(find.textContaining(_notRecoverable), findsNothing);
+      expect(find.byType(FrostNotice), findsOneWidget);
       expect(find.byIcon(Icons.ac_unit), findsOneWidget);
 
       if (siblingId != null) {
@@ -303,7 +310,7 @@ void main() {
           },
           what: "the sibling to hold the swept funds in Ironwood",
         );
-        expect(find.textContaining(_notRecoverable), findsNothing);
+        expect(find.byType(FrostNotice), findsOneWidget);
         expect(find.byIcon(Icons.ac_unit), findsOneWidget);
       }
 

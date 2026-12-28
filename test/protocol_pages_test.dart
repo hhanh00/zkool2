@@ -17,6 +17,7 @@ import 'package:zkool/src/rust/api/coin.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 
 class _FakeCoin implements Coin {
   @override
@@ -110,6 +111,18 @@ void main() {
     await tester.tap(ok);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the DKG page carries the notice against FROST', (tester) async {
+    await open(tester, '/dkg3', const DKGPage3());
+    expect(find.byType(FrostNotice), findsOneWidget);
+    expect(find.textContaining('Creating a FROST group is no longer recommended'), findsOneWidget);
+  });
+
+  testWidgets('the signing page carries the notice against FROST', (tester) async {
+    await open(tester, '/frost2', const FrostPage2(account: 1));
+    expect(find.byType(FrostNotice), findsOneWidget);
+    expect(find.textContaining('move their funds out now'), findsOneWidget);
+  });
 
   group('DKG page', () {
     testWidgets('shows each round as the driver reports it, then the shared address', (tester) async {

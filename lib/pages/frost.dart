@@ -15,6 +15,7 @@ import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/src/rust/api/pay.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 import 'package:zkool/widgets/protocol_failure.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/router.dart';
@@ -60,6 +61,10 @@ Widget buildFrostPage(
     body: CustomScrollView(
       slivers: [
         PinnedHeaderSliver(child: FrostSteps(currentIndex: index)),
+        SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: 8),
+          sliver: SliverToBoxAdapter(child: FrostNotice.signing()),
+        ),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: 8),
           sliver: SliverToBoxAdapter(child: child),
@@ -129,64 +134,71 @@ class FrostPage1State extends ConsumerState<FrostPage1> {
 
         return Scaffold(
           appBar: AppBar(title: const Text("Frost Multi Party Signature")),
-          body: FormBuilder(
-            key: formKey,
-            child: Column(
-              children: [
-                ListTile(
-                  title: Text("Your Participant ID"),
-                  subtitle: Text(frostParams!.id.toString()),
-                ),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Tooltip(
-                    message: "Participant ID who is coordinating the multisignature",
-                    child: FormBuilderDropdown(
-                      name: "coordinator",
-                      decoration: const InputDecoration(
-                        labelText: "ID of the coordinator",
-                      ),
-                      initialValue: widget.coordinate ? frostParams!.id : 1,
-                      // Every member of the group, and no one else: the
-                      // DKG form allows up to 7 participants.
-                      items: List.generate(
-                        frostParams!.n,
-                        (i) => DropdownMenuItem(
-                          value: i + 1,
-                          child: Text("${i + 1}"),
+          // Scrolls: with the notice, the form can be taller than the window.
+          body: SingleChildScrollView(
+            child: FormBuilder(
+              key: formKey,
+              child: Column(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: FrostNotice.signing(),
+                  ),
+                  ListTile(
+                    title: Text("Your Participant ID"),
+                    subtitle: Text(frostParams!.id.toString()),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Tooltip(
+                      message: "Participant ID who is coordinating the multisignature",
+                      child: FormBuilderDropdown(
+                        name: "coordinator",
+                        decoration: const InputDecoration(
+                          labelText: "ID of the coordinator",
+                        ),
+                        initialValue: widget.coordinate ? frostParams!.id : 1,
+                        // Every member of the group, and no one else: the
+                        // DKG form allows up to 7 participants.
+                        items: List.generate(
+                          frostParams!.n,
+                          (i) => DropdownMenuItem(
+                            value: i + 1,
+                            child: Text("${i + 1}"),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Tooltip(
-                    message: "Multisig uses messages in memos. The process needs about ${zatToString((ref.watch(currentFeePerActionProvider).value ?? BigInt.from(5000)) * BigInt.two)} ZEC to pay for the fees. This account is used to pay for them.",
-                    child: FormBuilderDropdown(
-                      name: "account",
-                      decoration: const InputDecoration(
-                        labelText: "Funding Account for the FROST messages",
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Tooltip(
+                      message: "Multisig uses messages in memos. The process needs about ${zatToString((ref.watch(currentFeePerActionProvider).value ?? BigInt.from(5000)) * BigInt.two)} ZEC to pay for the fees. This account is used to pay for them.",
+                      child: FormBuilderDropdown(
+                        name: "account",
+                        decoration: const InputDecoration(
+                          labelText: "Funding Account for the FROST messages",
+                        ),
+                        items: accounts
+                            .map(
+                              (a) => DropdownMenuItem(
+                                value: a.id,
+                                child: Text(a.name),
+                              ),
+                            )
+                            .toList(),
+                        validator: FormBuilderValidators.required(),
                       ),
-                      items: accounts
-                          .map(
-                            (a) => DropdownMenuItem(
-                              value: a.id,
-                              child: Text(a.name),
-                            ),
-                          )
-                          .toList(),
-                      validator: FormBuilderValidators.required(),
                     ),
                   ),
-                ),
-                Gap(16),
-                ElevatedButton.icon(
-                  onPressed: onNext,
-                  label: Text("Next"),
-                  icon: Icon(Icons.arrow_forward),
-                ),
-              ],
+                  Gap(16),
+                  ElevatedButton.icon(
+                    onPressed: onNext,
+                    label: Text("Next"),
+                    icon: Icon(Icons.arrow_forward),
+                  ),
+                ],
+              ),
             ),
           ),
         );

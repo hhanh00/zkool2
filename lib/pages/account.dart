@@ -29,6 +29,7 @@ import 'package:zkool/utils.dart';
 import 'package:zkool/widgets/attention_banner.dart';
 import 'package:zkool/widgets/error_display.dart';
 import 'package:zkool/widgets/exchange_rate.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 import 'package:zkool/widgets/missing_details.dart';
 import 'package:zkool/widgets/plugin_memo_view.dart';
 import 'package:zkool/widgets/pool_select.dart';
@@ -266,12 +267,11 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
     );
   }
 
-  /// What needs the user's attention before the funds are safe: a legacy
-  /// FROST group holding funds (upgrade, then sweep), else Orchard-pool
-  /// notes once Ironwood is active (migrate). The legacy case comes first
-  /// because its sweep lands everything in Ironwood anyway.
+  /// What needs the user's attention before the funds are safe: a FROST
+  /// group (move the funds out of it), else Orchard-pool notes once Ironwood
+  /// is active (migrate). A group shows its notice only: any other move would
+  /// keep the funds in a group.
   List<Widget> _attentionBanners(BuildContext context, AccountData account, List<BigInt> b, bool ironwoodActive, bool migrate) {
-    final fp = account.frostParams;
     final t = Theme.of(context);
     Widget banner(String text, String? action, VoidCallback onPressed) => AttentionBanner(text, action: action, onPressed: onPressed);
     if (account.account.incomingOnly) {
@@ -298,12 +298,7 @@ class AccountViewPageState extends ConsumerState<AccountViewPage> with SingleTic
         ),
       ];
     }
-    if (fp != null && fp.dkgVersion < 2 && !fp.quantumRecoverable) {
-      final text = fp.sibling == null
-          ? "This group's funds are not quantum recoverable. Upgrade creates the group's ZIP 2005 account with a new address, then sweeps the funds into it."
-          : "The funds are still at the legacy address and are not quantum recoverable. Sweep them into the group's ZIP 2005 account.";
-      return [banner(text, "Upgrade", () => upgradeFrostGroup(context, ref, widget.account))];
-    }
+    if (account.frostParams != null) return const [FrostNotice.signing()];
     if (b[2] > BigInt.zero && ironwoodActive) {
       return [
         banner(

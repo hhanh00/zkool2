@@ -23,6 +23,7 @@ import 'package:zkool/src/rust/details.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/src/rust/net/pir.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 import 'package:zkool/widgets/privacy_choice.dart';
 import 'package:zkool/widgets/missing_details.dart';
 import 'package:zkool/widgets/connection_line.dart';
@@ -270,7 +271,7 @@ void main() {
     api.passes.clear();
   });
 
-  ProviderContainer container(AppSettings settings, {List<int> transactions = const [1, 2, 3]}) {
+  ProviderContainer container(AppSettings settings, {List<int> transactions = const [1, 2, 3], FrostParams? frostParams, int orchard = 0}) {
     final account = _account();
     final c = ProviderContainer(overrides: [
       lifecycleProvider.overrideWith(_Unlocked.new),
@@ -284,7 +285,8 @@ void main() {
       accountProvider.overrideWith((ref, id) async => AccountData(
             account: account,
             pool: 15,
-            balance: PoolBalance(field0: Uint64List(4)),
+            balance: PoolBalance(field0: Uint64List(4)..[2] = BigInt.from(orchard)),
+            frostParams: frostParams,
             transactions: transactions.map(_tx).toList(),
             memos: const [],
             notes: const [],
@@ -321,6 +323,21 @@ void main() {
     await settle(tester);
     return router;
   }
+
+  for (final (name, version, recoverable) in [('legacy', 1, false), ('ZIP 2005', 2, true)]) {
+    testWidgets('a $name FROST group carries the notice against FROST, and no other move', (tester) async {
+      final group = FrostParams(id: 1, n: 3, t: 2, dkgVersion: version, quantumRecoverable: recoverable);
+      await open(tester, container(_draft(), frostParams: group, orchard: 100000), '/account');
+      expect(find.byType(FrostNotice), findsOneWidget);
+      expect(find.text('Upgrade'), findsNothing);
+      expect(find.textContaining('Orchard pool'), findsNothing);
+    });
+  }
+
+  testWidgets('an account of a single key has no FROST notice', (tester) async {
+    await open(tester, container(_draft()), '/account');
+    expect(find.byType(FrostNotice), findsNothing);
+  });
 
   Finder field(String name) => find.byWidgetPredicate((w) => w is FormBuilderTextField && w.name == name, skipOffstage: false);
   Future<void> unfold(WidgetTester tester) async {

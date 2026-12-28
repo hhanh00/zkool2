@@ -7,6 +7,7 @@ import 'package:zkool/src/rust/api/plugin.dart';
 import 'package:zkool/src/rust/frb_generated.dart';
 import 'package:zkool/store.dart';
 import 'package:zkool/widgets/external_link.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 import 'package:zkool/widgets/plugin_memo_view.dart';
 
 // Block explorer and memo links open in the browser, outside of the wallet's
@@ -155,6 +156,26 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(opened, [_url, _url]);
   });
+
+  for (final transport in [0, 1]) {
+    testWidgets('the FROST notice opens the announcement, transport $transport', (tester) async {
+      await open(tester, 0); // installs the fake browser
+      opened.clear();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [appSettingsProvider.overrideWith(() => _Settings(transport))],
+        child: const MaterialApp(home: Scaffold(body: FrostNotice.signing())),
+      ));
+      await tester.tap(find.text('More information'));
+      await tester.pumpAndSettle();
+      if (transport != 0) {
+        expect(find.text("Open the Zcash Foundation's website?"), findsOneWidget);
+        expect(opened, isEmpty);
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+      }
+      expect(opened, [frostNoticeUrl]);
+    });
+  }
 
   group('a link in a memo', () {
     const url = 'https://sender.example/you';

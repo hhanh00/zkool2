@@ -9,7 +9,8 @@ import 'package:zkool/store.dart';
 /// sender of a memo chose.
 enum ExternalLink {
   explorer("explorer_direct_accepted", "Open the block explorer?"),
-  memo("memo_link_direct_accepted", "Open the link of this memo?");
+  memo("memo_link_direct_accepted", "Open the link of this memo?"),
+  frostNotice("frost_notice_direct_accepted", "Open the Zcash Foundation's website?");
 
   /// Wallet property set once the user does not want to be asked again.
   final String acceptedKey;
@@ -49,6 +50,7 @@ Future<void> openExternalLink(BuildContext context, ExternalLink kind, String ur
                   "${switch (kind) {
                 ExternalLink.explorer => "The explorer will see your browser's IP address and the transaction you are looking at.",
                 ExternalLink.memo => "The site will see your browser's IP address. The sender of the memo may have chosen this link to learn it.",
+                ExternalLink.frostNotice => "The site will see your browser's IP address.",
               }}"),
               if (kind == ExternalLink.memo) ...[const Gap(8), Text(url)],
               const Gap(8),

@@ -14,6 +14,7 @@ import 'package:zkool/main.dart';
 import 'package:zkool/src/rust/api/account.dart';
 import 'package:zkool/src/rust/api/frost.dart';
 import 'package:zkool/store.dart';
+import 'package:zkool/widgets/frost_notice.dart';
 import 'package:zkool/widgets/protocol_failure.dart';
 import 'package:zkool/utils.dart';
 import 'package:zkool/validators.dart';
@@ -44,6 +45,10 @@ Widget buildDKGPage(
     body: CustomScrollView(
       slivers: [
         PinnedHeaderSliver(child: DKGSteps(currentIndex: index)),
+        SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: 8),
+          sliver: SliverToBoxAdapter(child: FrostNotice.dkg()),
+        ),
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: 8),
           sliver: SliverToBoxAdapter(child: child),
@@ -122,6 +127,7 @@ class DKGPage1State extends ConsumerState<DKGPage1> {
             key: formKey,
             child: Column(
               children: [
+                const FrostNotice.dkg(),
                 Tooltip(
                   message: "The name of the multisig account, once created. It can be changed later in the Edit Page",
                   child: FormBuilderTextField(
@@ -295,6 +301,7 @@ class DKGPage2State extends ConsumerState<DKGPage2> {
             key: formKey,
             child: Column(
               children: [
+                const FrostNotice.dkg(),
                 ...addresses.asMap().entries.map((kv) {
                   final i = kv.key;
                   final address = kv.value;
