@@ -61,17 +61,17 @@ zcash_spec = { git = "https://github.com/zcash-shielded-assets/zcash_spec", rev 
 halo2_gadgets = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
 halo2_proofs = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
 halo2_poseidon = { git = "https://github.com/zcash-shielded-assets/halo2.git", rev = "0e3f1ea9dcba44fa4cd213b3f06b2aee3fc6e90e" }
-# 0.15.0 release source + the ZSA-orchard note API shim (from_parts asset
-# arg, V3ZSA note version). Branch feat/zsa-orchard-0.15: a merge of upstream
-# 0.15.0 into the 0.12 shim line. zcash_voting 5.4.1 pins voting-circuits
-# =0.15.0; a patch at another version is silently dropped by cargo, which
+# 0.15.1 release source + the ZSA-orchard note API shim (from_parts asset
+# arg, V3ZSA note version). Branch merge/upstream-v0.15.1: a merge of upstream
+# 0.15.1 into the NU8 line. zcash_voting 5.4.2 pins voting-circuits
+# =0.15.1; a patch at another version is silently dropped by cargo, which
 # then resolves the stock crate.
-voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb" }
+voting-circuits = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "216c5861ddeb650099811f646fbdadadb7dc4fc0" }
 # Since 0.12.x voting-circuits routes Orchard through this facade, which voting-circuits depends on
 # by path. It must resolve to the same source here, or zcash_voting's
 # crates.io copy and voting-circuits' path copy become two distinct crates and
 # the Orchard types stop unifying across the boundary.
-voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "c6b6ff15172ccb77ac79d54a7da1e424f21c8ddb" }
+voting-crypto-deps = { git = "https://github.com/hhanh00/voting-circuits.git", rev = "216c5861ddeb650099811f646fbdadadb7dc4fc0" }
 
 # -- Transparent PIR store --
 # Fork of zakura-core/wallet-libraries at tag v0.2.0-rc.10, branch

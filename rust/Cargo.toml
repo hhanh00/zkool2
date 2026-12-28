@@ -13,14 +13,15 @@ required-features = ["graphql"]
 
 [dependencies]
 zcash-trees = { git = "https://github.com/hhanh00/zcash-trees.git", rev = "2d12c44b49eccf74837aaf6517d762e2c8058f22" }
-# Fork of upstream v5.4.1 (branch merge/upstream-v5.4.1): the zakura-wallet-lib
-# facade is dropped and the ZSA Orchard adaptations live there. 5.4.1 accepts
-# a round snapshotted on the NU7 branch; 5.1.0 accepted NU6.3 only. Kept in the
+# Fork of upstream v5.4.2 (branch merge/upstream-v5.4.2): the zakura-wallet-lib
+# facade is dropped and the ZSA Orchard adaptations live there. Since 5.4.2 a
+# delegation pays the voting hotkey 1 zatoshi, which a Ledger can review and
+# the vote chain accepts from v1.8.0 (#1825). Kept in the
 # build although zkool's voting modules are cut out, so dependency breakage
 # surfaces now rather than at re-enable time.
-zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "cab2ff7943c56b5370580a8e24126a274f48a1dd", default-features = false, features = ["lrz"] }
+zcash_voting = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "8ebb97b364e3f42ee52394085f8f4e7ded1a4541", default-features = false, features = ["lrz"] }
 # Tree-sync HTTP transport from the same pinned revision as zcash_voting.
-vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "cab2ff7943c56b5370580a8e24126a274f48a1dd", default-features = false }
+vote-commitment-tree-client = { git = "https://github.com/hhanh00/zcash_voting.git", rev = "8ebb97b364e3f42ee52394085f8f4e7ded1a4541", default-features = false }
 # Private lookup of transaction details (Enhance PIR, #1769). `enhance` alone
 # brings no Zcash crate. Pinned exactly: the server speaks one protocol
 # revision, and this release is the one that matches it.

@@ -45,7 +45,7 @@ seconds (CI uses 120; a screenshot run wants an hour).
 
 ```bash
 mkdir -p tools/voting && cd tools/voting
-V=v1.6.1-rc.6
+V=v1.8.0
 curl -fsSLO https://github.com/valargroup/vote-sdk/releases/download/$V/shielded-vote-$V-darwin-arm64.tar.gz
 mkdir svoted-archive && tar -xzf shielded-vote-$V-darwin-arm64.tar.gz -C svoted-archive
 cp svoted-archive/*/bin/svoted svoted
